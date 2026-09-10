@@ -20,9 +20,10 @@ class ModelConverter {
 
     static parseFloats(str) {
         if (!str) return [];
-        // Clean out wrapper instantiations like new CubeDeformation(0.5F)
-        const clean = str.replace(/new\s+(?:CubeDeformation|Dilation)\s*\((.*?)\)/g, '$1')
-                         .replace(/CubeDeformation\s*\.\s*(?:of|create)\s*\((.*?)\)/g, '$1')
+        // Clean out string literals and wrapper instantiations like new CubeDeformation(0.5F) or new Dilation(0.5F)
+        const clean = str.replace(/"[^"]*"/g, '')
+                         .replace(/new\s+(?:CubeDeformation|Dilation)\s*\((.*?)\)/g, '$1')
+                         .replace(/(?:CubeDeformation|Dilation)\s*\.\s*(?:of|create)\s*\((.*?)\)/g, '$1')
                          .replace(/\(float\)/g, '')
                          .replace(/[fF](?![a-zA-Z])/g, '');
         const m = clean.match(/-?\d+\.?\d*(?:[eE][-+]?\d+)?/g) || [];
@@ -64,9 +65,9 @@ class ModelConverter {
             geo.identifier = 'geometry.' + id;
         }
 
-        // Texture dimensions
-        const texMatch = code.match(/LayerDefinition\.create\s*\(\s*[^,]+\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/) ||
-                         code.match(/TexturedModelData\.of\s*\(\s*[^,]+\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/) ||
+        // Texture dimensions (Mojang LayerDefinition or Fabric TexturedModelData)
+        const texMatch = code.match(/LayerDefinition\.create\s*\(\s*[\s\S]*?,\s*(\d+)\s*,\s*(\d+)\s*\)/) ||
+                         code.match(/TexturedModelData\.of\s*\(\s*[\s\S]*?,\s*(\d+)\s*,\s*(\d+)\s*\)/) ||
                          code.match(/(?:textureWidth|texWidth)\s*=\s*(\d+)/i);
         if (texMatch) {
             geo.texture_width = parseInt(texMatch[1]);
@@ -75,8 +76,9 @@ class ModelConverter {
         }
 
         const bonesMap = {};
-        // Match Java 1.17+ PartDefinition definitions
-        const partRegex = /(?:(?:PartDefinition|ModelPartData)\s+([A-Za-z0-9_]+)\s*=\s*)?([A-Za-z0-9_]+)\.(?:addOrReplaceChild|addChild)\s*\(\s*"([^"]+)"\s*,\s*([\s\S]*?),\s*(?:PartPose|ModelTransform)\.([A-Za-z0-9_]+)\s*\((.*?)\)\s*\);/g;
+        // Match Java 1.17+ PartDefinition / Fabric ModelPartData definitions
+        // Supports ModelTransform.NONE and PartPose.ZERO without parenthesis
+        const partRegex = /(?:(?:PartDefinition|ModelPartData)\s+([A-Za-z0-9_]+)\s*=\s*)?([A-Za-z0-9_]+)\.(?:addOrReplaceChild|addChild)\s*\(\s*"([^"]+)"\s*,\s*([\s\S]*?),\s*(?:PartPose|ModelTransform)\.([A-Za-z0-9_]+)(?:\s*\(([\s\S]*?)\))?\s*\);/g;
         let m;
         let found117 = false;
 
@@ -87,7 +89,7 @@ class ModelConverter {
             const boneName = m[3];
             const cubesBlock = m[4];
             const poseMethod = m[5];
-            const poseParams = m[6];
+            const poseParams = m[6] || '';
 
             const bone = {
                 name: boneName,
@@ -118,7 +120,7 @@ class ModelConverter {
                 ];
             }
 
-            // Rotations (if offsetAndRotation or rotation)
+            // Rotations (if offsetAndRotation or ModelTransform.of or rotation)
             if (nums.length >= 6) {
                 bone.rotation = [
                     this.roundVal(this.radToDeg(nums[3])),
@@ -133,30 +135,42 @@ class ModelConverter {
                 ];
             }
 
-            // Parse cubes inside CubeListBuilder
-            const cubeRegex = /(?:\.texOffs|\.uv)\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)(?:\s*\.mirror\s*\(\s*(true|false)?\s*\))?\s*\.(?:addBox|cuboid)\s*\((.*?)\)/g;
-            let cm;
-            while ((cm = cubeRegex.exec(cubesBlock)) !== null) {
-                const u = parseInt(cm[1]), v = parseInt(cm[2]);
-                const mirror = cm[3] === 'true' || cm[3] === '';
-                const cnums = this.parseFloats(cm[4]);
-
-                if (cnums.length >= 6) {
-                    const [cx, cy, cz, dx, dy, dz] = cnums;
-                    const inflate = cnums[6] || 0;
-                    const origin = [
-                        this.roundVal(bone.pivot[0] + cx),
-                        this.roundVal(bone.pivot[1] - cy - dy),
-                        this.roundVal(bone.pivot[2] + cz)
-                    ];
-                    const cube = {
-                        origin,
-                        size: [this.roundVal(dx), this.roundVal(dy), this.roundVal(dz)],
-                        uv: [u, v]
-                    };
-                    if (inflate !== 0) cube.inflate = this.roundVal(inflate);
-                    if (mirror) cube.mirror = true;
-                    bone.cubes.push(cube);
+            // Parse cubes inside CubeListBuilder or ModelPartBuilder
+            let currentU = 0, currentV = 0;
+            let currentMirror = false;
+            const methodCallRegex = /\.(texOffs|uv|mirror|mirrored|addBox|cuboid)\s*(?:\(([\s\S]*?)\))?/g;
+            let mcm;
+            while ((mcm = methodCallRegex.exec(cubesBlock)) !== null) {
+                const method = mcm[1];
+                const args = mcm[2] || '';
+                if (method === 'texOffs' || method === 'uv') {
+                    const uvNums = this.parseFloats(args);
+                    if (uvNums.length >= 2) {
+                        currentU = Math.round(uvNums[0]);
+                        currentV = Math.round(uvNums[1]);
+                    }
+                } else if (method === 'mirror' || method === 'mirrored') {
+                    const cleanArgs = args.trim().toLowerCase();
+                    currentMirror = cleanArgs === '' || cleanArgs === 'true';
+                } else if (method === 'addBox' || method === 'cuboid') {
+                    const cnums = this.parseFloats(args);
+                    if (cnums.length >= 6) {
+                        const [cx, cy, cz, dx, dy, dz] = cnums;
+                        const inflate = cnums[6] || 0;
+                        const origin = [
+                            this.roundVal(bone.pivot[0] + cx),
+                            this.roundVal(bone.pivot[1] - cy - dy),
+                            this.roundVal(bone.pivot[2] + cz)
+                        ];
+                        const cube = {
+                            origin,
+                            size: [this.roundVal(dx), this.roundVal(dy), this.roundVal(dz)],
+                            uv: [currentU, currentV]
+                        };
+                        if (inflate !== 0) cube.inflate = this.roundVal(inflate);
+                        if (currentMirror) cube.mirror = true;
+                        bone.cubes.push(cube);
+                    }
                 }
             }
 
@@ -630,7 +644,10 @@ class ModelConverter {
                     offset += exCount * 8;
                     skipAttributes();
 
-                    if (mName === 'createBodyLayer') {
+                    if (mName === 'createBodyLayer' || mName === 'getTexturedModelData' ||
+                        mName === 'method_32034' ||
+                        mDesc.includes('LayerDefinition') || mDesc.includes('TexturedModelData') ||
+                        mDesc.includes('class_5607') || mDesc.includes('ModelData')) {
                         bodyLayerCode = code;
                     }
                 } else {
@@ -771,12 +788,55 @@ class ModelConverter {
                 case 0x57: if (stack.length > 0) stack.pop(); break; // pop
                 case 0x59: stack.push(stack[stack.length - 1]); break; // dup
                 case 0x76: stack.push(-toFloat(stack.pop())); break; // fneg
+                case 0x86: // i2f
+                case 0x87: // i2d
+                case 0x8b: // f2i
+                case 0x8d: // f2d
+                case 0x8e: // d2i
+                case 0x90: // d2f
+                    break;
+                case 0xb2: { // getstatic (e.g. ModelTransform.NONE or PartPose.ZERO)
+                    const fIdx = (code[pc++] << 8) | code[pc++];
+                    const arr = cp[fIdx];
+                    let fName = '';
+                    let cName = '';
+                    if (arr && Array.isArray(arr)) {
+                        cName = resolveClassName(arr[0]);
+                        const nat = cp[arr[1]];
+                        fName = nat ? (cp[nat[0]] || '') : '';
+                    }
+                    if (fName === 'NONE' || fName === 'ZERO' || fName === 'field_27734') {
+                        stack.push({ pivot: [0, 0, 0], rotation: [0, 0, 0] });
+                    } else {
+                        stack.push({ type: 'STATIC_FIELD', class: cName, field: fName });
+                    }
+                    break;
+                }
+                case 0xb3: { // putstatic
+                    pc += 2;
+                    if (stack.length > 0) stack.pop();
+                    break;
+                }
+                case 0xb4: { // getfield
+                    pc += 2;
+                    if (stack.length > 0) {
+                        stack.pop();
+                        stack.push(null);
+                    }
+                    break;
+                }
+                case 0xb5: { // putfield
+                    pc += 2;
+                    if (stack.length > 0) stack.pop();
+                    if (stack.length > 0) stack.pop();
+                    break;
+                }
                 case 0xbb: { // new
                     const cidx = (code[pc++] << 8) | code[pc++];
                     const cName = resolveClassName(cidx);
-                    if (cName.includes('CubeDeformation')) {
+                    if (cName.includes('CubeDeformation') || cName.includes('Dilation') || cName.includes('class_5605')) {
                         stack.push({ type: 'CubeDeformation', inflate: 0 });
-                    } else if (cName.includes('MeshDefinition')) {
+                    } else if (cName.includes('MeshDefinition') || cName.includes('ModelData') || cName.includes('class_5609')) {
                         stack.push({ type: 'MeshDefinition' });
                     } else {
                         stack.push({ type: 'NEW', class: cName });
@@ -785,17 +845,22 @@ class ModelConverter {
                 }
                 case 0xb6: // invokevirtual
                 case 0xb7: // invokespecial
-                case 0xb8: { // invokestatic
+                case 0xb8: // invokestatic
+                case 0xb9: { // invokeinterface
+                    const isInterface = (op === 0xb9);
                     const mIdx = (code[pc++] << 8) | code[pc++];
+                    if (isInterface) {
+                        pc += 2; // skip count and 0
+                    }
                     const m = resolveMethod(mIdx);
                     const name = m.name;
 
-                    if (name === 'm_171576_' || name === 'getRoot') {
-                        stack.pop(); // MeshDefinition
+                    if (name === 'm_171576_' || name === 'getRoot' || name === 'method_32094') {
+                        stack.pop(); // MeshDefinition / ModelData
                         stack.push({ name: 'root', worldPivot: [0, 24, 0] });
-                    } else if (name === 'm_171558_' || name === 'create') {
+                    } else if (name === 'm_171558_' || name === 'create' || name === 'method_32082') {
                         stack.push({ uv: [0, 0], mirror: false, cubes: [] });
-                    } else if (name === 'm_171514_' || name === 'texOffs') {
+                    } else if (name === 'm_171514_' || name === 'texOffs' || name === 'uv' || name === 'method_32085') {
                         const v = toInt(stack.pop());
                         const u = toInt(stack.pop());
                         const builder = stack.pop();
@@ -803,37 +868,54 @@ class ModelConverter {
                             builder.uv = [u, v];
                             stack.push(builder);
                         }
-                    } else if (name === 'm_171480_' || (name === 'mirror' && !m.desc.includes('Z'))) {
+                    } else if (name === 'm_171480_' || ((name === 'mirror' || name === 'mirrored' || name === 'method_32086') && !m.desc.includes('Z'))) {
                         const builder = stack.pop();
                         if (builder) {
                             builder.mirror = true;
                             stack.push(builder);
                         }
-                    } else if (name === 'm_171555_' || (name === 'mirror' && m.desc.includes('Z'))) {
+                    } else if (name === 'm_171555_' || ((name === 'mirror' || name === 'mirrored' || name === 'method_32086') && m.desc.includes('Z'))) {
                         const val = toInt(stack.pop());
                         const builder = stack.pop();
                         if (builder) {
                             builder.mirror = val !== 0;
                             stack.push(builder);
                         }
-                    } else if (name === '<init>' && m.className.includes('CubeDeformation')) {
+                    } else if (name === '<init>' && (m.className.includes('CubeDeformation') || m.className.includes('Dilation') || m.className.includes('class_5605'))) {
                         const inflate = toFloat(stack.pop());
                         const def = stack.pop();
                         if (def && typeof def === 'object') {
                             def.inflate = inflate;
                         }
-                    } else if (name === '<init>' && m.className.includes('MeshDefinition')) {
-                        stack.pop(); // pop uninitialized MeshDefinition
+                    } else if (name === '<init>' && (m.className.includes('MeshDefinition') || m.className.includes('ModelData') || m.className.includes('class_5609'))) {
+                        stack.pop(); // pop uninitialized MeshDefinition/ModelData
                         stack.push({ type: 'MeshDefinition' });
-                    } else if (name === 'm_171488_' || name === 'addBox') {
-                        const defObj = stack.pop();
-                        const inflate = defObj && typeof defObj.inflate === 'number' ? defObj.inflate : toFloat(defObj);
+                    } else if (name === 'm_171488_' || name === 'addBox' || name === 'cuboid' || name === 'method_32088' || name === 'method_32089') {
+                        if (m.desc.includes('FF)L')) {
+                            stack.pop(); // vScale
+                            stack.pop(); // uScale
+                        }
+                        let inflate = 0;
+                        let mirrorOverride = null;
+
+                        if (m.desc.includes('CubeDeformation') || m.desc.includes('Dilation') || m.desc.includes('class_5605')) {
+                            const defObj = stack.pop();
+                            inflate = defObj && typeof defObj.inflate === 'number' ? defObj.inflate : toFloat(defObj);
+                        } else if (m.desc.includes('Z)L')) {
+                            mirrorOverride = toInt(stack.pop()) !== 0;
+                        }
+
                         const dz = toFloat(stack.pop());
                         const dy = toFloat(stack.pop());
                         const dx = toFloat(stack.pop());
                         const z = toFloat(stack.pop());
                         const y = toFloat(stack.pop());
                         const x = toFloat(stack.pop());
+
+                        if (m.desc.includes('Ljava/lang/String;')) {
+                            stack.pop(); // box name string
+                        }
+
                         const builder = stack.pop();
                         if (builder && builder.cubes) {
                             builder.cubes.push({
@@ -841,16 +923,16 @@ class ModelConverter {
                                 size: [dx, dy, dz],
                                 uv: [builder.uv[0], builder.uv[1]],
                                 inflate: inflate,
-                                mirror: builder.mirror
+                                mirror: mirrorOverride !== null ? mirrorOverride : builder.mirror
                             });
                             stack.push(builder);
                         }
-                    } else if (name === 'm_171419_' || name === 'offset') {
+                    } else if (name === 'm_171419_' || name === 'offset' || name === 'pivot' || name === 'method_32103') {
                         const z = toFloat(stack.pop());
                         const y = toFloat(stack.pop());
                         const x = toFloat(stack.pop());
                         stack.push({ pivot: [x, y, z], rotation: [0, 0, 0] });
-                    } else if (name === 'm_171423_' || name === 'offsetAndRotation') {
+                    } else if (name === 'm_171423_' || name === 'offsetAndRotation' || (name === 'of' && m.desc.includes('FFFFFF')) || name === 'method_32100') {
                         const rz = toFloat(stack.pop());
                         const ry = toFloat(stack.pop());
                         const rx = toFloat(stack.pop());
@@ -858,7 +940,12 @@ class ModelConverter {
                         const y = toFloat(stack.pop());
                         const x = toFloat(stack.pop());
                         stack.push({ pivot: [x, y, z], rotation: [rx, ry, rz] });
-                    } else if (name === 'm_171599_' || name === 'addOrReplaceChild') {
+                    } else if (name === 'rotation' || name === 'method_32101') {
+                        const rz = toFloat(stack.pop());
+                        const ry = toFloat(stack.pop());
+                        const rx = toFloat(stack.pop());
+                        stack.push({ pivot: [0, 0, 0], rotation: [rx, ry, rz] });
+                    } else if (name === 'm_171599_' || name === 'addOrReplaceChild' || name === 'addChild' || name === 'method_32098' || name === 'method_32099') {
                         const pose = stack.pop() || { pivot: [0, 0, 0], rotation: [0, 0, 0] };
                         const builder = stack.pop() || { cubes: [] };
                         const childName = stack.pop() || 'part';
@@ -914,13 +1001,13 @@ class ModelConverter {
 
                         geo.bones.push(bone);
                         stack.push({ name: childName, worldPivot });
-                    } else if (name === 'm_171565_' || name === 'create') {
+                    } else if (name === 'm_171565_' || name === 'create' || (name === 'of' && (m.className.includes('TexturedModelData') || m.desc.includes('TexturedModelData') || m.desc.includes('class_5607') || name === 'method_32110'))) {
                         const h = toInt(stack.pop());
                         const w = toInt(stack.pop());
-                        stack.pop(); // MeshDefinition
+                        stack.pop(); // MeshDefinition or ModelData
                         geo.texture_width = w;
                         geo.texture_height = h;
-                        stack.push('LayerDefinition');
+                        stack.push('ModelDataDefinition');
                     }
                     break;
                 }

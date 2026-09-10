@@ -93,14 +93,56 @@ class ModParser {
                 if (m0.authors) modInfo.authors = m0.authors;
             }
         } else if (zip.file('fabric.mod.json')) {
-            modInfo.loader = 'Fabric / Quilt';
+            modInfo.loader = 'Fabric';
             try {
                 const fJson = JSON.parse(await zip.file('fabric.mod.json').async('text'));
                 if (fJson.id) modInfo.modId = fJson.id;
                 if (fJson.name) modInfo.displayName = fJson.name;
                 if (fJson.version) modInfo.version = fJson.version;
                 if (fJson.description) modInfo.description = fJson.description;
-            } catch (e) {}
+                if (fJson.authors) {
+                    if (Array.isArray(fJson.authors)) {
+                        modInfo.authors = fJson.authors
+                            .map(a => (typeof a === 'string' ? a : (a && a.name ? a.name : '')))
+                            .filter(Boolean)
+                            .join(', ');
+                    } else if (typeof fJson.authors === 'string') {
+                        modInfo.authors = fJson.authors;
+                    }
+                }
+                // Custom Icon from Fabric
+                if (fJson.icon) {
+                    let iconPath = typeof fJson.icon === 'string' ? fJson.icon : (fJson.icon['128'] || fJson.icon['64'] || Object.values(fJson.icon)[0]);
+                    if (iconPath && zip.file(iconPath)) {
+                        const iconData = await zip.file(iconPath).async('arraybuffer');
+                        modInfo.customIcon = new Uint8Array(iconData);
+                    }
+                }
+            } catch (e) {
+                console.warn('Failed to parse fabric.mod.json:', e);
+            }
+        } else if (zip.file('quilt.mod.json')) {
+            modInfo.loader = 'Quilt';
+            try {
+                const qJson = JSON.parse(await zip.file('quilt.mod.json').async('text'));
+                const meta = (qJson.quilt_loader && qJson.quilt_loader.metadata) || {};
+                if (qJson.quilt_loader && qJson.quilt_loader.id) modInfo.modId = qJson.quilt_loader.id;
+                if (meta.name) modInfo.displayName = meta.name;
+                if (meta.version) modInfo.version = meta.version;
+                if (meta.description) modInfo.description = meta.description;
+                if (meta.contributors) {
+                    modInfo.authors = Object.keys(meta.contributors).join(', ');
+                }
+                if (meta.icon) {
+                    const iconPath = meta.icon;
+                    if (zip.file(iconPath)) {
+                        const iconData = await zip.file(iconPath).async('arraybuffer');
+                        modInfo.customIcon = new Uint8Array(iconData);
+                    }
+                }
+            } catch (e) {
+                console.warn('Failed to parse quilt.mod.json:', e);
+            }
         }
 
         // 2. Parse Translations (assets/<modid>/lang/en_us.json)
@@ -128,21 +170,29 @@ class ModParser {
             // Track raw file tree
             modInfo.rawFiles.push({ path, size: entry._data ? entry._data.uncompressedSize : 0 });
 
-            // Entity Textures
-            if (/assets\/[^/]+\/textures\/entity\/.*\.png$/i.test(lower)) {
+            // Entity Textures (supports Forge, NeoForge, Fabric, Quilt, and GeckoLib paths)
+            if (/assets\/[^/]+\/textures\/(?:models?\/)?entit(?:y|ies)\/.*\.png$/i.test(lower)) {
                 const blob = await entry.async('blob');
                 const arrayBuffer = await entry.async('arraybuffer');
                 const url = URL.createObjectURL(blob);
+                const pathParts = path.split('/');
+                const parentFolder = pathParts.length > 2 ? pathParts[pathParts.length - 2] : '';
+
                 const texObj = {
                     path,
                     name: basename,
+                    parentFolder,
                     url,
                     data: new Uint8Array(arrayBuffer),
                     blob
                 };
                 modInfo.entityTextures.push(texObj);
-                textureMap[basename.toLowerCase().replace(/\.png$/i, '')] = texObj;
+                const baseKey = basename.toLowerCase().replace(/\.png$/i, '');
+                textureMap[baseKey] = texObj;
                 textureMap[basename.toLowerCase()] = texObj;
+                if (parentFolder && !/entit(?:y|ies)/i.test(parentFolder)) {
+                    textureMap[`${parentFolder}_${baseKey}`] = texObj;
+                }
             }
             // Block Textures
             else if (/assets\/[^/]+\/textures\/block\/.*\.png$/i.test(lower)) {
@@ -172,7 +222,7 @@ class ModParser {
                 if (text.includes('AnimationDefinition') || text.includes('KeyframeAnimations')) {
                     modInfo.javaAnimations.push({ path, name: basename, content: text });
                 }
-                if (text.includes('Model') || text.includes('setupAnim') || text.includes('setRotationAngles') || text.includes('ModelPart') || text.includes('EntityModel')) {
+                if (text.includes('Model') || text.includes('setupAnim') || text.includes('setRotationAngles') || text.includes('ModelPart') || text.includes('EntityModel') || text.includes('TexturedModelData')) {
                     modInfo.javaModels.push({ path, name: basename, content: text });
                 }
             }
@@ -186,7 +236,7 @@ class ModParser {
                 const text = await entry.async('text');
                 if (text.includes('AnimationDefinition') || text.includes('KeyframeAnimations')) {
                     modInfo.javaAnimations.push({ path, name: basename, content: text });
-                } else if (text.includes('setupAnim') || text.includes('setRotationAngles') || text.includes('ModelPart')) {
+                } else if (text.includes('setupAnim') || text.includes('setRotationAngles') || text.includes('ModelPart') || text.includes('TexturedModelData')) {
                     modInfo.javaModels.push({ path, name: basename, content: text });
                 }
             }
@@ -216,6 +266,34 @@ class ModParser {
             }
         }
 
+        // Scan for Entity Dimensions (e.g. Fabric EntityDimensions.fixed(w, h) or Forge EntityType.Builder.sized)
+        const entityDimensions = {};
+        for (const jm of [...modInfo.javaModels, ...modInfo.javaAnimations]) {
+            if (!jm.content) continue;
+            // Match Fabric EntityDimensions.fixed(width, height)
+            const dimRegex = /(?:([A-Za-z0-9_]+)\s*=\s*)?.*?EntityDimensions\.(?:fixed|changing)\s*\(\s*([0-9.]+)f?\s*,\s*([0-9.]+)f?\s*\)/gi;
+            let dm;
+            while ((dm = dimRegex.exec(jm.content)) !== null) {
+                const entName = (dm[1] || '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                const w = parseFloat(dm[2]);
+                const h = parseFloat(dm[3]);
+                if (entName && w && h) {
+                    entityDimensions[entName] = { width: w, height: h };
+                }
+            }
+            // Match Forge/NeoForge .sized(w, h)
+            const sizeRegex = /(?:([A-Za-z0-9_]+)\s*=\s*)?.*?\.sized\s*\(\s*([0-9.]+)f?\s*,\s*([0-9.]+)f?\s*\)/gi;
+            let sm;
+            while ((sm = sizeRegex.exec(jm.content)) !== null) {
+                const entName = (sm[1] || '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                const w = parseFloat(sm[2]);
+                const h = parseFloat(sm[3]);
+                if (entName && w && h) {
+                    entityDimensions[entName] = { width: w, height: h };
+                }
+            }
+        }
+
         // 4. Synthesize Entities
         onProgress({ phase: 'entities', message: 'Synthesizing entity catalog...' });
         const entityRegistry = {};
@@ -239,6 +317,9 @@ class ModParser {
             const rawId = tex.name.replace(/\.png$/i, '').toLowerCase();
             const cleanId = rawId.replace(/[^a-z0-9_]/g, '_');
             const targetMob = mobAliases[cleanId] || cleanId;
+            const parentClean = (tex.parentFolder && !/entit(?:y|ies)/i.test(tex.parentFolder))
+                ? tex.parentFolder.toLowerCase().replace(/[^a-z0-9_]/g, '_')
+                : '';
 
             // Find friendly name from translations
             let friendlyName = '';
@@ -247,16 +328,23 @@ class ModParser {
                     friendlyName = v;
                     break;
                 }
+                if (parentClean && k.toLowerCase().includes(parentClean) && (k.startsWith('entity.') || k.startsWith('item.'))) {
+                    friendlyName = v;
+                    break;
+                }
             }
             if (!friendlyName) {
-                friendlyName = cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+                const displayNameBase = (parentClean && cleanId.includes('variant')) ? `${parentClean} ${cleanId}` : cleanId;
+                friendlyName = displayNameBase.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
             }
 
             // 1. Look for matching GeckoLib geo model
             let matchedGeo = null;
             for (const gm of modInfo.geoModels) {
                 const gName = gm.name.toLowerCase();
-                if (gName.includes(cleanId) || cleanId.includes(gName.replace('.geo.json', '')) || gName.includes(targetMob)) {
+                const gBase = gName.replace('.geo.json', '');
+                if (gName.includes(cleanId) || cleanId.includes(gBase) || gName.includes(targetMob) ||
+                    (parentClean && (gName.includes(parentClean) || parentClean.includes(gBase)))) {
                     try {
                         matchedGeo = ModelConverter.parseBedrockOrGecko(gm.content);
                         break;
@@ -275,7 +363,8 @@ class ModParser {
                         cleanId.includes(cSimple) ||
                         cSimple.includes(cleanId) ||
                         targetMob.includes(cSimple) ||
-                        cSimple.includes(targetMob)) {
+                        cSimple.includes(targetMob) ||
+                        (parentClean && (parentClean === cSimple || parentClean.includes(cSimple) || cSimple.includes(parentClean)))) {
                         matchedClass = cm.geometry;
                         break;
                     }
@@ -287,7 +376,9 @@ class ModParser {
             if (!matchedGeo && !matchedClass) {
                 for (const jm of modInfo.javaModels) {
                     const jName = jm.name.toLowerCase();
-                    if (jName.includes(cleanId) || cleanId.includes(jName.replace('model.java', '')) || jName.includes(targetMob)) {
+                    const jBase = jName.replace('model.java', '').replace('.java', '');
+                    if (jName.includes(cleanId) || cleanId.includes(jBase) || jName.includes(targetMob) ||
+                        (parentClean && (jName.includes(parentClean) || parentClean.includes(jBase)))) {
                         try {
                             matchedJava = ModelConverter.parseJava(jm.content, cleanId);
                             break;
@@ -306,6 +397,13 @@ class ModParser {
                         ? 'Java Source (.java)'
                         : 'Procedural Base Model'));
 
+            // Apply extracted collision dimensions if available (e.g. from Fabric EntityDimensions or Forge sized)
+            const matchedDim = entityDimensions[cleanId] || entityDimensions[targetMob] || (parentClean ? entityDimensions[parentClean] : null);
+            if (matchedDim) {
+                finalGeo.collision_width = matchedDim.width;
+                finalGeo.collision_height = matchedDim.height;
+            }
+
             const archetype = (typeof BedrockGenerator !== 'undefined')
                 ? BedrockGenerator.detectMobArchetype(cleanId, friendlyName)
                 : 'passive';
@@ -315,7 +413,8 @@ class ModParser {
             for (const af of modInfo.animationFiles) {
                 const aName = af.name.toLowerCase();
                 const aBase = aName.replace('.animation.json', '').replace('.json', '');
-                if (aName.includes(cleanId) || cleanId.includes(aBase) || aName.includes(targetMob) || targetMob.includes(aBase)) {
+                if (aName.includes(cleanId) || cleanId.includes(aBase) || aName.includes(targetMob) || targetMob.includes(aBase) ||
+                    (parentClean && (aName.includes(parentClean) || parentClean.includes(aBase)))) {
                     try {
                         matchedAnim = ModelConverter.convertAnimationToBedrock(af.content, cleanId);
                         if (matchedAnim) break;
@@ -325,7 +424,8 @@ class ModParser {
             if (!matchedAnim) {
                 for (const ja of [...modInfo.javaAnimations, ...modInfo.javaModels]) {
                     const jName = ja.name.toLowerCase();
-                    if (jName.includes(cleanId) || jName.includes(targetMob) || (ja.content && ja.content.toLowerCase().includes(cleanId))) {
+                    if (jName.includes(cleanId) || jName.includes(targetMob) || (parentClean && jName.includes(parentClean)) ||
+                        (ja.content && (ja.content.toLowerCase().includes(cleanId) || (parentClean && ja.content.toLowerCase().includes(parentClean))))) {
                         try {
                             matchedAnim = ModelConverter.convertAnimationToBedrock(ja.content, cleanId);
                             if (matchedAnim) break;

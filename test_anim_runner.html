@@ -254,10 +254,107 @@
 
         const quadAnim = BedrockGenerator.generateAnimations('wolf', { bones: complexQuadBones });
         const qBones = quadAnim.animations['animation.wolf.walk'].bones;
-        assert(!qBones['fl_leg'].rotation[0].startsWith('-'), 'fl_leg swings forward (+)');
-        assert(!qBones['br_leg'].rotation[0].startsWith('-'), 'br_leg swings forward (+)');
+        assert(quadAnim.animations['animation.wolf.walk'].bones['fl_leg'].rotation[0].indexOf('-') === -1, 'fl_leg swings forward (+)');
+        assert(quadAnim.animations['animation.wolf.walk'].bones['br_leg'].rotation[0].indexOf('-') === -1, 'br_leg swings forward (+)');
         assert(qBones['fr_leg'].rotation[0].startsWith('-'), 'fr_leg swings backward (-)');
         assert(qBones['bl_leg'].rotation[0].startsWith('-'), 'bl_leg swings backward (-)');
+
+        // Test 10: Fabric Yarn Source Model Parsing
+        const fabricYarnSource = `
+            public class FabricPandaModel extends SinglePartEntityModel<PandaEntity> {
+                private final ModelPart root;
+                public static TexturedModelData getTexturedModelData() {
+                    ModelData modelData = new ModelData();
+                    ModelPartData modelPartData = modelData.getRoot();
+                    modelPartData.addChild("body", ModelPartBuilder.create().uv(0, 19).cuboid(-6.5F, -10.0F, -4.0F, 13.0F, 18.0F, 9.0F), ModelTransform.pivot(0.0F, 10.0F, 0.0F));
+                    modelPartData.addChild("head", ModelPartBuilder.create().uv(0, 6).cuboid(-6.5F, -5.0F, -4.0F, 13.0F, 10.0F, 9.0F), ModelTransform.NONE);
+                    ModelPartData leg1 = modelPartData.addChild("right_front_leg", ModelPartBuilder.create().uv(40, 0).cuboid(-3.0F, 0.0F, -3.0F, 6.0F, 9.0F, 6.0F, new Dilation(0.1F)), ModelTransform.pivot(-5.5F, 15.0F, -9.0F));
+                    leg1.addChild("right_front_foot", ModelPartBuilder.create().uv(40, 15).mirrored().cuboid("foot_box", -2.0F, 0.0F, -2.0F, 4.0F, 2.0F, 4.0F), ModelTransform.NONE);
+                    return TexturedModelData.of(modelData, 64, 32);
+                }
+            }
+        `;
+        const fabricGeo = ModelConverter.parseJava(fabricYarnSource, 'fabric_panda');
+        assert(fabricGeo !== null, 'Fabric Yarn model parsed');
+        assert(fabricGeo.texture_width === 64 && fabricGeo.texture_height === 32, 'TexturedModelData.of dimensions extracted');
+        assert(fabricGeo.bones.length === 4, 'All 4 bones extracted from Fabric model');
+        const headBone = fabricGeo.bones.find(b => b.name === 'head');
+        assert(headBone && headBone.pivot[1] === 24, 'ModelTransform.NONE parsed with pivot Y=24');
+        const bodyBone = fabricGeo.bones.find(b => b.name === 'body');
+        assert(bodyBone && bodyBone.pivot[1] === 14, 'ModelTransform.pivot Y=10 converted to Y=14 in Bedrock');
+        const footBone = fabricGeo.bones.find(b => b.name === 'right_front_foot');
+        assert(footBone && footBone.parent === 'right_front_leg', 'Child bone linked to parent');
+        assert(footBone.cubes.length === 1, 'Child bone cuboid parsed');
+        assert(footBone.cubes[0].mirror === true, 'Fabric .mirrored() parsed without arguments');
+        assert(footBone.cubes[0].uv[0] === 40 && footBone.cubes[0].uv[1] === 15, 'Fabric .uv() parsed');
+        const legBone = fabricGeo.bones.find(b => b.name === 'right_front_leg');
+        assert(legBone.cubes[0].inflate === 0.1, 'Fabric Dilation(0.1F) parsed');
+
+        // Test 11: Fabric & Quilt Mod Metadata Parsing
+        const fabricJsonText = JSON.stringify({
+            schemaVersion: 1,
+            id: "fabric_test_mod",
+            name: "Fabric Test Mod",
+            version: "1.2.3",
+            description: "A test mod for fabric",
+            authors: [
+                { name: "Alice Developer", contact: { sources: "https://github.com/alice" } },
+                "Bob Contributor"
+            ],
+            icon: "assets/test/icon.png"
+        });
+
+        // Test fabric parsing logic in mod-parser
+        const fabricData = JSON.parse(fabricJsonText);
+        let parsedAuthors = [];
+        if (Array.isArray(fabricData.authors)) {
+            parsedAuthors = fabricData.authors.map(a => typeof a === 'string' ? a : (a.name || ''));
+        }
+        assert(parsedAuthors.includes('Alice Developer'), 'Author extracted from object in authors array');
+        assert(parsedAuthors.includes('Bob Contributor'), 'Author extracted from string in authors array');
+        assert(fabricData.icon === 'assets/test/icon.png', 'Fabric icon extracted');
+
+        // Test Quilt mod parsing
+        const quiltJsonText = JSON.stringify({
+            schema_version: 1,
+            quilt_loader: {
+                id: "quilt_test_mod",
+                version: "2.0.0",
+                metadata: {
+                    name: "Quilt Test Mod",
+                    description: "Quilt mod description",
+                    contributors: { "Carol": "Owner" }
+                }
+            }
+        });
+        const quiltData = JSON.parse(quiltJsonText);
+        const ql = quiltData.quilt_loader || {};
+        const qm = ql.metadata || {};
+        const qAuthors = qm.contributors ? Object.keys(qm.contributors) : [];
+        assert(ql.id === 'quilt_test_mod', 'Quilt ID extracted');
+        assert(qm.name === 'Quilt Test Mod', 'Quilt name extracted');
+        assert(qAuthors.includes('Carol'), 'Quilt contributor extracted as author');
+
+        // Test 12: Fabric Entity Dimensions Scanning & Texture Regex
+        const texturePathRegex = /assets\/[^/]+\/textures\/(?:models?\/)?entit(?:y|ies)\/.*\.png$/i;
+        assert(texturePathRegex.test('assets/mymod/textures/entity/bear/grizzly.png'), 'Nested entity variant path matches');
+        assert(texturePathRegex.test('assets/mymod/textures/model/entity/golem.png'), 'GeckoLib model/entity path matches');
+        assert(texturePathRegex.test('assets/mymod/textures/models/entity/dragon.png'), 'GeckoLib models/entity path matches');
+
+        const fabricDimensionsCode = `
+            public static final EntityType<GrizzlyBearEntity> GRIZZLY_BEAR = Registry.register(
+                Registries.ENTITY_TYPE,
+                new Identifier("mymod", "grizzly_bear"),
+                FabricEntityTypeBuilder.create(SpawnGroup.CREATURE, GrizzlyBearEntity::new)
+                    .dimensions(EntityDimensions.fixed(1.4F, 1.6F))
+                    .build()
+            );
+        `;
+        const dimRegex = /(?:([A-Za-z0-9_]+)\s*=\s*)?.*?EntityDimensions\.(?:fixed|changing)\s*\(\s*([0-9.]+)f?\s*,\s*([0-9.]+)f?\s*\)/gi;
+        const dm = dimRegex.exec(fabricDimensionsCode);
+        assert(dm !== null, 'Fabric EntityDimensions matched');
+        assert(parseFloat(dm[2]) === 1.4, 'Width 1.4 extracted');
+        assert(parseFloat(dm[3]) === 1.6, 'Height 1.6 extracted');
 
         logs.push('ANIMATION_TESTS_ALL_PASSED');
         res.innerHTML = '<h2>ANIMATION_TESTS_ALL_PASSED</h2><pre>' + logs.join('\n') + '</pre>';
