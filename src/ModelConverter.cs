@@ -110,11 +110,29 @@ namespace JavaToBedrock
         public static ModelGeometry ParseJavaEntity(string javaCode)
         {
             var geo = new ModelGeometry();
-            
+            if (string.IsNullOrEmpty(javaCode)) return geo;
+
+            javaCode = javaCode
+                .Replace("m_171576_()", "getRoot()")
+                .Replace("m_171599_(", "addOrReplaceChild(")
+                .Replace("m_171558_()", "create()")
+                .Replace("m_171514_(", "texOffs(")
+                .Replace("m_171488_(", "addBox(")
+                .Replace("m_171480_()", "mirror()")
+                .Replace("m_171555_(", "mirror(")
+                .Replace("m_171419_(", "offset(")
+                .Replace("m_171423_(", "offsetAndRotation(")
+                .Replace("m_171565_(", "create(")
+                .Replace("m_171324_(", "getChild(");
+            javaCode = Regex.Replace(javaCode, @"\(float\)", "");
+
             var classMatch = Regex.Match(javaCode, @"public\s+class\s+([A-Za-z0-9_]+)");
             if (classMatch.Success)
             {
-                geo.Identifier = "geometry." + classMatch.Groups[1].Value;
+                string id = classMatch.Groups[1].Value;
+                if (id.StartsWith("ModelNew", StringComparison.OrdinalIgnoreCase)) id = id.Substring(8);
+                else if (id.StartsWith("Model", StringComparison.OrdinalIgnoreCase)) id = id.Substring(5);
+                geo.Identifier = "geometry." + (string.IsNullOrEmpty(id) ? classMatch.Groups[1].Value : id).ToLowerInvariant();
             }
 
             var texLayerMatch = Regex.Match(javaCode, @"LayerDefinition\.create\s*\(\s*[A-Za-z0-9_]+\s*,\s*(\d+)\s*,\s*(\d+)\s*\)");
@@ -661,7 +679,9 @@ namespace JavaToBedrock
         {
             var clean = Regex.Replace(text, @"new\s+CubeDeformation\s*\((.*?)\)", "$1");
             clean = Regex.Replace(clean, @"new\s+Dilation\s*\((.*?)\)", "$1");
-            var matches = Regex.Matches(clean, @"-?\d+\.?\d*");
+            clean = Regex.Replace(clean, @"\(float\)", "");
+            clean = Regex.Replace(clean, @"[fF](?![a-zA-Z])", "");
+            var matches = Regex.Matches(clean, @"-?\d+\.?\d*(?:[eE][-+]?\d+)?");
             var result = new List<float>();
             foreach (Match m in matches)
             {
@@ -677,6 +697,529 @@ namespace JavaToBedrock
         private static float RadToDeg(float rad)
         {
             return (float)(rad * (180.0 / Math.PI));
+        }
+
+        public static ModelGeometry ParseJavaClassFile(string path)
+        {
+            if (!File.Exists(path)) return null;
+            byte[] bytes = File.ReadAllBytes(path);
+            string name = Path.GetFileNameWithoutExtension(path);
+            return ParseJavaClass(bytes, name);
+        }
+
+        public static ModelGeometry ParseJavaClass(byte[] bytes, string fallbackName = "model")
+        {
+            if (bytes == null || bytes.Length < 10) return null;
+
+            using (var ms = new MemoryStream(bytes))
+            using (var reader = new BinaryReader(ms))
+            {
+                uint magic = ReadUInt32BE(reader);
+                if (magic != 0xCAFEBABE) return null;
+
+                ushort minor = ReadUInt16BE(reader);
+                ushort major = ReadUInt16BE(reader);
+                ushort cpCount = ReadUInt16BE(reader);
+
+                object[] cp = new object[cpCount];
+                byte[] cpTags = new byte[cpCount];
+
+                for (int i = 1; i < cpCount; i++)
+                {
+                    byte tag = reader.ReadByte();
+                    cpTags[i] = tag;
+                    switch (tag)
+                    {
+                        case 1:
+                            ushort len = ReadUInt16BE(reader);
+                            byte[] utf8Bytes = reader.ReadBytes(len);
+                            cp[i] = Encoding.UTF8.GetString(utf8Bytes);
+                            break;
+                        case 3:
+                            cp[i] = ReadInt32BE(reader);
+                            break;
+                        case 4:
+                            cp[i] = ReadFloatBE(reader);
+                            break;
+                        case 5:
+                        case 6:
+                            reader.ReadBytes(8);
+                            i++;
+                            break;
+                        case 7:
+                        case 8:
+                            cp[i] = (int)ReadUInt16BE(reader);
+                            break;
+                        case 9:
+                        case 10:
+                        case 11:
+                            cp[i] = new int[] { ReadUInt16BE(reader), ReadUInt16BE(reader) };
+                            break;
+                        case 12:
+                            cp[i] = new int[] { ReadUInt16BE(reader), ReadUInt16BE(reader) };
+                            break;
+                        case 15:
+                            reader.ReadByte(); reader.ReadInt16();
+                            break;
+                        case 16:
+                            reader.ReadInt16();
+                            break;
+                        case 17:
+                        case 18:
+                            reader.ReadInt32();
+                            break;
+                        case 19:
+                        case 20:
+                            reader.ReadInt16();
+                            break;
+                    }
+                }
+
+                ushort accessFlags = ReadUInt16BE(reader);
+                ushort thisClass = ReadUInt16BE(reader);
+                ushort superClass = ReadUInt16BE(reader);
+
+                string className = ResolveClassName(cp, thisClass);
+
+                ushort interfacesCount = ReadUInt16BE(reader);
+                reader.ReadBytes(interfacesCount * 2);
+
+                ushort fieldsCount = ReadUInt16BE(reader);
+                for (int f = 0; f < fieldsCount; f++)
+                {
+                    reader.ReadUInt16(); reader.ReadUInt16(); reader.ReadUInt16();
+                    SkipAttributes(reader);
+                }
+
+                ushort methodsCount = ReadUInt16BE(reader);
+                for (int m = 0; m < methodsCount; m++)
+                {
+                    ushort mAccess = ReadUInt16BE(reader);
+                    ushort mNameIdx = ReadUInt16BE(reader);
+                    ushort mDescIdx = ReadUInt16BE(reader);
+                    string mName = cp[mNameIdx] as string;
+                    string mDesc = cp[mDescIdx] as string;
+
+                    ushort attrCount = ReadUInt16BE(reader);
+                    for (int a = 0; a < attrCount; a++)
+                    {
+                        ushort aNameIdx = ReadUInt16BE(reader);
+                        uint aLen = ReadUInt32BE(reader);
+                        string aName = cp[aNameIdx] as string;
+
+                        if (aName == "Code")
+                        {
+                            ushort maxStack = ReadUInt16BE(reader);
+                            ushort maxLocals = ReadUInt16BE(reader);
+                            uint codeLen = ReadUInt32BE(reader);
+                            byte[] code = reader.ReadBytes((int)codeLen);
+                            ushort exCount = ReadUInt16BE(reader);
+                            reader.ReadBytes(exCount * 8);
+                            SkipAttributes(reader);
+
+                            if (mName == "createBodyLayer")
+                            {
+                                return SimulateCreateBodyLayer(code, cp, className, fallbackName);
+                            }
+                        }
+                        else
+                        {
+                            reader.ReadBytes((int)aLen);
+                        }
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private class CubeBuilderState
+        {
+            public float[] UV = new float[2];
+            public bool Mirror = false;
+            public List<ModelCube> Cubes = new List<ModelCube>();
+        }
+
+        private class PartPoseState
+        {
+            public float[] Pivot = new float[3];
+            public float[] Rotation = new float[3];
+        }
+
+        private class PartDefState
+        {
+            public string Name;
+            public float[] WorldPivot = new float[3];
+        }
+
+        private class DeformationState
+        {
+            public float Inflate = 0f;
+        }
+
+        private static ModelGeometry SimulateCreateBodyLayer(byte[] code, object[] cp, string fullClassName, string fallbackName)
+        {
+            var geo = new ModelGeometry();
+            string simpleName = !string.IsNullOrEmpty(fullClassName) ? fullClassName : fallbackName;
+            if (simpleName.Contains("/")) simpleName = simpleName.Substring(simpleName.LastIndexOf('/') + 1);
+            if (simpleName.StartsWith("ModelNew", StringComparison.OrdinalIgnoreCase)) simpleName = simpleName.Substring(8);
+            else if (simpleName.StartsWith("Model", StringComparison.OrdinalIgnoreCase)) simpleName = simpleName.Substring(5);
+            geo.Identifier = "geometry." + simpleName.ToLowerInvariant();
+
+            var stack = new Stack<object>();
+            var locals = new Dictionary<int, object>();
+
+            int pc = 0;
+            while (pc < code.Length)
+            {
+                byte op = code[pc++];
+                switch (op)
+                {
+                    case 0x00: break;
+                    case 0x01: stack.Push(null); break;
+                    case 0x02: stack.Push(-1); break;
+                    case 0x03: stack.Push(0); break;
+                    case 0x04: stack.Push(1); break;
+                    case 0x05: stack.Push(2); break;
+                    case 0x06: stack.Push(3); break;
+                    case 0x07: stack.Push(4); break;
+                    case 0x08: stack.Push(5); break;
+                    case 0x09: stack.Push(0L); break;
+                    case 0x0a: stack.Push(1L); break;
+                    case 0x0b: stack.Push(0.0f); break;
+                    case 0x0c: stack.Push(1.0f); break;
+                    case 0x0d: stack.Push(2.0f); break;
+                    case 0x10: stack.Push((int)(sbyte)code[pc++]); break;
+                    case 0x11: stack.Push((int)(short)((code[pc++] << 8) | code[pc++])); break;
+                    case 0x12: { int idx = code[pc++]; stack.Push(ResolveConstant(cp, idx)); break; }
+                    case 0x13:
+                    case 0x14: { int idx = (code[pc++] << 8) | code[pc++]; stack.Push(ResolveConstant(cp, idx)); break; }
+                    case 0x15:
+                    case 0x17:
+                    case 0x19: { int idx = code[pc++]; stack.Push(locals.ContainsKey(idx) ? locals[idx] : null); break; }
+                    case 0x1a: stack.Push(GetLocal(locals, 0)); break;
+                    case 0x1b: stack.Push(GetLocal(locals, 1)); break;
+                    case 0x1c: stack.Push(GetLocal(locals, 2)); break;
+                    case 0x1d: stack.Push(GetLocal(locals, 3)); break;
+                    case 0x22: stack.Push(GetLocal(locals, 0)); break;
+                    case 0x23: stack.Push(GetLocal(locals, 1)); break;
+                    case 0x24: stack.Push(GetLocal(locals, 2)); break;
+                    case 0x25: stack.Push(GetLocal(locals, 3)); break;
+                    case 0x2a: stack.Push(GetLocal(locals, 0)); break;
+                    case 0x2b: stack.Push(GetLocal(locals, 1)); break;
+                    case 0x2c: stack.Push(GetLocal(locals, 2)); break;
+                    case 0x2d: stack.Push(GetLocal(locals, 3)); break;
+                    case 0x36:
+                    case 0x38:
+                    case 0x3a: { int idx = code[pc++]; locals[idx] = stack.Pop(); break; }
+                    case 0x3b: locals[0] = stack.Pop(); break;
+                    case 0x3c: locals[1] = stack.Pop(); break;
+                    case 0x3d: locals[2] = stack.Pop(); break;
+                    case 0x3e: locals[3] = stack.Pop(); break;
+                    case 0x43: locals[0] = stack.Pop(); break;
+                    case 0x44: locals[1] = stack.Pop(); break;
+                    case 0x45: locals[2] = stack.Pop(); break;
+                    case 0x46: locals[3] = stack.Pop(); break;
+                    case 0x4b: locals[0] = stack.Pop(); break;
+                    case 0x4c: locals[1] = stack.Pop(); break;
+                    case 0x4d: locals[2] = stack.Pop(); break;
+                    case 0x4e: locals[3] = stack.Pop(); break;
+                    case 0x57: if (stack.Count > 0) stack.Pop(); break;
+                    case 0x59: stack.Push(stack.Peek()); break;
+                    case 0x76: stack.Push(-ToFloat(stack.Pop())); break;
+                    case 0xbb:
+                        {
+                            int cidx = (code[pc++] << 8) | code[pc++];
+                            string cName = ResolveClassName(cp, cidx);
+                            if (cName.Contains("CubeDeformation")) stack.Push(new DeformationState());
+                            else if (cName.Contains("MeshDefinition")) stack.Push("MeshDefinition");
+                            else stack.Push("NEW_" + cidx);
+                            break;
+                        }
+                    case 0xb6:
+                    case 0xb7:
+                    case 0xb8:
+                        {
+                            int mIdx = (code[pc++] << 8) | code[pc++];
+                            var mInfo = ResolveMethod(cp, mIdx);
+                            HandleClassMethodCall(mInfo, stack, geo);
+                            break;
+                        }
+                    case 0xb0:
+                        geo.CalculateVisibleBounds();
+                        return geo;
+                }
+            }
+
+            geo.CalculateVisibleBounds();
+            return geo;
+        }
+
+        private static void HandleClassMethodCall(MethodRefInfo m, Stack<object> stack, ModelGeometry geo)
+        {
+            string name = m.Name;
+            if (name == "m_171576_" || name == "getRoot")
+            {
+                stack.Pop();
+                stack.Push(new PartDefState { Name = "root", WorldPivot = new float[] { 0, 24, 0 } });
+            }
+            else if (name == "m_171558_" || name == "create")
+            {
+                stack.Push(new CubeBuilderState());
+            }
+            else if (name == "m_171514_" || name == "texOffs")
+            {
+                int v = ToInt(stack.Pop());
+                int u = ToInt(stack.Pop());
+                var builder = stack.Pop() as CubeBuilderState;
+                if (builder != null)
+                {
+                    builder.UV = new float[] { u, v };
+                    stack.Push(builder);
+                }
+            }
+            else if (name == "m_171480_" || (name == "mirror" && !m.Desc.Contains("Z")))
+            {
+                var builder = stack.Pop() as CubeBuilderState;
+                if (builder != null)
+                {
+                    builder.Mirror = true;
+                    stack.Push(builder);
+                }
+            }
+            else if (name == "m_171555_" || (name == "mirror" && m.Desc.Contains("Z")))
+            {
+                int val = ToInt(stack.Pop());
+                var builder = stack.Pop() as CubeBuilderState;
+                if (builder != null)
+                {
+                    builder.Mirror = (val != 0);
+                    stack.Push(builder);
+                }
+            }
+            else if (name == "<init>" && m.ClassName.Contains("CubeDeformation"))
+            {
+                float inflate = ToFloat(stack.Pop());
+                var def = stack.Pop() as DeformationState;
+                if (def != null) def.Inflate = inflate;
+            }
+            else if (name == "<init>" && m.ClassName.Contains("MeshDefinition"))
+            {
+                stack.Pop();
+                stack.Push("MeshDefinition");
+            }
+            else if (name == "m_171488_" || name == "addBox")
+            {
+                object defObj = stack.Pop();
+                float inflate = defObj is DeformationState ? ((DeformationState)defObj).Inflate : (defObj is float ? (float)defObj : 0f);
+                float dz = ToFloat(stack.Pop());
+                float dy = ToFloat(stack.Pop());
+                float dx = ToFloat(stack.Pop());
+                float z = ToFloat(stack.Pop());
+                float y = ToFloat(stack.Pop());
+                float x = ToFloat(stack.Pop());
+                var builder = stack.Pop() as CubeBuilderState;
+                if (builder != null)
+                {
+                    builder.Cubes.Add(new ModelCube
+                    {
+                        Origin = new float[] { x, y, z },
+                        Size = new float[] { dx, dy, dz },
+                        UV = new float[] { builder.UV[0], builder.UV[1] },
+                        Inflate = inflate,
+                        Mirror = builder.Mirror
+                    });
+                    stack.Push(builder);
+                }
+            }
+            else if (name == "m_171419_" || name == "offset")
+            {
+                float z = ToFloat(stack.Pop());
+                float y = ToFloat(stack.Pop());
+                float x = ToFloat(stack.Pop());
+                stack.Push(new PartPoseState { Pivot = new float[] { x, y, z }, Rotation = new float[] { 0, 0, 0 } });
+            }
+            else if (name == "m_171423_" || name == "offsetAndRotation")
+            {
+                float rz = ToFloat(stack.Pop());
+                float ry = ToFloat(stack.Pop());
+                float rx = ToFloat(stack.Pop());
+                float z = ToFloat(stack.Pop());
+                float y = ToFloat(stack.Pop());
+                float x = ToFloat(stack.Pop());
+                stack.Push(new PartPoseState { Pivot = new float[] { x, y, z }, Rotation = new float[] { rx, ry, rz } });
+            }
+            else if (name == "m_171599_" || name == "addOrReplaceChild")
+            {
+                var pose = stack.Pop() as PartPoseState ?? new PartPoseState();
+                var builder = stack.Pop() as CubeBuilderState ?? new CubeBuilderState();
+                string childName = stack.Pop() as string ?? "part";
+                var parentDef = stack.Pop() as PartDefState;
+
+                string parentName = (parentDef != null && parentDef.Name != "root") ? parentDef.Name : null;
+                float[] parentWorldPivot = parentDef != null ? parentDef.WorldPivot : new float[] { 0, 24, 0 };
+
+                float[] worldPivot = new float[3];
+                if (parentName == null)
+                {
+                    worldPivot[0] = (float)Math.Round(pose.Pivot[0], 4);
+                    worldPivot[1] = (float)Math.Round(24f - pose.Pivot[1], 4);
+                    worldPivot[2] = (float)Math.Round(pose.Pivot[2], 4);
+                }
+                else
+                {
+                    worldPivot[0] = (float)Math.Round(parentWorldPivot[0] + pose.Pivot[0], 4);
+                    worldPivot[1] = (float)Math.Round(parentWorldPivot[1] - pose.Pivot[1], 4);
+                    worldPivot[2] = (float)Math.Round(parentWorldPivot[2] + pose.Pivot[2], 4);
+                }
+
+                var bone = new ModelBone
+                {
+                    Name = childName,
+                    Parent = parentName,
+                    Pivot = worldPivot,
+                    Rotation = new float[] {
+                        (float)Math.Round(pose.Rotation[0] * (180.0 / Math.PI), 4),
+                        (float)Math.Round(pose.Rotation[1] * (180.0 / Math.PI), 4),
+                        (float)Math.Round(pose.Rotation[2] * (180.0 / Math.PI), 4)
+                    }
+                };
+
+                foreach (var c in builder.Cubes)
+                {
+                    bone.Cubes.Add(new ModelCube
+                    {
+                        Origin = new float[] {
+                            (float)Math.Round(worldPivot[0] + c.Origin[0], 4),
+                            (float)Math.Round(worldPivot[1] - c.Origin[1] - c.Size[1], 4),
+                            (float)Math.Round(worldPivot[2] + c.Origin[2], 4)
+                        },
+                        Size = c.Size,
+                        UV = c.UV,
+                        Inflate = c.Inflate,
+                        Mirror = c.Mirror
+                    });
+                }
+
+                geo.Bones.Add(bone);
+                stack.Push(new PartDefState { Name = childName, WorldPivot = worldPivot });
+            }
+            else if (name == "m_171565_" || name == "create")
+            {
+                int h = ToInt(stack.Pop());
+                int w = ToInt(stack.Pop());
+                stack.Pop();
+                geo.TextureWidth = w;
+                geo.TextureHeight = h;
+                stack.Push("LayerDefinition");
+            }
+        }
+
+        private static object GetLocal(Dictionary<int, object> l, int idx)
+        {
+            return l.ContainsKey(idx) ? l[idx] : null;
+        }
+
+        private static float ToFloat(object obj)
+        {
+            if (obj == null) return 0f;
+            if (obj is float) return (float)obj;
+            if (obj is int) return (float)(int)obj;
+            if (obj is double) return (float)(double)obj;
+            return 0f;
+        }
+
+        private static int ToInt(object obj)
+        {
+            if (obj == null) return 0;
+            if (obj is int) return (int)obj;
+            if (obj is float) return (int)(float)obj;
+            return 0;
+        }
+
+        private static object ResolveConstant(object[] cp, int idx)
+        {
+            if (idx <= 0 || idx >= cp.Length) return null;
+            var val = cp[idx];
+            if (val is int)
+            {
+                int sIdx = (int)val;
+                if (sIdx > 0 && sIdx < cp.Length && cp[sIdx] is string)
+                    return cp[sIdx];
+            }
+            return val;
+        }
+
+        private static string ResolveClassName(object[] cp, int classIdx)
+        {
+            if (classIdx > 0 && classIdx < cp.Length && cp[classIdx] is int)
+            {
+                int sIdx = (int)cp[classIdx];
+                return cp[sIdx] as string;
+            }
+            return "";
+        }
+
+        private class MethodRefInfo
+        {
+            public string ClassName;
+            public string Name;
+            public string Desc;
+        }
+
+        private static MethodRefInfo ResolveMethod(object[] cp, int mIdx)
+        {
+            if (mIdx <= 0 || mIdx >= cp.Length) return new MethodRefInfo { Name = "" };
+            var arr = cp[mIdx] as int[];
+            if (arr == null) return new MethodRefInfo { Name = "" };
+
+            int cIdx = arr[0];
+            int natIdx = arr[1];
+
+            string cName = ResolveClassName(cp, cIdx);
+
+            var nat = (natIdx > 0 && natIdx < cp.Length) ? cp[natIdx] as int[] : null;
+            string mName = (nat != null && nat[0] > 0 && nat[0] < cp.Length) ? cp[nat[0]] as string : "";
+            string mDesc = (nat != null && nat[1] > 0 && nat[1] < cp.Length) ? cp[nat[1]] as string : "";
+
+            return new MethodRefInfo { ClassName = cName, Name = mName, Desc = mDesc };
+        }
+
+        private static void SkipAttributes(BinaryReader reader)
+        {
+            ushort count = ReadUInt16BE(reader);
+            for (int i = 0; i < count; i++)
+            {
+                reader.ReadUInt16();
+                uint len = ReadUInt32BE(reader);
+                reader.ReadBytes((int)len);
+            }
+        }
+
+        private static ushort ReadUInt16BE(BinaryReader r)
+        {
+            byte[] b = r.ReadBytes(2);
+            return (ushort)((b[0] << 8) | b[1]);
+        }
+
+        private static uint ReadUInt32BE(BinaryReader r)
+        {
+            byte[] b = r.ReadBytes(4);
+            return (uint)((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]);
+        }
+
+        private static int ReadInt32BE(BinaryReader r)
+        {
+            byte[] b = r.ReadBytes(4);
+            return (int)((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]);
+        }
+
+        private static float ReadFloatBE(BinaryReader r)
+        {
+            byte[] b = r.ReadBytes(4);
+            if (BitConverter.IsLittleEndian)
+                Array.Reverse(b);
+            return BitConverter.ToSingle(b, 0);
         }
     }
 
@@ -713,17 +1256,22 @@ namespace JavaToBedrock
                 {
                     sb.AppendLine(string.Format(Inv, "\t\t\t\t\t\"parent\": \"{0}\",", bone.Parent));
                 }
-                sb.AppendLine(string.Format(Inv, "\t\t\t\t\t\"pivot\": [{0}, {1}, {2}],",
+                sb.Append(string.Format(Inv, "\t\t\t\t\t\"pivot\": [{0}, {1}, {2}]",
                     FormatFloat(bone.Pivot[0]), FormatFloat(bone.Pivot[1]), FormatFloat(bone.Pivot[2])));
 
-                if (bone.Rotation[0] != 0 || bone.Rotation[1] != 0 || bone.Rotation[2] != 0)
+                bool hasRot = bone.Rotation[0] != 0 || bone.Rotation[1] != 0 || bone.Rotation[2] != 0;
+                bool hasCubes = bone.Cubes.Count > 0;
+
+                if (hasRot)
                 {
-                    sb.AppendLine(string.Format(Inv, "\t\t\t\t\t\"rotation\": [{0}, {1}, {2}],",
+                    sb.AppendLine(",");
+                    sb.Append(string.Format(Inv, "\t\t\t\t\t\"rotation\": [{0}, {1}, {2}]",
                         FormatFloat(bone.Rotation[0]), FormatFloat(bone.Rotation[1]), FormatFloat(bone.Rotation[2])));
                 }
 
-                if (bone.Cubes.Count > 0)
+                if (hasCubes)
                 {
+                    sb.AppendLine(",");
                     sb.AppendLine("\t\t\t\t\t\"cubes\": [");
                     for (int c = 0; c < bone.Cubes.Count; c++)
                     {
@@ -746,9 +1294,10 @@ namespace JavaToBedrock
                         if (c < bone.Cubes.Count - 1) cubeStr += ",";
                         sb.AppendLine("\t\t\t\t\t\t" + cubeStr);
                     }
-                    sb.AppendLine("\t\t\t\t\t]");
+                    sb.Append("\t\t\t\t\t]");
                 }
 
+                sb.AppendLine();
                 sb.Append("\t\t\t\t}");
                 if (b < geo.Bones.Count - 1) sb.Append(",");
                 sb.AppendLine();
@@ -1039,14 +1588,25 @@ namespace JavaToBedrock
     }
     #endregion
 
+    public class ConversionResult
+    {
+        public bool Success { get; set; }
+        public string InputPath { get; set; }
+        public string OutputPath { get; set; }
+        public string SourceFormat { get; set; }
+        public string TargetFormat { get; set; }
+        public int BoneCount { get; set; }
+        public int CubeCount { get; set; }
+        public string ErrorMessage { get; set; }
+    }
+
     public class Program
     {
+        private static readonly string[] SupportedExtensions = new string[] { ".java", ".jem", ".jpm", ".json", ".class" };
+
         public static int Main(string[] args)
         {
             Console.OutputEncoding = Encoding.UTF8;
-
-            string inputPath = null;
-            string outputPath = null;
 
             if (args.Length > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "/?"))
             {
@@ -1055,19 +1615,43 @@ namespace JavaToBedrock
                 return 0;
             }
 
-            if (args.Length > 0)
+            string outDir = null;
+            string forcedTarget = null;
+            bool recursive = false;
+            bool forceBulk = false;
+            List<string> positionalArgs = new List<string>();
+
+            for (int i = 0; i < args.Length; i++)
             {
-                inputPath = args[0].Trim('"', '\'', ' ');
-                if (args.Length > 1 && !args[1].StartsWith("-"))
+                string arg = args[i].Trim('"', '\'', ' ');
+                if (arg == "-r" || arg == "--recursive")
                 {
-                    outputPath = args[1].Trim('"', '\'', ' ');
+                    recursive = true;
+                }
+                else if (arg == "-b" || arg == "--bulk")
+                {
+                    forceBulk = true;
+                }
+                else if ((arg == "-o" || arg == "--out" || arg == "--output") && i + 1 < args.Length)
+                {
+                    outDir = args[++i].Trim('"', '\'', ' ');
+                }
+                else if ((arg == "-t" || arg == "--target" || arg == "-f" || arg == "--format") && i + 1 < args.Length)
+                {
+                    forcedTarget = args[++i].Trim('"', '\'', ' ');
+                }
+                else if (!arg.StartsWith("-"))
+                {
+                    positionalArgs.Add(arg);
                 }
             }
-            else
+
+            // Interactive prompt if no positional arguments provided
+            if (positionalArgs.Count == 0)
             {
                 PrintBanner();
                 Console.ForegroundColor = ConsoleColor.Cyan;
-                Console.Write("Enter path to model file (or drag & drop file here): ");
+                Console.Write("Enter path to model file or directory (or drag & drop here): ");
                 Console.ResetColor();
 
                 string line = Console.ReadLine();
@@ -1077,35 +1661,183 @@ namespace JavaToBedrock
                     PauseIfInteractive();
                     return 0;
                 }
-                inputPath = line.Trim('"', '\'', ' ');
+                positionalArgs.Add(line.Trim('"', '\'', ' '));
             }
 
-            if (!File.Exists(inputPath))
+            // Case 1: Standard single file with explicit output file
+            // e.g. java2bedrock input.java output.geo.json
+            if (positionalArgs.Count == 2 && File.Exists(positionalArgs[0]) && !Directory.Exists(positionalArgs[1]) && !forceBulk && string.IsNullOrEmpty(outDir))
+            {
+                string inputFile = positionalArgs[0];
+                string outputFile = positionalArgs[1];
+
+                PrintBanner();
+                Console.WriteLine("Single file conversion: " + Path.GetFileName(inputFile));
+                var res = ConvertSingleFile(inputFile, outputFile, forcedTarget);
+                if (res.Success)
+                {
+                    Console.ForegroundColor = ConsoleColor.Green;
+                    Console.WriteLine(string.Format("[SUCCESS] Parsed {0} bone(s) with {1} cube(s).", res.BoneCount, res.CubeCount));
+                    Console.WriteLine("Format: " + res.TargetFormat);
+                    Console.WriteLine("\n[DONE] Saved converted model to:");
+                    Console.WriteLine("  -> " + Path.GetFullPath(res.OutputPath));
+                    Console.ResetColor();
+                    return 0;
+                }
+                else
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.WriteLine("\n[ERROR] Conversion failed: " + res.ErrorMessage);
+                    Console.ResetColor();
+                    return 1;
+                }
+            }
+
+            // If 2 positional arguments and first is directory, second is output directory
+            if (positionalArgs.Count == 2 && Directory.Exists(positionalArgs[0]) && string.IsNullOrEmpty(outDir))
+            {
+                outDir = positionalArgs[1];
+                positionalArgs.RemoveAt(1);
+            }
+
+            // Collect all candidate input files
+            List<string> inputFiles = new List<string>();
+            foreach (string pos in positionalArgs)
+            {
+                if (Directory.Exists(pos))
+                {
+                    forceBulk = true;
+                    var searchOpt = recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
+                    try
+                    {
+                        var files = Directory.GetFiles(pos, "*.*", searchOpt);
+                        foreach (var f in files)
+                        {
+                            if (IsSupportedFile(f))
+                            {
+                                inputFiles.Add(f);
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.ForegroundColor = ConsoleColor.Red;
+                        Console.WriteLine("[ERROR] Could not read directory: " + ex.Message);
+                        Console.ResetColor();
+                    }
+                }
+                else if (pos.Contains("*") || pos.Contains("?"))
+                {
+                    forceBulk = true;
+                    try
+                    {
+                        string dir = Path.GetDirectoryName(pos);
+                        if (string.IsNullOrEmpty(dir)) dir = Directory.GetCurrentDirectory();
+                        string pattern = Path.GetFileName(pos);
+                        var files = Directory.GetFiles(dir, pattern, recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly);
+                        foreach (var f in files)
+                        {
+                            if (IsSupportedFile(f)) inputFiles.Add(f);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.ForegroundColor = ConsoleColor.Red;
+                        Console.WriteLine("[ERROR] Wildcard search failed: " + ex.Message);
+                        Console.ResetColor();
+                    }
+                }
+                else if (File.Exists(pos))
+                {
+                    inputFiles.Add(pos);
+                }
+                else
+                {
+                    Console.ForegroundColor = ConsoleColor.Yellow;
+                    Console.WriteLine("[WARN] File or directory not found: " + pos);
+                    Console.ResetColor();
+                }
+            }
+
+            // If no files found
+            if (inputFiles.Count == 0)
             {
                 Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine("\n[ERROR] Input file not found: " + inputPath);
+                Console.WriteLine("\n[ERROR] No valid model files found to convert.");
                 Console.ResetColor();
-                PauseIfInteractive();
+                if (args.Length == 0) PauseIfInteractive();
                 return 1;
             }
 
+            // If single file and not forced bulk mode, run standard single mode
+            if (inputFiles.Count == 1 && !forceBulk && string.IsNullOrEmpty(outDir))
+            {
+                string singleInput = inputFiles[0];
+                PrintBanner();
+                Console.WriteLine("Converting: " + Path.GetFileName(singleInput));
+                var res = ConvertSingleFile(singleInput, null, forcedTarget);
+                if (res.Success)
+                {
+                    Console.ForegroundColor = ConsoleColor.Green;
+                    Console.WriteLine(string.Format("[SUCCESS] Parsed {0} bone(s) with {1} cube(s).", res.BoneCount, res.CubeCount));
+                    Console.WriteLine("Format: " + res.TargetFormat);
+                    Console.WriteLine("\n[DONE] Saved converted model to:");
+                    Console.WriteLine("  -> " + Path.GetFullPath(res.OutputPath));
+                    Console.ResetColor();
+                    if (args.Length == 0) PauseIfInteractive();
+                    return 0;
+                }
+                else
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.WriteLine("\n[ERROR] Conversion failed: " + res.ErrorMessage);
+                    Console.ResetColor();
+                    if (args.Length == 0) PauseIfInteractive();
+                    return 1;
+                }
+            }
+
+            // Bulk Mode
+            int bulkResult = RunBulkConversion(inputFiles, outDir, forcedTarget);
+            if (args.Length == 0) PauseIfInteractive();
+            return bulkResult;
+        }
+
+        public static ConversionResult ConvertSingleFile(string inputPath, string outputPath, string forcedTarget)
+        {
+            var result = new ConversionResult();
+            result.InputPath = inputPath;
             try
             {
+                if (!File.Exists(inputPath))
+                {
+                    result.Success = false;
+                    result.ErrorMessage = "Input file not found: " + inputPath;
+                    return result;
+                }
+
                 string ext = Path.GetExtension(inputPath).ToLowerInvariant();
-                string content = File.ReadAllText(inputPath, Encoding.UTF8);
+                string content = ext != ".class" ? File.ReadAllText(inputPath, Encoding.UTF8) : null;
 
                 ModelGeometry model = null;
                 bool targetBedrock = true;
+                string sourceFormatDesc = "Unknown";
 
-                if (ext == ".java")
+                if (ext == ".class")
                 {
-                    Console.WriteLine("Parsing Java Entity Model (.java)...");
+                    sourceFormatDesc = "Compiled Java Class (.class)";
+                    model = ModelParser.ParseJavaClassFile(inputPath);
+                    targetBedrock = true;
+                }
+                else if (ext == ".java")
+                {
+                    sourceFormatDesc = "Java Entity (.java)";
                     model = ModelParser.ParseJavaEntity(content);
                     targetBedrock = true;
                 }
                 else if (ext == ".jem" || ext == ".jpm")
                 {
-                    Console.WriteLine("Parsing OptiFine CEM Model (" + ext + ")...");
+                    sourceFormatDesc = "OptiFine CEM (" + ext + ")";
                     model = ModelParser.ParseOptiFineJem(content);
                     targetBedrock = true;
                 }
@@ -1113,25 +1845,25 @@ namespace JavaToBedrock
                 {
                     if (content.Contains("\"minecraft:geometry\""))
                     {
-                        Console.WriteLine("Parsing Bedrock Geometry (.geo.json)...");
+                        sourceFormatDesc = "Bedrock Geometry (.geo.json)";
                         model = ModelParser.ParseBedrockGeoJson(content);
                         targetBedrock = false;
                     }
                     else if (content.Contains("\"elements\"") || content.Contains("\"parent\""))
                     {
-                        Console.WriteLine("Parsing Java Block/Item Model (.json)...");
+                        sourceFormatDesc = "Java Block/Item (.json)";
                         model = ModelParser.ParseJavaBlockJson(content);
                         targetBedrock = true;
                     }
                     else if (content.Contains("\"models\""))
                     {
-                        Console.WriteLine("Parsing OptiFine JEM JSON...");
+                        sourceFormatDesc = "OptiFine JEM JSON";
                         model = ModelParser.ParseOptiFineJem(content);
                         targetBedrock = true;
                     }
                     else
                     {
-                        Console.WriteLine("Attempting general Bedrock JSON parse...");
+                        sourceFormatDesc = "Bedrock JSON";
                         model = ModelParser.ParseBedrockGeoJson(content);
                         targetBedrock = false;
                     }
@@ -1140,56 +1872,80 @@ namespace JavaToBedrock
                 {
                     if (content.Contains("class") && content.Contains("EntityModel"))
                     {
+                        sourceFormatDesc = "Java Entity";
                         model = ModelParser.ParseJavaEntity(content);
                         targetBedrock = true;
                     }
                     else
                     {
+                        sourceFormatDesc = "Bedrock Geometry";
                         model = ModelParser.ParseBedrockGeoJson(content);
                         targetBedrock = false;
                     }
                 }
 
-                if (model == null || model.Bones.Count == 0)
+                result.SourceFormat = sourceFormatDesc;
+
+                if (!string.IsNullOrEmpty(forcedTarget))
                 {
-                    Console.ForegroundColor = ConsoleColor.Yellow;
-                    Console.WriteLine("[WARN] No bones or elements detected in model!");
-                    Console.ResetColor();
+                    string ft = forcedTarget.ToLowerInvariant().Trim();
+                    if (ft == "bedrock" || ft == "geo" || ft == "json")
+                    {
+                        targetBedrock = true;
+                    }
+                    else if (ft == "java" || ft == "entity" || ft == "mojang")
+                    {
+                        targetBedrock = false;
+                    }
                 }
-                else
+
+                int totalCubes = 0;
+                if (model != null)
                 {
-                    int totalCubes = 0;
+                    result.BoneCount = model.Bones.Count;
                     foreach (var b in model.Bones) totalCubes += b.Cubes.Count;
-                    Console.ForegroundColor = ConsoleColor.Green;
-                    Console.WriteLine(string.Format("[SUCCESS] Parsed {0} bone(s) with {1} cube(s).", model.Bones.Count, totalCubes));
-                    Console.ResetColor();
                 }
+                result.CubeCount = totalCubes;
 
                 string outputContent = "";
-
                 if (targetBedrock)
                 {
+                    result.TargetFormat = "Bedrock Geometry 1.12.0 (.geo.json)";
                     if (string.IsNullOrEmpty(outputPath))
                     {
                         string dir = Path.GetDirectoryName(inputPath);
                         string fname = Path.GetFileNameWithoutExtension(inputPath);
                         outputPath = Path.Combine(dir, fname + ".geo.json");
                     }
+                    else if (Directory.Exists(outputPath) || outputPath.EndsWith("\\") || outputPath.EndsWith("/"))
+                    {
+                        string fname = Path.GetFileNameWithoutExtension(inputPath);
+                        outputPath = Path.Combine(outputPath, fname + ".geo.json");
+                    }
                     outputContent = ModelExporter.ExportBedrockGeoJson(model);
-                    Console.WriteLine("Format: Minecraft Bedrock Geometry 1.12.0 (.geo.json)");
                 }
                 else
                 {
+                    result.TargetFormat = "Minecraft Java Entity 1.17+ (.java)";
                     if (string.IsNullOrEmpty(outputPath))
                     {
                         string dir = Path.GetDirectoryName(inputPath);
                         string fname = Path.GetFileNameWithoutExtension(inputPath);
-                        if (fname.EndsWith(".geo")) fname = fname.Substring(0, fname.Length - 4);
+                        if (fname.EndsWith(".geo", StringComparison.OrdinalIgnoreCase))
+                            fname = fname.Substring(0, fname.Length - 4);
                         outputPath = Path.Combine(dir, fname + ".java");
                     }
+                    else if (Directory.Exists(outputPath) || outputPath.EndsWith("\\") || outputPath.EndsWith("/"))
+                    {
+                        string fname = Path.GetFileNameWithoutExtension(inputPath);
+                        if (fname.EndsWith(".geo", StringComparison.OrdinalIgnoreCase))
+                            fname = fname.Substring(0, fname.Length - 4);
+                        outputPath = Path.Combine(outputPath, fname + ".java");
+                    }
                     outputContent = ModelExporter.ExportJava117Entity(model);
-                    Console.WriteLine("Format: Minecraft Java Entity 1.17+ (.java)");
                 }
+
+                result.OutputPath = outputPath;
 
                 string outDir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
                 if (!string.IsNullOrEmpty(outDir) && !Directory.Exists(outDir))
@@ -1198,26 +1954,101 @@ namespace JavaToBedrock
                 }
 
                 File.WriteAllText(outputPath, outputContent, new UTF8Encoding(false));
-
-                Console.ForegroundColor = ConsoleColor.Green;
-                Console.WriteLine("\n[DONE] Saved converted model to:");
-                Console.WriteLine("  -> " + Path.GetFullPath(outputPath));
-                Console.ResetColor();
-
-                if (args.Length == 0)
-                {
-                    PauseIfInteractive();
-                }
-                return 0;
+                result.Success = true;
+                return result;
             }
             catch (Exception ex)
             {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine("\n[ERROR] Conversion failed: " + ex.Message);
-                Console.ResetColor();
-                PauseIfInteractive();
-                return 1;
+                result.Success = false;
+                result.ErrorMessage = ex.Message;
+                return result;
             }
+        }
+
+        private static int RunBulkConversion(List<string> files, string outDir, string forcedTarget)
+        {
+            Console.WriteLine("==================================================================");
+            Console.WriteLine("   Minecraft Model Converter (Java <-> Bedrock & OptiFine)       ");
+            Console.WriteLine("                 Bulk Model Conversion Mode                       ");
+            Console.WriteLine("==================================================================");
+            Console.WriteLine(string.Format("Processing {0} model file(s)...", files.Count));
+
+            if (!string.IsNullOrEmpty(outDir))
+            {
+                if (!Directory.Exists(outDir)) Directory.CreateDirectory(outDir);
+                Console.WriteLine("Destination folder: " + Path.GetFullPath(outDir));
+            }
+            else
+            {
+                Console.WriteLine("Destination: Next to source files");
+            }
+            Console.WriteLine();
+
+            int succeeded = 0;
+            int failed = 0;
+            int totalBones = 0;
+            int totalCubes = 0;
+
+            for (int i = 0; i < files.Count; i++)
+            {
+                string file = files[i];
+                string fname = Path.GetFileName(file);
+                string targetPath = null;
+                if (!string.IsNullOrEmpty(outDir))
+                {
+                    targetPath = outDir;
+                }
+
+                Console.Write(string.Format("  [{0}/{1}] {2} ... ", i + 1, files.Count, fname));
+
+                var res = ConvertSingleFile(file, targetPath, forcedTarget);
+                if (res.Success)
+                {
+                    succeeded++;
+                    totalBones += res.BoneCount;
+                    totalCubes += res.CubeCount;
+                    Console.ForegroundColor = ConsoleColor.Green;
+                    Console.Write("[OK]");
+                    Console.ResetColor();
+                    Console.WriteLine(string.Format(" -> {0} ({1} bones, {2} cubes)",
+                        Path.GetFileName(res.OutputPath), res.BoneCount, res.CubeCount));
+                }
+                else
+                {
+                    failed++;
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.Write("[FAIL]");
+                    Console.ResetColor();
+                    Console.WriteLine(" (" + res.ErrorMessage + ")");
+                }
+            }
+
+            Console.WriteLine();
+            Console.WriteLine("==================================================================");
+            if (failed == 0)
+            {
+                Console.ForegroundColor = ConsoleColor.Green;
+                Console.WriteLine(string.Format("Bulk Conversion Completed: {0} succeeded, 0 failed. ({1} total cubes)", succeeded, totalCubes));
+            }
+            else
+            {
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.WriteLine(string.Format("Bulk Conversion Completed with issues: {0} succeeded, {1} failed.", succeeded, failed));
+            }
+            Console.ResetColor();
+            Console.WriteLine("==================================================================");
+
+            return failed == 0 ? 0 : 1;
+        }
+
+        private static bool IsSupportedFile(string path)
+        {
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            for (int i = 0; i < SupportedExtensions.Length; i++)
+            {
+                if (SupportedExtensions[i] == ext) return true;
+            }
+            return false;
         }
 
         private static void PrintBanner()
@@ -1230,21 +2061,28 @@ namespace JavaToBedrock
 
         private static void PrintUsage()
         {
-            Console.WriteLine("\nUsage: java2bedrock <input_file> [output_file]");
+            Console.WriteLine("\nUsage: java2bedrock <input_file_or_dir> [output_file_or_dir] [options]");
             Console.WriteLine();
-            Console.WriteLine("Supported Conversions:");
-            Console.WriteLine("  1. Java Entity (.java)            -> Bedrock Geometry (.geo.json)");
-            Console.WriteLine("     Supports: Mojang 1.17+, Fabric/Yarn 1.17+, Forge 1.15-1.16, 1.12-1.14");
-            Console.WriteLine("  2. OptiFine Entity (.jem / .jpm)  -> Bedrock Geometry (.geo.json)");
-            Console.WriteLine("  3. Java Block/Item (.json)        -> Bedrock Geometry (.geo.json)");
-            Console.WriteLine("  4. Bedrock Geometry (.geo.json)   -> Java Entity (.java)");
+            Console.WriteLine("Single Model Conversion:");
+            Console.WriteLine("  java2bedrock custom_creeper.java                  # Outputs custom_creeper.geo.json");
+            Console.WriteLine("  java2bedrock custom_creeper.java output.geo.json  # Custom output filename");
+            Console.WriteLine("  java2bedrock model.geo.json model.java            # Bedrock to Java Entity");
             Console.WriteLine();
-            Console.WriteLine("Examples:");
-            Console.WriteLine("  java2bedrock custom_creeper.java");
-            Console.WriteLine("  java2bedrock custom_creeper.java output.geo.json");
-            Console.WriteLine("  java2bedrock custom_model.geo.json custom_model.java");
+            Console.WriteLine("Bulk Model Conversion:");
+            Console.WriteLine("  java2bedrock <directory>                          # Converts all models in directory");
+            Console.WriteLine("  java2bedrock <directory> <output_directory>       # Converts and saves to output directory");
+            Console.WriteLine("  java2bedrock models/ -o converted/ -r             # Recursive directory conversion");
+            Console.WriteLine("  java2bedrock \"models/*.jem\" -o output/            # Wildcard conversion");
+            Console.WriteLine("  java2bedrock file1.java file2.jem file3.geo.json  # Multiple files in one batch");
             Console.WriteLine();
-            Console.WriteLine("Tip: You can also drag & drop any file directly onto java2bedrock.bat!");
+            Console.WriteLine("Options:");
+            Console.WriteLine("  -o, --out <dir>        Output directory for converted models");
+            Console.WriteLine("  -t, --target <format>  Force target format: 'bedrock' or 'java' (default: auto)");
+            Console.WriteLine("  -r, --recursive        Recursively scan subdirectories in bulk mode");
+            Console.WriteLine("  -b, --bulk             Force bulk conversion mode");
+            Console.WriteLine("  -h, --help             Show this help screen");
+            Console.WriteLine();
+            Console.WriteLine("Tip: You can drag & drop multiple files or entire folders directly onto java2bedrock.bat!");
         }
 
         private static void PauseIfInteractive()

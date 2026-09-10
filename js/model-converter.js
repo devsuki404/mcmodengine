@@ -1,0 +1,897 @@
+/**
+ * Minecraft Model Converter
+ * Bidirectional conversion between Java Edition (1.17+ & Legacy), GeckoLib, and Bedrock Geometry.
+ * Exact coordinate, rotation, and UV preservation conforming to Blockbench specifications.
+ */
+
+class ModelConverter {
+    static radToDeg(rad) {
+        return rad * (180 / Math.PI);
+    }
+
+    static degToRad(deg) {
+        return deg * (Math.PI / 180);
+    }
+
+    static roundVal(val, decimals = 4) {
+        const factor = Math.pow(10, decimals);
+        return Math.round(val * factor) / factor;
+    }
+
+    static parseFloats(str) {
+        if (!str) return [];
+        // Clean out wrapper instantiations like new CubeDeformation(0.5F)
+        const clean = str.replace(/new\s+(?:CubeDeformation|Dilation)\s*\((.*?)\)/g, '$1')
+                         .replace(/CubeDeformation\s*\.\s*(?:of|create)\s*\((.*?)\)/g, '$1')
+                         .replace(/\(float\)/g, '')
+                         .replace(/[fF](?![a-zA-Z])/g, '');
+        const m = clean.match(/-?\d+\.?\d*(?:[eE][-+]?\d+)?/g) || [];
+        return m.map(Number);
+    }
+
+    /**
+     * Parses a Java 1.17+ or Legacy EntityModel source file.
+     */
+    static parseJava(code, fallbackName = 'model') {
+        const geo = {
+            identifier: 'geometry.' + fallbackName.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+            texture_width: 64,
+            texture_height: 64,
+            bones: []
+        };
+
+        if (!code) return geo;
+
+        // De-obfuscate Mojang SRG / intermediary names if present
+        code = code
+            .replace(/m_171576_\s*\(\s*\)/g, 'getRoot()')
+            .replace(/m_171599_\s*\(/g, 'addOrReplaceChild(')
+            .replace(/m_171558_\s*\(\s*\)/g, 'create()')
+            .replace(/m_171514_\s*\(/g, 'texOffs(')
+            .replace(/m_171488_\s*\(/g, 'addBox(')
+            .replace(/m_171480_\s*\(\s*\)/g, 'mirror()')
+            .replace(/m_171555_\s*\(/g, 'mirror(')
+            .replace(/m_171419_\s*\(/g, 'offset(')
+            .replace(/m_171423_\s*\(/g, 'offsetAndRotation(')
+            .replace(/m_171565_\s*\(/g, 'create(')
+            .replace(/m_171324_\s*\(/g, 'getChild(');
+
+        // Extract class name
+        const classMatch = code.match(/public\s+class\s+([A-Za-z0-9_]+)/);
+        if (classMatch) {
+            let id = classMatch[1].replace(/Model$/, '').toLowerCase();
+            if (!id) id = classMatch[1].toLowerCase();
+            geo.identifier = 'geometry.' + id;
+        }
+
+        // Texture dimensions
+        const texMatch = code.match(/LayerDefinition\.create\s*\(\s*[^,]+\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/) ||
+                         code.match(/TexturedModelData\.of\s*\(\s*[^,]+\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/) ||
+                         code.match(/(?:textureWidth|texWidth)\s*=\s*(\d+)/i);
+        if (texMatch) {
+            geo.texture_width = parseInt(texMatch[1]);
+            const heightMatch = code.match(/(?:textureHeight|texHeight)\s*=\s*(\d+)/i);
+            geo.texture_height = parseInt(texMatch[2] || (heightMatch ? heightMatch[1] : texMatch[1]));
+        }
+
+        const bonesMap = {};
+        // Match Java 1.17+ PartDefinition definitions
+        const partRegex = /(?:(?:PartDefinition|ModelPartData)\s+([A-Za-z0-9_]+)\s*=\s*)?([A-Za-z0-9_]+)\.(?:addOrReplaceChild|addChild)\s*\(\s*"([^"]+)"\s*,\s*([\s\S]*?),\s*(?:PartPose|ModelTransform)\.([A-Za-z0-9_]+)\s*\((.*?)\)\s*\);/g;
+        let m;
+        let found117 = false;
+
+        while ((m = partRegex.exec(code)) !== null) {
+            found117 = true;
+            const varName = m[1] || m[3];
+            const parentVar = m[2];
+            const boneName = m[3];
+            const cubesBlock = m[4];
+            const poseMethod = m[5];
+            const poseParams = m[6];
+
+            const bone = {
+                name: boneName,
+                pivot: [0, 0, 0],
+                rotation: [0, 0, 0],
+                cubes: []
+            };
+
+            // Link parent bone if not root
+            if (bonesMap[parentVar]) {
+                bone.parent = bonesMap[parentVar].name;
+            }
+
+            const nums = this.parseFloats(poseParams);
+            const jx = nums[0] || 0;
+            const jy = nums[1] || 0;
+            const jz = nums[2] || 0;
+
+            if (!bone.parent) {
+                // Java root is relative to (0, 24, 0)
+                bone.pivot = [this.roundVal(jx), this.roundVal(24 - jy), this.roundVal(jz)];
+            } else {
+                const pb = bonesMap[parentVar];
+                bone.pivot = [
+                    this.roundVal(pb.pivot[0] + jx),
+                    this.roundVal(pb.pivot[1] - jy),
+                    this.roundVal(pb.pivot[2] + jz)
+                ];
+            }
+
+            // Rotations (if offsetAndRotation or rotation)
+            if (nums.length >= 6) {
+                bone.rotation = [
+                    this.roundVal(this.radToDeg(nums[3])),
+                    this.roundVal(this.radToDeg(nums[4])),
+                    this.roundVal(this.radToDeg(nums[5]))
+                ];
+            } else if (poseMethod.toLowerCase().includes('rotation') && nums.length >= 3) {
+                bone.rotation = [
+                    this.roundVal(this.radToDeg(nums[0])),
+                    this.roundVal(this.radToDeg(nums[1])),
+                    this.roundVal(this.radToDeg(nums[2]))
+                ];
+            }
+
+            // Parse cubes inside CubeListBuilder
+            const cubeRegex = /(?:\.texOffs|\.uv)\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)(?:\s*\.mirror\s*\(\s*(true|false)?\s*\))?\s*\.(?:addBox|cuboid)\s*\((.*?)\)/g;
+            let cm;
+            while ((cm = cubeRegex.exec(cubesBlock)) !== null) {
+                const u = parseInt(cm[1]), v = parseInt(cm[2]);
+                const mirror = cm[3] === 'true' || cm[3] === '';
+                const cnums = this.parseFloats(cm[4]);
+
+                if (cnums.length >= 6) {
+                    const [cx, cy, cz, dx, dy, dz] = cnums;
+                    const inflate = cnums[6] || 0;
+                    const origin = [
+                        this.roundVal(bone.pivot[0] + cx),
+                        this.roundVal(bone.pivot[1] - cy - dy),
+                        this.roundVal(bone.pivot[2] + cz)
+                    ];
+                    const cube = {
+                        origin,
+                        size: [this.roundVal(dx), this.roundVal(dy), this.roundVal(dz)],
+                        uv: [u, v]
+                    };
+                    if (inflate !== 0) cube.inflate = this.roundVal(inflate);
+                    if (mirror) cube.mirror = true;
+                    bone.cubes.push(cube);
+                }
+            }
+
+            bonesMap[varName] = bone;
+            bonesMap[boneName] = bone;
+            geo.bones.push(bone);
+        }
+
+        if (!found117) {
+            this.parseLegacyJava(code, geo);
+        }
+
+        this.calculateBounds(geo);
+        return geo;
+    }
+
+    /**
+     * Parses legacy Minecraft 1.12-1.16 ModelRenderer Java code.
+     */
+    static parseLegacyJava(code, geo) {
+        const rendererRegex = /([A-Za-z0-9_]+)\s*=\s*new\s+(?:ModelRenderer|RendererModel)\s*\(\s*this\s*,\s*(\d+)\s*,\s*(\d+)\s*\);/g;
+        let rm;
+        const boneMap = {};
+
+        while ((rm = rendererRegex.exec(code)) !== null) {
+            const name = rm[1];
+            const bone = {
+                name: name,
+                pivot: [0, 24, 0],
+                rotation: [0, 0, 0],
+                cubes: []
+            };
+            bone._uv = [parseInt(rm[2]), parseInt(rm[3])];
+            boneMap[name] = bone;
+            geo.bones.push(bone);
+        }
+
+        // Positions
+        const posRegex = /([A-Za-z0-9_]+)\.set(?:RotationPoint|Pos)\s*\(\s*(-?\d+\.?\d*)\s*F?\s*,\s*(-?\d+\.?\d*)\s*F?\s*,\s*(-?\d+\.?\d*)\s*F?\s*\);/g;
+        let pm;
+        while ((pm = posRegex.exec(code)) !== null) {
+            const b = boneMap[pm[1]];
+            if (b) {
+                const jx = parseFloat(pm[2]), jy = parseFloat(pm[3]), jz = parseFloat(pm[4]);
+                b.pivot = [this.roundVal(jx), this.roundVal(24 - jy), this.roundVal(jz)];
+            }
+        }
+
+        // Rotations
+        const rotRegex = /(?:setRotation\s*\(\s*([A-Za-z0-9_]+)|([A-Za-z0-9_]+)\.rotateAngle[XYZ])/g;
+        // Simple angle setter
+        const rotAngleRegex = /([A-Za-z0-9_]+)\.rotateAngle([XYZ])\s*=\s*(-?\d+\.?\d*)\s*F?;/g;
+        let am;
+        while ((am = rotAngleRegex.exec(code)) !== null) {
+            const b = boneMap[am[1]];
+            if (b) {
+                const axis = am[2];
+                const angleDeg = this.roundVal(this.radToDeg(parseFloat(am[3])));
+                if (axis === 'X') b.rotation[0] = angleDeg;
+                if (axis === 'Y') b.rotation[1] = angleDeg;
+                if (axis === 'Z') b.rotation[2] = angleDeg;
+            }
+        }
+
+        // Boxes
+        const boxRegex = /([A-Za-z0-9_]+)\.addBox\s*\(\s*(.*?)\s*\);/g;
+        let bm;
+        while ((bm = boxRegex.exec(code)) !== null) {
+            const b = boneMap[bm[1]];
+            if (b) {
+                const nums = this.parseFloats(bm[2]);
+                if (nums.length >= 6) {
+                    const [cx, cy, cz, dx, dy, dz] = nums;
+                    const inflate = nums[6] || 0;
+                    const origin = [
+                        this.roundVal(b.pivot[0] + cx),
+                        this.roundVal(b.pivot[1] - cy - dy),
+                        this.roundVal(b.pivot[2] + cz)
+                    ];
+                    const cube = {
+                        origin,
+                        size: [this.roundVal(dx), this.roundVal(dy), this.roundVal(dz)],
+                        uv: b._uv || [0, 0]
+                    };
+                    if (inflate !== 0) cube.inflate = this.roundVal(inflate);
+                    b.cubes.push(cube);
+                }
+            }
+        }
+    }
+
+    /**
+     * Parses GeckoLib or standard Bedrock JSON geometry.
+     */
+    static parseBedrockOrGecko(jsonInput) {
+        const data = typeof jsonInput === 'string' ? JSON.parse(jsonInput) : jsonInput;
+        const gList = data['minecraft:geometry'] || data.geometries || (Array.isArray(data) ? data : [data]);
+        const g = Array.isArray(gList) ? gList[0] : gList;
+
+        const desc = g.description || {};
+        const geo = {
+            identifier: desc.identifier || 'geometry.model',
+            texture_width: desc.texture_width || 64,
+            texture_height: desc.texture_height || 64,
+            bones: []
+        };
+
+        const bones = g.bones || [];
+        for (const b of bones) {
+            const bone = {
+                name: b.name || 'bone',
+                pivot: b.pivot ? b.pivot.map(n => ModelConverter.roundVal(n)) : [0, 0, 0],
+                rotation: b.rotation ? b.rotation.map(n => ModelConverter.roundVal(n)) : [0, 0, 0],
+                cubes: []
+            };
+            if (b.parent) bone.parent = b.parent;
+
+            if (b.cubes) {
+                for (const c of b.cubes) {
+                    const cube = {
+                        origin: (c.origin || [0, 0, 0]).map(n => ModelConverter.roundVal(n)),
+                        size: (c.size || [0, 0, 0]).map(n => ModelConverter.roundVal(n)),
+                        uv: Array.isArray(c.uv) ? c.uv.map(n => ModelConverter.roundVal(n)) : [0, 0]
+                    };
+                    if (c.inflate) cube.inflate = ModelConverter.roundVal(c.inflate);
+                    if (c.mirror) cube.mirror = true;
+                    bone.cubes.push(cube);
+                }
+            }
+            geo.bones.push(bone);
+        }
+
+        this.calculateBounds(geo);
+        return geo;
+    }
+
+    /**
+     * Calculates visible bounds and estimated mob dimensions from cubes.
+     */
+    static calculateBounds(geo) {
+        let minX = Infinity, maxX = -Infinity;
+        let minY = Infinity, maxY = -Infinity;
+        let minZ = Infinity, maxZ = -Infinity;
+        let hasCubes = false;
+
+        for (const b of geo.bones || []) {
+            for (const c of b.cubes || []) {
+                hasCubes = true;
+                minX = Math.min(minX, c.origin[0]);
+                maxX = Math.max(maxX, c.origin[0] + c.size[0]);
+                minY = Math.min(minY, c.origin[1]);
+                maxY = Math.max(maxY, c.origin[1] + c.size[1]);
+                minZ = Math.min(minZ, c.origin[2]);
+                maxZ = Math.max(maxZ, c.origin[2] + c.size[2]);
+            }
+        }
+
+        if (!hasCubes) {
+            geo.visible_bounds_width = 2;
+            geo.visible_bounds_height = 2;
+            geo.visible_bounds_offset = [0, 1, 0];
+            geo.collision_width = 0.6;
+            geo.collision_height = 1.0;
+            return;
+        }
+
+        const radius = Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minZ), Math.abs(maxZ));
+        geo.visible_bounds_width = Math.max(1, Math.ceil((radius * 2) / 16));
+        const yMin = minY / 16;
+        const yMax = maxY / 16;
+        geo.visible_bounds_height = Math.max(1, Math.ceil(yMax - yMin));
+        geo.visible_bounds_offset = [0, this.roundVal((yMax + yMin) / 2), 0];
+
+        // Estimated collision box for Bedrock behavior pack (in blocks, 16 units = 1 block)
+        const widthInBlocks = Math.max(0.4, this.roundVal(Math.max(maxX - minX, maxZ - minZ) / 16, 2));
+        const heightInBlocks = Math.max(0.5, this.roundVal((maxY - minY) / 16, 2));
+        geo.collision_width = Math.min(widthInBlocks, 2.5);
+        geo.collision_height = Math.min(heightInBlocks, 3.0);
+    }
+
+    /**
+     * Exports internal geometry object to standard Minecraft Bedrock geometry JSON (1.12.0 format).
+     */
+    static exportBedrock(geo) {
+        this.calculateBounds(geo);
+        const model = {
+            format_version: '1.12.0',
+            'minecraft:geometry': [
+                {
+                    description: {
+                        identifier: geo.identifier || 'geometry.model',
+                        texture_width: geo.texture_width || 64,
+                        texture_height: geo.texture_height || 64,
+                        visible_bounds_width: geo.visible_bounds_width || 2,
+                        visible_bounds_height: geo.visible_bounds_height || 2,
+                        visible_bounds_offset: geo.visible_bounds_offset || [0, 1, 0]
+                    },
+                    bones: (geo.bones || []).map(b => {
+                        const bo = {
+                            name: b.name,
+                            pivot: b.pivot.map(n => ModelConverter.roundVal(n))
+                        };
+                        if (b.parent) bo.parent = b.parent;
+                        if (b.rotation && (b.rotation[0] || b.rotation[1] || b.rotation[2])) {
+                            bo.rotation = b.rotation.map(n => ModelConverter.roundVal(n));
+                        }
+                        if (b.cubes && b.cubes.length) {
+                            bo.cubes = b.cubes.map(c => {
+                                const cube = {
+                                    origin: c.origin.map(n => ModelConverter.roundVal(n)),
+                                    size: c.size.map(n => ModelConverter.roundVal(n)),
+                                    uv: c.uv.map(n => ModelConverter.roundVal(n))
+                                };
+                                if (c.inflate) cube.inflate = ModelConverter.roundVal(c.inflate);
+                                if (c.mirror) cube.mirror = true;
+                                return cube;
+                            });
+                        }
+                        return bo;
+                    })
+                }
+            ]
+        };
+        return JSON.stringify(model, null, 2);
+    }
+
+    /**
+     * Exports internal geometry object back to Java 1.17+ EntityModel class.
+     */
+    static exportJava117(geo, classNameFallback = 'CustomModel') {
+        let className = (geo.identifier || classNameFallback).replace(/^geometry\./, '');
+        className = className.charAt(0).toUpperCase() + className.slice(1);
+        const boneMap = {};
+        for (const b of geo.bones || []) boneMap[b.name] = b;
+
+        let code = `// Exported for Minecraft 1.17+ Mojang Mappings\n`;
+        code += `package net.minecraft.client.model;\n\n`;
+        code += `import com.mojang.blaze3d.vertex.PoseStack;\n`;
+        code += `import com.mojang.blaze3d.vertex.VertexConsumer;\n`;
+        code += `import net.minecraft.client.model.geom.ModelLayerLocation;\n`;
+        code += `import net.minecraft.client.model.geom.ModelPart;\n`;
+        code += `import net.minecraft.client.model.geom.PartPose;\n`;
+        code += `import net.minecraft.client.model.geom.builders.*;\n`;
+        code += `import net.minecraft.resources.ResourceLocation;\n`;
+        code += `import net.minecraft.world.entity.Entity;\n\n`;
+
+        code += `public class ${className}Model<T extends Entity> extends EntityModel<T> {\n`;
+        code += `\tpublic static final ModelLayerLocation LAYER_LOCATION = new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath("modid", "${className.toLowerCase()}"), "main");\n\n`;
+
+        for (const b of geo.bones || []) {
+            code += `\tprivate final ModelPart ${b.name};\n`;
+        }
+
+        code += `\n\tpublic ${className}Model(ModelPart root) {\n`;
+        for (const b of geo.bones || []) {
+            if (!b.parent) {
+                code += `\t\tthis.${b.name} = root.getChild("${b.name}");\n`;
+            } else {
+                code += `\t\tthis.${b.name} = this.${b.parent}.getChild("${b.name}");\n`;
+            }
+        }
+        code += `\t}\n\n`;
+
+        code += `\tpublic static LayerDefinition createBodyLayer() {\n`;
+        code += `\t\tMeshDefinition meshdefinition = new MeshDefinition();\n`;
+        code += `\t\tPartDefinition partdefinition = meshdefinition.getRoot();\n\n`;
+
+        for (const b of geo.bones || []) {
+            const parentVar = b.parent || 'partdefinition';
+            let jx, jy, jz;
+            if (!b.parent) {
+                jx = b.pivot[0];
+                jy = 24 - b.pivot[1];
+                jz = b.pivot[2];
+            } else {
+                const p = boneMap[b.parent] || { pivot: [0, 24, 0] };
+                jx = b.pivot[0] - p.pivot[0];
+                jy = -(b.pivot[1] - p.pivot[1]);
+                jz = b.pivot[2] - p.pivot[2];
+            }
+
+            code += `\t\tPartDefinition ${b.name} = ${parentVar}.addOrReplaceChild("${b.name}", CubeListBuilder.create()`;
+
+            for (const c of b.cubes || []) {
+                const cx = this.roundVal(c.origin[0] - b.pivot[0]);
+                const cy = this.roundVal(b.pivot[1] - c.origin[1] - c.size[1]);
+                const cz = this.roundVal(c.origin[2] - b.pivot[2]);
+                code += `\n\t\t\t.texOffs(${c.uv[0]}, ${c.uv[1]})`;
+                if (c.mirror) code += `.mirror()`;
+                code += `.addBox(${cx}F, ${cy}F, ${cz}F, ${c.size[0]}F, ${c.size[1]}F, ${c.size[2]}F, new CubeDeformation(${c.inflate || 0}F))`;
+                if (c.mirror) code += `.mirror(false)`;
+            }
+
+            const hasRot = b.rotation && (b.rotation[0] || b.rotation[1] || b.rotation[2]);
+            if (hasRot) {
+                const rx = this.roundVal(this.degToRad(b.rotation[0]));
+                const ry = this.roundVal(this.degToRad(b.rotation[1]));
+                const rz = this.roundVal(this.degToRad(b.rotation[2]));
+                code += `,\n\t\t\tPartPose.offsetAndRotation(${jx}F, ${jy}F, ${jz}F, ${rx}F, ${ry}F, ${rz}F));\n\n`;
+            } else {
+                code += `,\n\t\t\tPartPose.offset(${jx}F, ${jy}F, ${jz}F));\n\n`;
+            }
+        }
+
+        code += `\t\treturn LayerDefinition.create(meshdefinition, ${geo.texture_width || 64}, ${geo.texture_height || 64});\n\t}\n\n`;
+        code += `\t@Override\n\tpublic void setupAnim(T entity, float limbSwing, float limbSwingAmount, float ageInTicks, float netHeadYaw, float headPitch) {}\n\n`;
+        code += `\t@Override\n\tpublic void renderToBuffer(PoseStack poseStack, VertexConsumer vertexConsumer, int packedLight, int packedOverlay, int color) {\n`;
+        for (const b of geo.bones || []) {
+            if (!b.parent) code += `\t\t${b.name}.render(poseStack, vertexConsumer, packedLight, packedOverlay, color);\n`;
+        }
+        code += `\t}\n}\n`;
+
+        return code;
+    }
+
+    /**
+     * Parses a compiled Java JVM .class file directly in memory.
+     * Extracts 1.17+ createBodyLayer() geometry with exact bones, pivots, rotations, UVs, and cubes.
+     */
+    static parseJavaClass(classBytes, fallbackName = 'model') {
+        const u8 = classBytes instanceof Uint8Array ? classBytes : new Uint8Array(classBytes);
+        if (u8.byteLength < 10) return null;
+
+        const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+        if (view.getUint32(0) !== 0xCAFEBABE) {
+            return null;
+        }
+
+        const cpCount = view.getUint16(8);
+        const cp = new Array(cpCount);
+        const cpTags = new Uint8Array(cpCount);
+        let offset = 10;
+        const textDecoder = new TextDecoder('utf-8');
+
+        for (let i = 1; i < cpCount; i++) {
+            const tag = view.getUint8(offset++);
+            cpTags[i] = tag;
+            if (tag === 1) { // Utf8
+                const len = view.getUint16(offset);
+                offset += 2;
+                cp[i] = textDecoder.decode(new Uint8Array(u8.buffer, u8.byteOffset + offset, len));
+                offset += len;
+            } else if (tag === 3) { // Integer
+                cp[i] = view.getInt32(offset);
+                offset += 4;
+            } else if (tag === 4) { // Float
+                cp[i] = view.getFloat32(offset);
+                offset += 4;
+            } else if (tag === 5 || tag === 6) { // Long / Double
+                offset += 8;
+                i++;
+            } else if (tag === 7 || tag === 8) { // Class / String
+                cp[i] = view.getUint16(offset);
+                offset += 2;
+            } else if (tag === 9 || tag === 10 || tag === 11 || tag === 12) { // Fieldref, Methodref, InterfaceMethodref, NameAndType
+                cp[i] = [view.getUint16(offset), view.getUint16(offset + 2)];
+                offset += 4;
+            } else if (tag === 15) {
+                offset += 3;
+            } else if (tag === 16 || tag === 19 || tag === 20) {
+                offset += 2;
+            } else if (tag === 17 || tag === 18) {
+                offset += 4;
+            }
+        }
+
+        const accessFlags = view.getUint16(offset); offset += 2;
+        const thisClassIdx = view.getUint16(offset); offset += 2;
+        const superClassIdx = view.getUint16(offset); offset += 2;
+
+        const resolveClassName = idx => {
+            if (idx > 0 && idx < cpCount && cp[idx]) {
+                const sIdx = cp[idx];
+                return cp[sIdx] || '';
+            }
+            return '';
+        };
+
+        const thisClassName = resolveClassName(thisClassIdx);
+        let id = fallbackName.replace(/\.class$/i, '');
+        if (thisClassName) {
+            const parts = thisClassName.split('/');
+            const cName = parts[parts.length - 1];
+            id = cName.replace(/^Model(New)?/i, '').replace(/Model$/i, '').toLowerCase() || cName.toLowerCase();
+        }
+
+        const interfacesCount = view.getUint16(offset); offset += 2;
+        offset += interfacesCount * 2;
+
+        const skipAttributes = () => {
+            const attrCount = view.getUint16(offset); offset += 2;
+            for (let a = 0; a < attrCount; a++) {
+                offset += 2;
+                const len = view.getUint32(offset); offset += 4;
+                offset += len;
+            }
+        };
+
+        const fieldsCount = view.getUint16(offset); offset += 2;
+        for (let f = 0; f < fieldsCount; f++) {
+            offset += 6;
+            skipAttributes();
+        }
+
+        const methodsCount = view.getUint16(offset); offset += 2;
+        let bodyLayerCode = null;
+
+        for (let m = 0; m < methodsCount; m++) {
+            const mAccess = view.getUint16(offset); offset += 2;
+            const mNameIdx = view.getUint16(offset); offset += 2;
+            const mDescIdx = view.getUint16(offset); offset += 2;
+            const mName = cp[mNameIdx] || '';
+            const mDesc = cp[mDescIdx] || '';
+
+            const attrCount = view.getUint16(offset); offset += 2;
+            for (let a = 0; a < attrCount; a++) {
+                const aNameIdx = view.getUint16(offset); offset += 2;
+                const aLen = view.getUint32(offset); offset += 4;
+                const aName = cp[aNameIdx] || '';
+
+                if (aName === 'Code') {
+                    const maxStack = view.getUint16(offset); offset += 2;
+                    const maxLocals = view.getUint16(offset); offset += 2;
+                    const codeLen = view.getUint32(offset); offset += 4;
+                    const code = new Uint8Array(u8.buffer, u8.byteOffset + offset, codeLen);
+                    offset += codeLen;
+                    const exCount = view.getUint16(offset); offset += 2;
+                    offset += exCount * 8;
+                    skipAttributes();
+
+                    if (mName === 'createBodyLayer') {
+                        bodyLayerCode = code;
+                    }
+                } else {
+                    offset += aLen;
+                }
+            }
+        }
+
+        if (!bodyLayerCode) {
+            return null;
+        }
+
+        return this.simulateCreateBodyLayerBytecode(bodyLayerCode, cp, cpTags, cpCount, resolveClassName, id);
+    }
+
+    static simulateCreateBodyLayerBytecode(code, cp, cpTags, cpCount, resolveClassName, id) {
+        const geo = {
+            identifier: 'geometry.' + id.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+            texture_width: 64,
+            texture_height: 64,
+            bones: []
+        };
+
+        const stack = [];
+        const locals = {};
+
+        const resolveConst = idx => {
+            const val = cp[idx];
+            if (typeof val === 'number' && cpTags[idx] === 8) {
+                return cp[val] || '';
+            }
+            return val;
+        };
+
+        const resolveMethod = mIdx => {
+            const arr = cp[mIdx];
+            if (!arr || !Array.isArray(arr)) return { className: '', name: '', desc: '' };
+            const cName = resolveClassName(arr[0]);
+            const nat = cp[arr[1]];
+            const mName = nat ? (cp[nat[0]] || '') : '';
+            const mDesc = nat ? (cp[nat[1]] || '') : '';
+            return { className: cName, name: mName, desc: mDesc };
+        };
+
+        const toFloat = obj => {
+            if (obj == null) return 0;
+            if (typeof obj === 'number') return obj;
+            if (typeof obj === 'boolean') return obj ? 1 : 0;
+            return 0;
+        };
+
+        const toInt = obj => {
+            if (obj == null) return 0;
+            if (typeof obj === 'number') return Math.round(obj);
+            if (typeof obj === 'boolean') return obj ? 1 : 0;
+            return 0;
+        };
+
+        let pc = 0;
+        while (pc < code.length) {
+            const op = code[pc++];
+            switch (op) {
+                case 0x00: break; // nop
+                case 0x01: stack.push(null); break; // aconst_null
+                case 0x02: stack.push(-1); break;
+                case 0x03: stack.push(0); break;
+                case 0x04: stack.push(1); break;
+                case 0x05: stack.push(2); break;
+                case 0x06: stack.push(3); break;
+                case 0x07: stack.push(4); break;
+                case 0x08: stack.push(5); break;
+                case 0x09: stack.push(0); break;
+                case 0x0a: stack.push(1); break;
+                case 0x0b: stack.push(0.0); break;
+                case 0x0c: stack.push(1.0); break;
+                case 0x0d: stack.push(2.0); break;
+                case 0x10: { // bipush
+                    let v = code[pc++];
+                    if (v >= 128) v -= 256;
+                    stack.push(v);
+                    break;
+                }
+                case 0x11: { // sipush
+                    let v = (code[pc++] << 8) | code[pc++];
+                    if (v >= 32768) v -= 65536;
+                    stack.push(v);
+                    break;
+                }
+                case 0x12: { // ldc
+                    const idx = code[pc++];
+                    stack.push(resolveConst(idx));
+                    break;
+                }
+                case 0x13: // ldc_w
+                case 0x14: { // ldc2_w
+                    const idx = (code[pc++] << 8) | code[pc++];
+                    stack.push(resolveConst(idx));
+                    break;
+                }
+                case 0x15: // iload
+                case 0x17: // fload
+                case 0x19: { // aload
+                    const idx = code[pc++];
+                    stack.push(locals[idx] !== undefined ? locals[idx] : null);
+                    break;
+                }
+                case 0x1a: stack.push(locals[0]); break;
+                case 0x1b: stack.push(locals[1]); break;
+                case 0x1c: stack.push(locals[2]); break;
+                case 0x1d: stack.push(locals[3]); break;
+                case 0x22: stack.push(locals[0]); break;
+                case 0x23: stack.push(locals[1]); break;
+                case 0x24: stack.push(locals[2]); break;
+                case 0x25: stack.push(locals[3]); break;
+                case 0x2a: stack.push(locals[0]); break;
+                case 0x2b: stack.push(locals[1]); break;
+                case 0x2c: stack.push(locals[2]); break;
+                case 0x2d: stack.push(locals[3]); break;
+                case 0x36: // istore
+                case 0x38: // fstore
+                case 0x3a: { // astore
+                    const idx = code[pc++];
+                    locals[idx] = stack.pop();
+                    break;
+                }
+                case 0x3b: locals[0] = stack.pop(); break;
+                case 0x3c: locals[1] = stack.pop(); break;
+                case 0x3d: locals[2] = stack.pop(); break;
+                case 0x3e: locals[3] = stack.pop(); break;
+                case 0x43: locals[0] = stack.pop(); break;
+                case 0x44: locals[1] = stack.pop(); break;
+                case 0x45: locals[2] = stack.pop(); break;
+                case 0x46: locals[3] = stack.pop(); break;
+                case 0x4b: locals[0] = stack.pop(); break;
+                case 0x4c: locals[1] = stack.pop(); break;
+                case 0x4d: locals[2] = stack.pop(); break;
+                case 0x4e: locals[3] = stack.pop(); break;
+                case 0x57: if (stack.length > 0) stack.pop(); break; // pop
+                case 0x59: stack.push(stack[stack.length - 1]); break; // dup
+                case 0x76: stack.push(-toFloat(stack.pop())); break; // fneg
+                case 0xbb: { // new
+                    const cidx = (code[pc++] << 8) | code[pc++];
+                    const cName = resolveClassName(cidx);
+                    if (cName.includes('CubeDeformation')) {
+                        stack.push({ type: 'CubeDeformation', inflate: 0 });
+                    } else if (cName.includes('MeshDefinition')) {
+                        stack.push({ type: 'MeshDefinition' });
+                    } else {
+                        stack.push({ type: 'NEW', class: cName });
+                    }
+                    break;
+                }
+                case 0xb6: // invokevirtual
+                case 0xb7: // invokespecial
+                case 0xb8: { // invokestatic
+                    const mIdx = (code[pc++] << 8) | code[pc++];
+                    const m = resolveMethod(mIdx);
+                    const name = m.name;
+
+                    if (name === 'm_171576_' || name === 'getRoot') {
+                        stack.pop(); // MeshDefinition
+                        stack.push({ name: 'root', worldPivot: [0, 24, 0] });
+                    } else if (name === 'm_171558_' || name === 'create') {
+                        stack.push({ uv: [0, 0], mirror: false, cubes: [] });
+                    } else if (name === 'm_171514_' || name === 'texOffs') {
+                        const v = toInt(stack.pop());
+                        const u = toInt(stack.pop());
+                        const builder = stack.pop();
+                        if (builder) {
+                            builder.uv = [u, v];
+                            stack.push(builder);
+                        }
+                    } else if (name === 'm_171480_' || (name === 'mirror' && !m.desc.includes('Z'))) {
+                        const builder = stack.pop();
+                        if (builder) {
+                            builder.mirror = true;
+                            stack.push(builder);
+                        }
+                    } else if (name === 'm_171555_' || (name === 'mirror' && m.desc.includes('Z'))) {
+                        const val = toInt(stack.pop());
+                        const builder = stack.pop();
+                        if (builder) {
+                            builder.mirror = val !== 0;
+                            stack.push(builder);
+                        }
+                    } else if (name === '<init>' && m.className.includes('CubeDeformation')) {
+                        const inflate = toFloat(stack.pop());
+                        const def = stack.pop();
+                        if (def && typeof def === 'object') {
+                            def.inflate = inflate;
+                        }
+                    } else if (name === '<init>' && m.className.includes('MeshDefinition')) {
+                        stack.pop(); // pop uninitialized MeshDefinition
+                        stack.push({ type: 'MeshDefinition' });
+                    } else if (name === 'm_171488_' || name === 'addBox') {
+                        const defObj = stack.pop();
+                        const inflate = defObj && typeof defObj.inflate === 'number' ? defObj.inflate : toFloat(defObj);
+                        const dz = toFloat(stack.pop());
+                        const dy = toFloat(stack.pop());
+                        const dx = toFloat(stack.pop());
+                        const z = toFloat(stack.pop());
+                        const y = toFloat(stack.pop());
+                        const x = toFloat(stack.pop());
+                        const builder = stack.pop();
+                        if (builder && builder.cubes) {
+                            builder.cubes.push({
+                                origin: [x, y, z],
+                                size: [dx, dy, dz],
+                                uv: [builder.uv[0], builder.uv[1]],
+                                inflate: inflate,
+                                mirror: builder.mirror
+                            });
+                            stack.push(builder);
+                        }
+                    } else if (name === 'm_171419_' || name === 'offset') {
+                        const z = toFloat(stack.pop());
+                        const y = toFloat(stack.pop());
+                        const x = toFloat(stack.pop());
+                        stack.push({ pivot: [x, y, z], rotation: [0, 0, 0] });
+                    } else if (name === 'm_171423_' || name === 'offsetAndRotation') {
+                        const rz = toFloat(stack.pop());
+                        const ry = toFloat(stack.pop());
+                        const rx = toFloat(stack.pop());
+                        const z = toFloat(stack.pop());
+                        const y = toFloat(stack.pop());
+                        const x = toFloat(stack.pop());
+                        stack.push({ pivot: [x, y, z], rotation: [rx, ry, rz] });
+                    } else if (name === 'm_171599_' || name === 'addOrReplaceChild') {
+                        const pose = stack.pop() || { pivot: [0, 0, 0], rotation: [0, 0, 0] };
+                        const builder = stack.pop() || { cubes: [] };
+                        const childName = stack.pop() || 'part';
+                        const parentDef = stack.pop();
+
+                        const parentName = (parentDef && parentDef.name !== 'root') ? parentDef.name : null;
+                        const parentWorldPivot = (parentDef && parentDef.worldPivot) ? parentDef.worldPivot : [0, 24, 0];
+
+                        let worldPivot;
+                        if (!parentName) {
+                            worldPivot = [
+                                ModelConverter.roundVal(pose.pivot[0]),
+                                ModelConverter.roundVal(24 - pose.pivot[1]),
+                                ModelConverter.roundVal(pose.pivot[2])
+                            ];
+                        } else {
+                            worldPivot = [
+                                ModelConverter.roundVal(parentWorldPivot[0] + pose.pivot[0]),
+                                ModelConverter.roundVal(parentWorldPivot[1] - pose.pivot[1]),
+                                ModelConverter.roundVal(parentWorldPivot[2] + pose.pivot[2])
+                            ];
+                        }
+
+                        const bone = {
+                            name: childName,
+                            pivot: worldPivot,
+                            rotation: [
+                                ModelConverter.roundVal(ModelConverter.radToDeg(pose.rotation[0])),
+                                ModelConverter.roundVal(ModelConverter.radToDeg(pose.rotation[1])),
+                                ModelConverter.roundVal(ModelConverter.radToDeg(pose.rotation[2]))
+                            ],
+                            cubes: []
+                        };
+                        if (parentName) {
+                            bone.parent = parentName;
+                        }
+
+                        for (const c of builder.cubes || []) {
+                            const origin = [
+                                ModelConverter.roundVal(worldPivot[0] + c.origin[0]),
+                                ModelConverter.roundVal(worldPivot[1] - c.origin[1] - c.size[1]),
+                                ModelConverter.roundVal(worldPivot[2] + c.origin[2])
+                            ];
+                            const cube = {
+                                origin,
+                                size: [c.size[0], c.size[1], c.size[2]],
+                                uv: [c.uv[0], c.uv[1]]
+                            };
+                            if (c.inflate) cube.inflate = ModelConverter.roundVal(c.inflate);
+                            if (c.mirror) cube.mirror = true;
+                            bone.cubes.push(cube);
+                        }
+
+                        geo.bones.push(bone);
+                        stack.push({ name: childName, worldPivot });
+                    } else if (name === 'm_171565_' || name === 'create') {
+                        const h = toInt(stack.pop());
+                        const w = toInt(stack.pop());
+                        stack.pop(); // MeshDefinition
+                        geo.texture_width = w;
+                        geo.texture_height = h;
+                        stack.push('LayerDefinition');
+                    }
+                    break;
+                }
+                case 0xb0: // areturn
+                    this.calculateBounds(geo);
+                    return geo;
+            }
+        }
+
+        this.calculateBounds(geo);
+        return geo;
+    }
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = ModelConverter;
+}
