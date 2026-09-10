@@ -1,0 +1,30 @@
+# Build and Executable files
+*.exe
+*.dll
+*.pdb
+bin/
+obj/
+
+# Temporary / Output files
+*.tmp
+*.log
+output_verify.*
+test_converted.*
+
+# Operating System Files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# IDE and Editor Files
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# External Clones / Artifacts
+blockbench-repo/
+node_modules/

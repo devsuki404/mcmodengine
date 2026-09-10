@@ -1,0 +1,87 @@
+name: CI & Build
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build CLI (java2bedrock.exe)
+        run: |
+          .\build.bat
+
+      - name: Verify CLI Conversion (Java to Bedrock)
+        run: |
+          @'
+          public class TestModel<T extends Entity> extends EntityModel<T> {
+              public static LayerDefinition createBodyLayer() {
+                  MeshDefinition meshdefinition = new MeshDefinition();
+                  PartDefinition partdefinition = meshdefinition.getRoot();
+                  PartDefinition bb_main = partdefinition.addOrReplaceChild("bb_main", CubeListBuilder.create()
+                      .texOffs(0, 0).addBox(-4.0F, -16.0F, -2.0F, 8.0F, 10.0F, 4.0F, new CubeDeformation(0.0F)),
+                      PartPose.offset(0.0F, 24.0F, 0.0F));
+                  return LayerDefinition.create(meshdefinition, 64, 64);
+              }
+          }
+          '@ | Out-File -FilePath test_sample.java -Encoding utf8
+          .\java2bedrock.bat test_sample.java test_output.geo.json
+          $test = Get-Content test_output.geo.json -Raw | ConvertFrom-Json
+          if ($test.'minecraft:geometry'[0].bones[0].cubes.Count -ne 1) {
+            throw "Expected 1 cube in converted Bedrock model!"
+          }
+          Write-Host "Java -> Bedrock conversion verified successfully!"
+
+      - name: Verify CLI Conversion (Bedrock to Java)
+        run: |
+          .\java2bedrock.bat test_output.geo.json test_back.java
+          $content = Get-Content test_back.java -Raw
+          if (-not ($content -match "createBodyLayer")) {
+            throw "Expected createBodyLayer() in converted Java entity!"
+          }
+          Write-Host "Bedrock -> Java conversion verified successfully!"
+
+      - name: Upload CLI Binary Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: java2bedrock-cli-windows
+          path: java2bedrock.exe
+
+  deploy-pages:
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v4
+
+      - name: Upload Web GUI Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: '.'
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
