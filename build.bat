@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "SCRIPT_DIR=%~dp0"
 echo ===================================================
 echo   Building Minecraft Model Converter (CLI)
 echo ===================================================
@@ -13,7 +14,7 @@ if not exist "%CSC_PATH%" (
 )
 
 echo Compiling src\ModelConverter.cs...
-"%CSC_PATH%" /target:exe /out:java2bedrock.exe /nologo src\ModelConverter.cs
+"%CSC_PATH%" /target:exe /out:"%SCRIPT_DIR%java2bedrock.exe" /nologo "%SCRIPT_DIR%src\ModelConverter.cs"
 if %ERRORLEVEL% equ 0 (
     echo [SUCCESS] Built java2bedrock.exe successfully!
 ) else (

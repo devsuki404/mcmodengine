@@ -3,34 +3,27 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Blockbench Model Converter | Java ⟷ Bedrock & OptiFine</title>
-    <meta name="description" content="Precise 1:1 Minecraft model converter between Java Edition (Mojang, Fabric/Yarn, Forge), OptiFine CEM, and Bedrock Geometry formats matching Blockbench.">
+    <title>Minecraft Model Converter | Java ⟷ Bedrock</title>
+    <meta name="description" content="Minimalist, fast Minecraft model converter between Java Edition, OptiFine CEM, and Bedrock Geometry.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <style>
         :root {
-            --bg-primary: #0a0d14;
-            --bg-secondary: #121824;
-            --bg-card: rgba(18, 24, 38, 0.7);
-            --bg-card-hover: rgba(28, 36, 56, 0.8);
-            --border-color: rgba(255, 255, 255, 0.08);
+            --bg-base: #0c0e14;
+            --bg-surface: #131722;
+            --bg-elevated: #1a202e;
+            --border-subtle: #232a3b;
             --border-focus: #3b82f6;
-            --accent-blue: #3b82f6;
-            --accent-cyan: #06b6d4;
-            --accent-emerald: #10b981;
-            --accent-purple: #8b5cf6;
-            --accent-amber: #f59e0b;
-            --text-main: #f3f4f6;
-            --text-muted: #9ca3af;
-            --text-dim: #6b7280;
-            --radius-lg: 16px;
-            --radius-md: 10px;
-            --radius-sm: 6px;
-            --shadow-glow: 0 0 25px rgba(59, 130, 246, 0.2);
-            --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.5);
-            --font-ui: 'Outfit', sans-serif;
-            --font-code: 'JetBrains Mono', monospace;
+            --text-primary: #f1f5f9;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --accent: #3b82f6;
+            --accent-hover: #2563eb;
+            --accent-green: #10b981;
+            --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            --font-mono: 'JetBrains Mono', monospace;
+            --radius: 8px;
         }
 
         * {
@@ -41,409 +34,218 @@
 
         body {
             font-family: var(--font-ui);
-            background-color: var(--bg-primary);
-            color: var(--text-main);
-            min-height: 100vh;
+            background-color: var(--bg-base);
+            color: var(--text-primary);
+            height: 100vh;
             display: flex;
             flex-direction: column;
-            overflow-x: hidden;
-            background-image: 
-                radial-gradient(circle at 15% 20%, rgba(59, 130, 246, 0.08) 0%, transparent 40%),
-                radial-gradient(circle at 85% 80%, rgba(139, 92, 246, 0.08) 0%, transparent 40%),
-                linear-gradient(to bottom, #0a0d14, #080a0f);
+            overflow: hidden;
+            -webkit-font-smoothing: antialiased;
         }
 
-        /* Top Navigation Header */
+        /* Top Header */
         header {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 16px 36px;
-            border-bottom: 1px solid var(--border-color);
-            background: rgba(10, 13, 20, 0.85);
-            backdrop-filter: blur(12px);
-            position: sticky;
-            top: 0;
-            z-index: 100;
+            padding: 12px 24px;
+            background: var(--bg-surface);
+            border-bottom: 1px solid var(--border-subtle);
         }
 
-        .logo-group {
+        .brand {
             display: flex;
             align-items: center;
-            gap: 14px;
+            gap: 10px;
         }
 
-        .logo-icon {
-            width: 38px;
-            height: 38px;
-            background: linear-gradient(135deg, #3b82f6, #8b5cf6);
-            border-radius: 10px;
+        .brand-icon {
+            width: 28px;
+            height: 28px;
+            background: var(--accent);
+            border-radius: 6px;
             display: flex;
             align-items: center;
             justify-content: center;
-            box-shadow: 0 4px 15px rgba(59, 130, 246, 0.4);
         }
 
-        .logo-icon svg {
-            width: 22px;
-            height: 22px;
+        .brand-icon svg {
+            width: 16px;
+            height: 16px;
             fill: white;
         }
 
-        .logo-text h1 {
-            font-size: 18px;
-            font-weight: 700;
-            letter-spacing: -0.5px;
-            background: linear-gradient(90deg, #ffffff, #93c5fd);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
+        .brand-title {
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--text-primary);
+            letter-spacing: -0.2px;
         }
 
-        .logo-text span {
-            font-size: 12px;
-            color: var(--text-muted);
-            font-weight: 400;
-        }
-
-        .header-actions {
+        .header-controls {
             display: flex;
             align-items: center;
             gap: 12px;
         }
 
-        .badge {
-            background: rgba(59, 130, 246, 0.15);
-            border: 1px solid rgba(59, 130, 246, 0.3);
-            color: #60a5fa;
-            font-size: 11px;
-            font-weight: 600;
-            padding: 4px 10px;
-            border-radius: 20px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-
-        /* Main Workspace Layout */
-        main {
-            flex: 1;
-            display: grid;
-            grid-template-columns: 320px 1fr;
-            height: calc(100vh - 71px);
-            overflow: hidden;
-        }
-
-        /* Sidebar Control Panel */
-        aside {
-            background: var(--bg-secondary);
-            border-right: 1px solid var(--border-color);
-            padding: 24px;
-            display: flex;
-            flex-direction: column;
-            gap: 20px;
-            overflow-y: auto;
-        }
-
-        .panel-section {
-            background: var(--bg-card);
-            border: 1px solid var(--border-color);
-            border-radius: var(--radius-md);
-            padding: 16px;
-            transition: all 0.2s ease;
-        }
-
-        .panel-section:hover {
-            border-color: rgba(255, 255, 255, 0.15);
-        }
-
-        .section-title {
-            font-size: 12px;
-            font-weight: 700;
-            color: var(--text-muted);
-            text-transform: uppercase;
-            letter-spacing: 0.8px;
-            margin-bottom: 12px;
+        /* Dropzone Strip */
+        .drop-strip {
             display: flex;
             align-items: center;
             justify-content: space-between;
+            padding: 10px 24px;
+            background: var(--bg-base);
+            border-bottom: 1px solid var(--border-subtle);
+            font-size: 13px;
         }
 
-        /* Drop Zone */
-        .drop-zone {
-            border: 2px dashed rgba(59, 130, 246, 0.3);
-            border-radius: var(--radius-md);
-            padding: 24px 16px;
-            text-align: center;
+        .drop-area {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: var(--text-secondary);
             cursor: pointer;
-            transition: all 0.25s ease;
-            background: rgba(59, 130, 246, 0.03);
-            position: relative;
+            padding: 6px 12px;
+            border-radius: var(--radius);
+            border: 1px dashed var(--border-subtle);
+            background: rgba(255, 255, 255, 0.02);
+            transition: all 0.15s ease;
         }
 
-        .drop-zone:hover, .drop-zone.dragover {
-            border-color: var(--accent-blue);
-            background: rgba(59, 130, 246, 0.08);
-            box-shadow: 0 0 20px rgba(59, 130, 246, 0.15);
+        .drop-area:hover, .drop-area.dragover {
+            border-color: var(--accent);
+            color: var(--text-primary);
+            background: rgba(59, 130, 246, 0.05);
         }
 
-        .drop-icon {
-            font-size: 32px;
-            margin-bottom: 8px;
-            filter: drop-shadow(0 2px 8px rgba(59, 130, 246, 0.4));
+        .drop-area svg {
+            width: 16px;
+            height: 16px;
+            stroke: currentColor;
         }
 
-        .drop-text {
-            font-size: 13px;
-            font-weight: 600;
-            color: #e5e7eb;
-            margin-bottom: 4px;
+        .options-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
         }
 
-        .drop-subtext {
-            font-size: 11px;
-            color: var(--text-dim);
-        }
-
-        input[type="file"] {
-            display: none;
-        }
-
-        /* Form Inputs & Selects */
-        .form-group {
-            margin-bottom: 12px;
-        }
-
-        .form-group:last-child {
-            margin-bottom: 0;
-        }
-
-        .form-label {
-            display: block;
-            font-size: 12px;
-            font-weight: 500;
-            color: var(--text-muted);
-            margin-bottom: 6px;
-        }
-
-        select, input[type="text"], input[type="number"] {
-            width: 100%;
-            background: rgba(10, 13, 20, 0.6);
-            border: 1px solid var(--border-color);
-            border-radius: var(--radius-sm);
-            padding: 8px 12px;
-            color: var(--text-main);
+        select, input[type="text"] {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-primary);
+            padding: 6px 10px;
+            border-radius: var(--radius);
             font-family: var(--font-ui);
-            font-size: 13px;
+            font-size: 12px;
             outline: none;
-            transition: border-color 0.2s;
+            transition: border-color 0.15s;
         }
 
-        select:focus, input:focus {
-            border-color: var(--accent-blue);
-            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+        select:focus, input[type="text"]:focus {
+            border-color: var(--border-focus);
         }
 
-        /* Action Buttons */
+        /* Buttons */
         .btn {
             display: inline-flex;
             align-items: center;
-            justify-content: center;
-            gap: 8px;
-            padding: 10px 16px;
-            border-radius: var(--radius-sm);
+            gap: 6px;
+            padding: 6px 12px;
+            border-radius: var(--radius);
             font-family: var(--font-ui);
-            font-size: 13px;
-            font-weight: 600;
+            font-size: 12px;
+            font-weight: 500;
             cursor: pointer;
-            border: none;
-            transition: all 0.2s ease;
+            border: 1px solid transparent;
+            transition: all 0.15s ease;
             text-decoration: none;
         }
 
         .btn-primary {
-            background: linear-gradient(135deg, #3b82f6, #2563eb);
+            background: var(--accent);
             color: white;
-            box-shadow: 0 4px 15px rgba(37, 99, 235, 0.3);
-            width: 100%;
         }
 
         .btn-primary:hover {
-            background: linear-gradient(135deg, #60a5fa, #3b82f6);
-            box-shadow: 0 6px 20px rgba(59, 130, 246, 0.4);
-            transform: translateY(-1px);
+            background: var(--accent-hover);
         }
 
-        .btn-secondary {
-            background: rgba(255, 255, 255, 0.06);
-            color: var(--text-main);
-            border: 1px solid var(--border-color);
+        .btn-subtle {
+            background: transparent;
+            border-color: var(--border-subtle);
+            color: var(--text-secondary);
         }
 
-        .btn-secondary:hover {
-            background: rgba(255, 255, 255, 0.12);
+        .btn-subtle:hover {
+            background: var(--bg-elevated);
+            color: var(--text-primary);
         }
 
         .btn-success {
-            background: linear-gradient(135deg, #10b981, #059669);
+            background: var(--accent-green);
             color: white;
         }
 
         .btn-success:hover {
-            background: linear-gradient(135deg, #34d399, #10b981);
+            opacity: 0.9;
         }
 
-        /* Stats List */
-        .stats-grid {
+        /* Workspace Panels */
+        .workspace {
+            flex: 1;
             display: grid;
             grid-template-columns: 1fr 1fr;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .panel {
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background: var(--bg-base);
+        }
+
+        .panel:first-child {
+            border-right: 1px solid var(--border-subtle);
+        }
+
+        .panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 16px;
+            background: var(--bg-surface);
+            border-bottom: 1px solid var(--border-subtle);
+            font-size: 12px;
+            color: var(--text-secondary);
+        }
+
+        .panel-title {
+            display: flex;
+            align-items: center;
             gap: 8px;
+            font-weight: 500;
         }
 
-        .stat-item {
-            background: rgba(0, 0, 0, 0.25);
-            padding: 8px 10px;
-            border-radius: var(--radius-sm);
-            border: 1px solid rgba(255, 255, 255, 0.04);
-        }
-
-        .stat-label {
+        .panel-pill {
             font-size: 10px;
-            color: var(--text-dim);
+            padding: 2px 6px;
+            border-radius: 4px;
+            background: var(--bg-elevated);
+            color: var(--text-muted);
             text-transform: uppercase;
         }
 
-        .stat-value {
-            font-size: 14px;
-            font-weight: 700;
-            color: var(--accent-cyan);
-            font-family: var(--font-code);
-        }
-
-        /* Main Workspace Display */
-        .workspace-content {
-            display: grid;
-            grid-template-rows: auto 1fr;
-            height: 100%;
-            overflow: hidden;
-            background: #0d111a;
-        }
-
-        /* Tabs Bar */
-        .tabs-bar {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 8px 20px;
-            background: rgba(14, 18, 28, 0.95);
-            border-bottom: 1px solid var(--border-color);
-        }
-
-        .tab-group {
-            display: flex;
-            gap: 6px;
-        }
-
-        .tab-btn {
-            background: transparent;
-            border: none;
-            color: var(--text-muted);
-            padding: 8px 16px;
-            font-family: var(--font-ui);
-            font-size: 13px;
-            font-weight: 600;
-            border-radius: var(--radius-sm);
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-
-        .tab-btn.active {
-            background: rgba(59, 130, 246, 0.15);
-            color: #93c5fd;
-        }
-
-        .tab-btn:hover:not(.active) {
-            color: var(--text-main);
-            background: rgba(255, 255, 255, 0.04);
-        }
-
-        /* Editors Split View */
-        .split-view {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            height: 100%;
-            overflow: hidden;
-        }
-
-        .editor-container {
-            display: flex;
-            flex-direction: column;
-            border-right: 1px solid var(--border-color);
-            background: #090c12;
-            overflow: hidden;
-        }
-
-        .editor-container:last-child {
-            border-right: none;
-        }
-
-        .editor-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 10px 16px;
-            background: rgba(18, 24, 38, 0.6);
-            border-bottom: 1px solid var(--border-color);
-        }
-
-        .editor-title {
-            font-size: 12px;
-            font-weight: 600;
-            color: var(--text-muted);
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .editor-title .dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: var(--accent-blue);
-        }
-
-        .editor-actions {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .icon-btn {
-            background: transparent;
-            border: none;
-            color: var(--text-muted);
-            cursor: pointer;
-            padding: 4px 8px;
-            border-radius: var(--radius-sm);
-            font-size: 11px;
-            font-weight: 500;
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-            transition: all 0.2s;
-        }
-
-        .icon-btn:hover {
-            background: rgba(255, 255, 255, 0.08);
-            color: var(--text-main);
-        }
-
-        textarea.code-editor {
+        textarea.code-box {
             flex: 1;
             background: transparent;
             border: none;
             padding: 16px;
-            color: #d1d5db;
-            font-family: var(--font-code);
-            font-size: 12.5px;
+            color: #cbd5e1;
+            font-family: var(--font-mono);
+            font-size: 12px;
             line-height: 1.6;
             resize: none;
             outline: none;
@@ -452,326 +254,228 @@
             tab-size: 4;
         }
 
-        /* 3D Canvas View */
-        .viewport-3d {
-            position: relative;
-            width: 100%;
-            height: 100%;
-            background: radial-gradient(circle at center, #161f30 0%, #090c14 100%);
+        /* 3D Canvas Drawer */
+        .viewport-modal {
+            position: absolute;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            width: 50%;
+            background: #080a10;
+            border-left: 1px solid var(--border-subtle);
             display: none;
+            flex-direction: column;
+            z-index: 10;
+        }
+
+        .viewport-modal.open {
+            display: flex;
         }
 
         canvas#canvas3d {
+            flex: 1;
             width: 100%;
             height: 100%;
             display: block;
         }
 
-        .viewport-overlay {
+        .canvas-tip {
             position: absolute;
-            bottom: 16px;
-            left: 16px;
-            background: rgba(10, 13, 20, 0.7);
-            backdrop-filter: blur(8px);
-            padding: 8px 14px;
-            border-radius: var(--radius-sm);
+            bottom: 12px;
+            left: 12px;
             font-size: 11px;
             color: var(--text-muted);
-            border: 1px solid var(--border-color);
+            background: rgba(12, 14, 20, 0.8);
+            padding: 4px 8px;
+            border-radius: 4px;
             pointer-events: none;
         }
 
-        /* Toast notification */
+        /* Toast */
         .toast {
             position: fixed;
-            bottom: 24px;
-            right: 24px;
-            background: rgba(16, 185, 129, 0.9);
-            backdrop-filter: blur(8px);
-            color: white;
-            padding: 12px 20px;
-            border-radius: var(--radius-sm);
-            font-size: 13px;
-            font-weight: 600;
-            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
-            transform: translateY(100px);
+            bottom: 20px;
+            right: 20px;
+            background: var(--bg-elevated);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-primary);
+            padding: 8px 16px;
+            border-radius: var(--radius);
+            font-size: 12px;
+            transform: translateY(60px);
             opacity: 0;
-            transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-            z-index: 1000;
+            transition: all 0.2s ease;
+            z-index: 100;
         }
 
         .toast.show {
             transform: translateY(0);
             opacity: 1;
         }
-
-        /* Responsive */
-        @media (max-width: 900px) {
-            main {
-                grid-template-columns: 1fr;
-                grid-template-rows: auto 1fr;
-                height: auto;
-                overflow: visible;
-            }
-            aside {
-                height: auto;
-            }
-            .split-view {
-                grid-template-columns: 1fr;
-                grid-template-rows: 1fr 1fr;
-            }
-        }
     </style>
 </head>
 <body>
 
     <header>
-        <div class="logo-group">
-            <div class="logo-icon">
+        <div class="brand">
+            <div class="brand-icon">
                 <svg viewBox="0 0 24 24">
                     <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
                 </svg>
             </div>
-            <div class="logo-text">
-                <h1>Blockbench Model Converter</h1>
-                <span>Minecraft Java ⟷ Bedrock & OptiFine CEM</span>
-            </div>
+            <div class="brand-title">Model Converter</div>
         </div>
-        <div class="header-actions">
-            <span class="badge">Blockbench 5.x Math Sync</span>
-            <button class="btn btn-secondary" id="btnLoadExample">Load Example Model</button>
+
+        <div class="header-controls">
+            <select id="selectTarget">
+                <option value="bedrock">Target: Bedrock Geometry (.geo.json)</option>
+                <option value="java_117">Target: Java Entity Mojang 1.17+ (.java)</option>
+                <option value="java_fabric">Target: Java Entity Fabric 1.17+ (.java)</option>
+            </select>
+            <button class="btn btn-primary" id="btnConvert">Convert</button>
+            <button class="btn btn-subtle" id="btnToggle3D">3D View</button>
         </div>
     </header>
 
-    <main>
-        <!-- Sidebar Controls -->
-        <aside>
-            <!-- Drop Zone Section -->
-            <div class="panel-section">
-                <div class="section-title">
-                    <span>Input Model</span>
-                    <span id="fileTypeBadge" style="color: var(--accent-blue); font-size: 10px;">Auto-detect</span>
-                </div>
-                <div class="drop-zone" id="dropZone">
-                    <div class="drop-icon">📦</div>
-                    <div class="drop-text">Drag & Drop model file</div>
-                    <div class="drop-subtext">.java, .geo.json, .jem, .json</div>
-                    <input type="file" id="fileInput" accept=".java,.json,.jem,.jpm">
-                </div>
-            </div>
-
-            <!-- Conversion Settings -->
-            <div class="panel-section">
-                <div class="section-title">Conversion Target</div>
-                <div class="form-group">
-                    <label class="form-label">Direction / Output Format</label>
-                    <select id="selectTarget">
-                        <option value="bedrock">Bedrock Geometry 1.12.0 (.geo.json)</option>
-                        <option value="java_117">Java Entity Mojang 1.17+ (.java)</option>
-                        <option value="java_fabric">Java Entity Fabric/Yarn 1.17+ (.java)</option>
-                        <option value="java_115">Java Entity Forge 1.15-1.16 (.java)</option>
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">Geometry Identifier</label>
-                    <input type="text" id="inputIdentifier" value="geometry.bedrockModel" placeholder="geometry.model_name">
-                </div>
-                <div class="form-group">
-                    <label class="form-label">Texture Width x Height</label>
-                    <div style="display: flex; gap: 8px;">
-                        <input type="number" id="inputTexW" value="16" min="16" step="16">
-                        <input type="number" id="inputTexH" value="16" min="16" step="16">
-                    </div>
-                </div>
-                <button class="btn btn-primary" id="btnConvert">⚡ Convert Model Now</button>
-            </div>
-
-            <!-- Model Analytics & Metrics -->
-            <div class="panel-section">
-                <div class="section-title">Model Structure</div>
-                <div class="stats-grid">
-                    <div class="stat-item">
-                        <div class="stat-label">Bones</div>
-                        <div class="stat-value" id="statBones">0</div>
-                    </div>
-                    <div class="stat-item">
-                        <div class="stat-label">Cubes</div>
-                        <div class="stat-value" id="statCubes">0</div>
-                    </div>
-                    <div class="stat-item">
-                        <div class="stat-label">Bounds (W × H)</div>
-                        <div class="stat-value" id="statBounds">0 × 0</div>
-                    </div>
-                    <div class="stat-item">
-                        <div class="stat-label">UV Mode</div>
-                        <div class="stat-value" id="statUV" style="font-size: 12px;">Box UV</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Download Action -->
-            <div class="panel-section" style="margin-top: auto;">
-                <button class="btn btn-success" id="btnDownload" style="width: 100%;">
-                    💾 Download Converted Model
-                </button>
-            </div>
-        </aside>
-
-        <!-- Right Workspace (Code & 3D Preview) -->
-        <div class="workspace-content">
-            <div class="tabs-bar">
-                <div class="tab-group">
-                    <button class="tab-btn active" id="tabCodeView">Code & Syntax View</button>
-                    <button class="tab-btn" id="tab3DView">Interactive 3D Preview</button>
-                </div>
-                <div style="display: flex; gap: 8px;">
-                    <button class="icon-btn" id="btnCopyOutput">📋 Copy Output</button>
-                </div>
-            </div>
-
-            <!-- Split Code View -->
-            <div class="split-view" id="codeSplitView">
-                <div class="editor-container">
-                    <div class="editor-header">
-                        <div class="editor-title">
-                            <span class="dot"></span>
-                            <span id="inputLabel">Source Code</span>
-                        </div>
-                        <div class="editor-actions">
-                            <button class="icon-btn" id="btnClearInput">Clear</button>
-                        </div>
-                    </div>
-                    <textarea class="code-editor" id="sourceCode" spellcheck="false" placeholder="// Paste your Java Entity class (.java), Java Block JSON (.json), OptiFine (.jem), or Bedrock (.geo.json) code here..."></textarea>
-                </div>
-
-                <div class="editor-container">
-                    <div class="editor-header">
-                        <div class="editor-title">
-                            <span class="dot" style="background: var(--accent-emerald);"></span>
-                            <span id="outputLabel">Converted Output</span>
-                        </div>
-                        <div class="editor-actions">
-                            <button class="icon-btn" id="btnSelectAll">Select All</button>
-                        </div>
-                    </div>
-                    <textarea class="code-editor" id="outputCode" spellcheck="false" readonly placeholder="// Converted output will appear here in real-time..."></textarea>
-                </div>
-            </div>
-
-            <!-- 3D Canvas Viewport -->
-            <div class="viewport-3d" id="viewport3D">
-                <canvas id="canvas3d"></canvas>
-                <div class="viewport-overlay">
-                    Rotate: Left Click + Drag | Pan: Right Click + Drag | Zoom: Mouse Wheel
-                </div>
-            </div>
+    <div class="drop-strip">
+        <div class="drop-area" id="dropArea">
+            <svg viewBox="0 0 24 24" fill="none" stroke-width="2">
+                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
+            </svg>
+            <span>Drop .java, .geo.json, or .jem file here</span>
+            <input type="file" id="fileInput" accept=".java,.json,.jem,.jpm" style="display: none;">
         </div>
-    </main>
 
-    <div class="toast" id="toast">Copied to clipboard!</div>
+        <div class="options-row">
+            <span id="modelStats" style="color: var(--text-muted); font-size: 12px;">No model loaded</span>
+            <button class="btn btn-subtle" id="btnLoadSample">Load Sample</button>
+        </div>
+    </div>
+
+    <div class="workspace">
+        <!-- Left: Input -->
+        <div class="panel">
+            <div class="panel-header">
+                <div class="panel-title">
+                    <span>Input</span>
+                    <span class="panel-pill" id="inputFormatPill">Auto</span>
+                </div>
+                <button class="btn btn-subtle" id="btnClear">Clear</button>
+            </div>
+            <textarea class="code-box" id="inputCode" spellcheck="false" placeholder="// Paste Java entity (.java), OptiFine (.jem), or Bedrock (.geo.json) code here..."></textarea>
+        </div>
+
+        <!-- Right: Output -->
+        <div class="panel">
+            <div class="panel-header">
+                <div class="panel-title">
+                    <span>Output</span>
+                    <span class="panel-pill" id="outputFormatPill">Bedrock</span>
+                </div>
+                <div style="display: flex; gap: 6px;">
+                    <button class="btn btn-subtle" id="btnCopy">Copy</button>
+                    <button class="btn btn-success" id="btnDownload">Download</button>
+                </div>
+            </div>
+            <textarea class="code-box" id="outputCode" spellcheck="false" readonly placeholder="// Converted output will appear here..."></textarea>
+        </div>
+
+        <!-- Collapsible 3D Preview -->
+        <div class="viewport-modal" id="viewportModal">
+            <div class="panel-header">
+                <div class="panel-title">3D Preview</div>
+                <button class="btn btn-subtle" id="btnClose3D">Close</button>
+            </div>
+            <canvas id="canvas3d"></canvas>
+            <div class="canvas-tip">Rotate: Left-click drag | Pan: Right-click drag | Zoom: Scroll</div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast">Copied to clipboard</div>
 
     <script>
-        // --- Core Converter Engine in JavaScript ---
-        class ModelConverterEngine {
-            static parseFloats(text) {
-                const matches = text.replace(/new\s+(?:CubeDeformation|Dilation)\s*\((.*?)\)/g, '$1').match(/-?\d+\.?\d*/g) || [];
-                return matches.map(Number);
+        // --- Core Converter Engine ---
+        class ModelConverter {
+            static parseFloats(str) {
+                const clean = str.replace(/new\s+(?:CubeDeformation|Dilation)\s*\((.*?)\)/g, '$1');
+                const m = clean.match(/-?\d+\.?\d*/g) || [];
+                return m.map(Number);
             }
 
             static radToDeg(rad) { return rad * (180 / Math.PI); }
             static degToRad(deg) { return deg * (Math.PI / 180); }
 
-            static parseJava(javaCode) {
-                const geo = {
-                    identifier: 'geometry.model',
-                    texture_width: 64,
-                    texture_height: 64,
-                    bones: []
-                };
+            static parseJava(code) {
+                const geo = { identifier: 'geometry.model', texture_width: 64, texture_height: 64, bones: [] };
 
-                const classMatch = javaCode.match(/public\s+class\s+([A-Za-z0-9_]+)/);
-                if (classMatch) geo.identifier = 'geometry.' + classMatch[1];
+                const cm = code.match(/public\s+class\s+([A-Za-z0-9_]+)/);
+                if (cm) geo.identifier = 'geometry.' + cm[1];
 
-                const texMatch = javaCode.match(/LayerDefinition\.create\s*\(\s*\w+\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/) ||
-                                 javaCode.match(/TexturedModelData\.of\s*\(\s*\w+\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/) ||
-                                 javaCode.match(/(?:textureWidth|texWidth)\s*=\s*(\d+)/);
-                if (texMatch) {
-                    geo.texture_width = parseInt(texMatch[1]);
-                    geo.texture_height = parseInt(texMatch[2] || texMatch[1]);
+                const tm = code.match(/LayerDefinition\.create\s*\(\s*\w+\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/) ||
+                           code.match(/TexturedModelData\.of\s*\(\s*\w+\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/) ||
+                           code.match(/(?:textureWidth|texWidth)\s*=\s*(\d+)/);
+                if (tm) {
+                    geo.texture_width = parseInt(tm[1]);
+                    geo.texture_height = parseInt(tm[2] || tm[1]);
                 }
 
                 const bonesMap = {};
-                // 1.17+ Mojang and Fabric
-                const partDefRegex = /(?:PartDefinition|ModelPartData)\s+([A-Za-z0-9_]+)\s*=\s*([A-Za-z0-9_]+)\.(?:addOrReplaceChild|addChild)\s*\(\s*"([^"]+)"\s*,\s*([\s\S]*?),\s*(?:PartPose|ModelTransform)\.([A-Za-z0-9_]+)\s*\((.*?)\)\s*\);/g;
-                let match;
+                const partRegex = /(?:(?:PartDefinition|ModelPartData)\s+([A-Za-z0-9_]+)\s*=\s*)?([A-Za-z0-9_]+)\.(?:addOrReplaceChild|addChild)\s*\(\s*"([^"]+)"\s*,\s*([\s\S]*?),\s*(?:PartPose|ModelTransform)\.([A-Za-z0-9_]+)\s*\((.*?)\)\s*\);/g;
+                let m;
                 let found117 = false;
 
-                while ((match = partDefRegex.exec(javaCode)) !== null) {
+                while ((m = partRegex.exec(code)) !== null) {
                     found117 = true;
-                    const varName = match[1];
-                    const parentVar = match[2];
-                    const boneName = match[3];
-                    const cubesBlock = match[4];
-                    const poseParams = match[6];
+                    const varName = m[1] || m[3];
+                    const parentVar = m[2];
+                    const boneName = m[3];
+                    const cubesBlock = m[4];
+                    const poseParams = m[6];
 
-                    const bone = {
-                        name: boneName,
-                        pivot: [0, 0, 0],
-                        rotation: [0, 0, 0],
-                        cubes: []
-                    };
-
-                    if (bonesMap[parentVar]) {
-                        bone.parent = bonesMap[parentVar].name;
-                    }
+                    const bone = { name: boneName, pivot: [0, 0, 0], rotation: [0, 0, 0], cubes: [] };
+                    if (bonesMap[parentVar]) bone.parent = bonesMap[parentVar].name;
 
                     const nums = this.parseFloats(poseParams);
-                    const jx = nums[0] || 0;
-                    const jy = nums[1] || 0;
-                    const jz = nums[2] || 0;
+                    const jx = nums[0] || 0, jy = nums[1] || 0, jz = nums[2] || 0;
 
                     if (!bone.parent) {
                         bone.pivot = [jx, 24 - jy, jz];
                     } else {
-                        const pBone = bonesMap[parentVar];
-                        bone.pivot = [pBone.pivot[0] + jx, pBone.pivot[1] - jy, pBone.pivot[2] + jz];
+                        const pb = bonesMap[parentVar];
+                        bone.pivot = [pb.pivot[0] + jx, pb.pivot[1] - jy, pb.pivot[2] + jz];
                     }
 
                     if (nums.length >= 6) {
                         bone.rotation = [this.radToDeg(nums[3]), this.radToDeg(nums[4]), this.radToDeg(nums[5])];
                     }
 
-                    // Parse cubes: .texOffs(u, v).addBox(x, y, z, dx, dy, dz, new CubeDeformation(inf))
                     const cubeRegex = /(?:\.texOffs|\.uv)\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)(?:\s*\.mirror\s*\(\s*(true|false)?\s*\))?\s*\.(?:addBox|cuboid)\s*\((.*?)\)/g;
-                    let cm;
-                    while ((cm = cubeRegex.exec(cubesBlock)) !== null) {
-                        const u = parseInt(cm[1]);
-                        const v = parseInt(cm[2]);
-                        const mirror = cm[3] === '' || cm[3] === 'true';
-                        const cnums = this.parseFloats(cm[4]);
+                    let cMatch;
+                    while ((cMatch = cubeRegex.exec(cubesBlock)) !== null) {
+                        const u = parseInt(cMatch[1]);
+                        const v = parseInt(cMatch[2]);
+                        const mirror = cMatch[3] === '' || cMatch[3] === 'true';
+                        const cnums = this.parseFloats(cMatch[4]);
 
                         if (cnums.length >= 6) {
-                            const cx = cnums[0], cy = cnums[1], cz = cnums[2];
-                            const dx = cnums[3], dy = cnums[4], dz = cnums[5];
-                            const inflate = cnums[6] || 0;
-
+                            const [cx, cy, cz, dx, dy, dz] = cnums;
                             bone.cubes.push({
                                 origin: [bone.pivot[0] + cx, bone.pivot[1] - cy - dy, bone.pivot[2] + cz],
                                 size: [dx, dy, dz],
                                 uv: [u, v],
-                                inflate,
+                                inflate: cnums[6] || 0,
                                 mirror
                             });
                         }
                     }
 
                     bonesMap[varName] = bone;
+                    bonesMap[boneName] = bone;
                     geo.bones.push(bone);
                 }
 
-                // If not 1.17, fallback to legacy Forge 1.12 - 1.16 parser
                 if (!found117) {
-                    this.parseLegacyJava(javaCode, geo);
+                    this.parseLegacyJava(code, geo);
                 }
 
                 this.calcBounds(geo);
@@ -782,8 +486,8 @@
                 const lines = code.split('\n');
                 const bones = {};
 
-                for (let line of lines) {
-                    line = line.trim();
+                for (let raw of lines) {
+                    const line = raw.trim();
                     if (line.startsWith('//')) continue;
 
                     let m = line.match(/(?:ModelRenderer|RendererModel)\s+(\w+)\s*=\s*new\s+(?:ModelRenderer|RendererModel)/) ||
@@ -800,22 +504,16 @@
                     m = line.match(/(\w+)\.(?:setRotationPoint|setPos)\s*\((.*?)\)/);
                     if (m && bones[m[1]]) {
                         const nums = this.parseFloats(m[2]);
-                        if (nums.length >= 3) {
-                            bones[m[1]].pivot = [nums[0], 24 - nums[1], nums[2]];
-                        }
+                        if (nums.length >= 3) bones[m[1]].pivot = [nums[0], 24 - nums[1], nums[2]];
                     }
 
                     m = line.match(/(\w+)\.addChild\s*\(\s*(\w+)\s*\)/);
-                    if (m && bones[m[2]]) {
-                        bones[m[2]].parent = m[1];
-                    }
+                    if (m && bones[m[2]]) bones[m[2]].parent = m[1];
 
                     m = line.match(/(?:setRotationAngle|setRotation|setRotateAngle)\s*\(\s*(\w+)\s*,\s*(.*?)\)/);
                     if (m && bones[m[1]]) {
                         const nums = this.parseFloats(m[2]);
-                        if (nums.length >= 3) {
-                            bones[m[1]].rotation = [this.radToDeg(nums[0]), this.radToDeg(nums[1]), this.radToDeg(nums[2])];
-                        }
+                        if (nums.length >= 3) bones[m[1]].rotation = [this.radToDeg(nums[0]), this.radToDeg(nums[1]), this.radToDeg(nums[2])];
                     }
 
                     m = line.match(/(\w+)(?:\.(?:texOffs|setTextureOffset)\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\))?\.addBox\s*\((.*?)\)/);
@@ -882,15 +580,14 @@
                     bones: []
                 };
 
-                const parsePart = (b, parentName) => {
+                const parsePart = (b, parent) => {
                     const bone = {
                         name: b.part || b.id || 'part_' + geo.bones.length,
-                        parent: parentName,
+                        parent,
                         pivot: b.translate ? [-b.translate[0], -b.translate[1], b.translate[2]] : [0, 0, 0],
                         rotation: b.rotate ? [...b.rotate] : [0, 0, 0],
                         cubes: []
                     };
-
                     for (let box of b.boxes || []) {
                         if (box.coordinates && box.coordinates.length >= 6) {
                             const [x, y, z, dx, dy, dz] = box.coordinates;
@@ -903,67 +600,34 @@
                         }
                     }
                     geo.bones.push(bone);
-
-                    for (let sub of b.submodels || []) {
-                        parsePart(sub, bone.name);
-                    }
+                    for (let sub of b.submodels || []) parsePart(sub, bone.name);
                 };
 
-                for (let b of data.models || []) {
-                    parsePart(b, null);
-                }
-
-                this.calcBounds(geo);
-                return geo;
-            }
-
-            static parseJavaBlock(jsonText) {
-                const data = JSON.parse(jsonText);
-                const geo = {
-                    identifier: 'geometry.block',
-                    texture_width: 16,
-                    texture_height: 16,
-                    bones: [{ name: 'bb_main', pivot: [0, 0, 0], rotation: [0, 0, 0], cubes: [] }]
-                };
-
-                const mainBone = geo.bones[0];
-                for (let elem of data.elements || []) {
-                    if (elem.from && elem.to) {
-                        const [fx, fy, fz] = elem.from;
-                        const [tx, ty, tz] = elem.to;
-                        mainBone.cubes.push({
-                            origin: [fx - 8, fy, fz - 8],
-                            size: [tx - fx, ty - fy, tz - fz],
-                            uv: [0, 0]
-                        });
-                    }
-                }
+                for (let b of data.models || []) parsePart(b, null);
                 this.calcBounds(geo);
                 return geo;
             }
 
             static calcBounds(geo) {
-                let minX = Infinity, maxX = -Infinity;
-                let minY = Infinity, maxY = -Infinity;
-                let minZ = Infinity, maxZ = -Infinity;
+                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
                 let hasCubes = false;
 
-                for (let bone of geo.bones) {
-                    for (let cube of bone.cubes) {
+                for (let b of geo.bones) {
+                    for (let c of b.cubes) {
                         hasCubes = true;
-                        minX = Math.min(minX, cube.origin[0]);
-                        maxX = Math.Max ? Math.max(maxX, cube.origin[0] + cube.size[0]) : Math.max(maxX, cube.origin[0] + cube.size[0]);
-                        minY = Math.min(minY, cube.origin[1]);
-                        maxY = Math.max(maxY, cube.origin[1] + cube.size[1]);
-                        minZ = Math.min(minZ, cube.origin[2]);
-                        maxZ = Math.max(maxZ, cube.origin[2] + cube.size[2]);
+                        minX = Math.min(minX, c.origin[0]);
+                        maxX = Math.max(maxX, c.origin[0] + c.size[0]);
+                        minY = Math.min(minY, c.origin[1]);
+                        maxY = Math.max(maxY, c.origin[1] + c.size[1]);
+                        minZ = Math.min(minZ, c.origin[2]);
+                        maxZ = Math.max(maxZ, c.origin[2] + c.size[2]);
                     }
                 }
 
                 if (!hasCubes) {
-                    geo.visible_bounds_width = 2;
-                    geo.visible_bounds_height = 2;
-                    geo.visible_bounds_offset = [0, 1, 0];
+                    geo.visible_bounds_width = 1;
+                    geo.visible_bounds_height = 1;
+                    geo.visible_bounds_offset = [0, 0.5, 0];
                     return;
                 }
 
@@ -984,32 +648,29 @@
                                 identifier: geo.identifier || "geometry.model",
                                 texture_width: geo.texture_width || 16,
                                 texture_height: geo.texture_height || 16,
-                                visible_bounds_width: geo.visible_bounds_width || 2,
-                                visible_bounds_height: geo.visible_bounds_height || 2,
-                                visible_bounds_offset: geo.visible_bounds_offset || [0, 1, 0]
+                                visible_bounds_width: geo.visible_bounds_width || 1,
+                                visible_bounds_height: geo.visible_bounds_height || 1,
+                                visible_bounds_offset: geo.visible_bounds_offset || [0, 0.5, 0]
                             },
                             bones: geo.bones.map(b => {
-                                const boneObj = {
-                                    name: b.name,
-                                    pivot: b.pivot.map(n => Math.round(n * 10000) / 10000)
-                                };
-                                if (b.parent) boneObj.parent = b.parent;
+                                const bo = { name: b.name, pivot: b.pivot.map(n => Math.round(n * 1000) / 1000) };
+                                if (b.parent) bo.parent = b.parent;
                                 if (b.rotation && (b.rotation[0] || b.rotation[1] || b.rotation[2])) {
-                                    boneObj.rotation = b.rotation.map(n => Math.round(n * 10000) / 10000);
+                                    bo.rotation = b.rotation.map(n => Math.round(n * 1000) / 1000);
                                 }
                                 if (b.cubes && b.cubes.length) {
-                                    boneObj.cubes = b.cubes.map(c => {
+                                    bo.cubes = b.cubes.map(c => {
                                         const cube = {
-                                            origin: c.origin.map(n => Math.round(n * 10000) / 10000),
-                                            size: c.size.map(n => Math.round(n * 10000) / 10000),
-                                            uv: c.uv.map(n => Math.round(n * 10000) / 10000)
+                                            origin: c.origin.map(n => Math.round(n * 1000) / 1000),
+                                            size: c.size.map(n => Math.round(n * 1000) / 1000),
+                                            uv: c.uv.map(n => Math.round(n * 1000) / 1000)
                                         };
                                         if (c.inflate) cube.inflate = c.inflate;
                                         if (c.mirror) cube.mirror = true;
                                         return cube;
                                     });
                                 }
-                                return boneObj;
+                                return bo;
                             })
                         }
                     ]
@@ -1022,13 +683,11 @@
                 const boneMap = {};
                 for (let b of geo.bones) boneMap[b.name] = b;
 
-                let code = `// Made with Blockbench Model Converter\n// Exported for Minecraft version 1.17+ with Mojang mappings\n\n`;
+                let code = `// Exported for Minecraft 1.17+ with Mojang mappings\n\n`;
                 code += `public class ${className}<T extends Entity> extends EntityModel<T> {\n`;
                 code += `\tpublic static final ModelLayerLocation LAYER_LOCATION = new ModelLayerLocation(new ResourceLocation("modid", "${className.toLowerCase()}"), "main");\n`;
 
-                for (let b of geo.bones) {
-                    code += `\tprivate final ModelPart ${b.name};\n`;
-                }
+                for (let b of geo.bones) code += `\tprivate final ModelPart ${b.name};\n`;
 
                 code += `\n\tpublic ${className}(ModelPart root) {\n`;
                 for (let b of geo.bones) {
@@ -1042,7 +701,7 @@
                 code += `\t\tPartDefinition partdefinition = meshdefinition.getRoot();\n\n`;
 
                 for (let b of geo.bones) {
-                    const parentVar = b.parent ? b.parent : "partdefinition";
+                    const parentVar = b.parent || "partdefinition";
                     let jx, jy, jz;
                     if (!b.parent) {
                         jx = b.pivot[0];
@@ -1090,49 +749,34 @@
             }
         }
 
-        // --- UI & Interaction Wiring ---
-        let parsedModel = null;
-        const sourceCode = document.getElementById('sourceCode');
+        // --- App UI Wiring ---
+        let currentModel = null;
+        const inputCode = document.getElementById('inputCode');
         const outputCode = document.getElementById('outputCode');
         const selectTarget = document.getElementById('selectTarget');
+        const dropArea = document.getElementById('dropArea');
         const fileInput = document.getElementById('fileInput');
-        const dropZone = document.getElementById('dropZone');
-        const fileTypeBadge = document.getElementById('fileTypeBadge');
-        const statBones = document.getElementById('statBones');
-        const statCubes = document.getElementById('statCubes');
-        const statBounds = document.getElementById('statBounds');
+        const inputFormatPill = document.getElementById('inputFormatPill');
+        const outputFormatPill = document.getElementById('outputFormatPill');
+        const modelStats = document.getElementById('modelStats');
         const btnConvert = document.getElementById('btnConvert');
+        const btnCopy = document.getElementById('btnCopy');
         const btnDownload = document.getElementById('btnDownload');
-        const btnCopyOutput = document.getElementById('btnCopyOutput');
-        const btnClearInput = document.getElementById('btnClearInput');
-        const btnSelectAll = document.getElementById('btnSelectAll');
-        const btnLoadExample = document.getElementById('btnLoadExample');
-        const inputIdentifier = document.getElementById('inputIdentifier');
-        const inputTexW = document.getElementById('inputTexW');
-        const inputTexH = document.getElementById('inputTexH');
+        const btnClear = document.getElementById('btnClear');
+        const btnLoadSample = document.getElementById('btnLoadSample');
+        const btnToggle3D = document.getElementById('btnToggle3D');
+        const btnClose3D = document.getElementById('btnClose3D');
+        const viewportModal = document.getElementById('viewportModal');
 
-        // Preset Example from Workspace
-        const EXAMPLE_JAVA = `// Made with Blockbench 5.1.6
-// Exported for Minecraft version 1.17 or later with Mojang mappings
-// Paste this class into your mod and generate all required imports
-
-public class bedrockModel<T extends Entity> extends EntityModel<T> {
-\tpublic static final ModelLayerLocation LAYER_LOCATION = new ModelLayerLocation(new ResourceLocation("modid", "bedrockmodel"), "main");
-\tprivate final ModelPart bb_main;
-
-\tpublic bedrockModel(ModelPart root) {
-\t\tthis.bb_main = root.getChild("bb_main");
-\t}
-
+        const SAMPLE_JAVA = `public class CustomModel<T extends Entity> extends EntityModel<T> {
 \tpublic static LayerDefinition createBodyLayer() {
 \t\tMeshDefinition meshdefinition = new MeshDefinition();
 \t\tPartDefinition partdefinition = meshdefinition.getRoot();
 
-\t\tPartDefinition bb_main = partdefinition.addOrReplaceChild("bb_main", CubeListBuilder.create().texOffs(-8, -2).addBox(-4.0F, -16.0F, -2.0F, 8.0F, 10.0F, 4.0F, new CubeDeformation(0.0F))
-\t\t.texOffs(-14, -6).addBox(-5.0F, -6.0F, -4.0F, 10.0F, 6.0F, 8.0F, new CubeDeformation(0.0F))
-\t\t.texOffs(-12, -6).addBox(-4.0F, -25.0F, -4.0F, 8.0F, 9.0F, 8.0F, new CubeDeformation(0.0F))
-\t\t.texOffs(-15, -9).addBox(4.0F, -16.0F, -9.0F, 3.0F, 3.0F, 11.0F, new CubeDeformation(0.0F))
-\t\t.texOffs(-15, -9).addBox(-7.0F, -16.0F, -9.0F, 3.0F, 3.0F, 11.0F, new CubeDeformation(0.0F)), PartPose.offset(0.0F, 24.0F, 0.0F));
+\t\tPartDefinition bb_main = partdefinition.addOrReplaceChild("bb_main", CubeListBuilder.create()
+\t\t\t.texOffs(-8, -2).addBox(-4.0F, -16.0F, -2.0F, 8.0F, 10.0F, 4.0F, new CubeDeformation(0.0F))
+\t\t\t.texOffs(-14, -6).addBox(-5.0F, -6.0F, -4.0F, 10.0F, 6.0F, 8.0F, new CubeDeformation(0.0F))
+\t\t\t.texOffs(-12, -6).addBox(-4.0F, -25.0F, -4.0F, 8.0F, 9.0F, 8.0F, new CubeDeformation(0.0F)), PartPose.offset(0.0F, 24.0F, 0.0F));
 
 \t\treturn LayerDefinition.create(meshdefinition, 16, 16);
 \t}
@@ -1146,317 +790,253 @@ public class bedrockModel<T extends Entity> extends EntityModel<T> {
 \t}
 }`;
 
-        function doConvert() {
-            const text = sourceCode.value.trim();
+        function convertNow() {
+            const text = inputCode.value.trim();
             if (!text) {
                 outputCode.value = '';
+                modelStats.textContent = 'No model loaded';
                 return;
             }
 
             try {
                 let model;
                 if (text.includes('class') && text.includes('EntityModel')) {
-                    fileTypeBadge.textContent = 'Java Entity';
-                    model = ModelConverterEngine.parseJava(text);
+                    inputFormatPill.textContent = 'Java Entity';
+                    model = ModelConverter.parseJava(text);
                     selectTarget.value = 'bedrock';
                 } else if (text.includes('"minecraft:geometry"')) {
-                    fileTypeBadge.textContent = 'Bedrock Geo';
-                    model = ModelConverterEngine.parseBedrock(text);
+                    inputFormatPill.textContent = 'Bedrock Geo';
+                    model = ModelConverter.parseBedrock(text);
                     selectTarget.value = 'java_117';
-                } else if (text.includes('"models"') && (text.includes('invertAxis') || text.includes('submodels') || text.includes('textureOffset'))) {
-                    fileTypeBadge.textContent = 'OptiFine CEM';
-                    model = ModelConverterEngine.parseOptiFine(text);
-                    selectTarget.value = 'bedrock';
-                } else if (text.includes('"elements"') || text.includes('"parent"')) {
-                    fileTypeBadge.textContent = 'Java Block';
-                    model = ModelConverterEngine.parseJavaBlock(text);
+                } else if (text.includes('"models"')) {
+                    inputFormatPill.textContent = 'OptiFine CEM';
+                    model = ModelConverter.parseOptiFine(text);
                     selectTarget.value = 'bedrock';
                 } else {
-                    fileTypeBadge.textContent = 'Unknown';
-                    model = ModelConverterEngine.parseBedrock(text);
+                    inputFormatPill.textContent = 'Auto';
+                    model = ModelConverter.parseBedrock(text);
                 }
 
-                parsedModel = model;
-                inputIdentifier.value = model.identifier || 'geometry.model';
-                inputTexW.value = model.texture_width || 16;
-                inputTexH.value = model.texture_height || 16;
+                currentModel = model;
 
-                // Update Stats
-                statBones.textContent = model.bones.length;
                 let cubeCount = 0;
                 for (let b of model.bones) cubeCount += b.cubes.length;
-                statCubes.textContent = cubeCount;
-                statBounds.textContent = `${model.visible_bounds_width} × ${model.visible_bounds_height}`;
+                modelStats.textContent = `${model.bones.length} bone(s), ${cubeCount} cube(s)`;
 
-                // Render output based on target
-                const target = selectTarget.value;
-                if (target === 'bedrock') {
-                    outputCode.value = ModelConverterEngine.exportBedrock(model);
+                if (selectTarget.value === 'bedrock') {
+                    outputFormatPill.textContent = 'Bedrock';
+                    outputCode.value = ModelConverter.exportBedrock(model);
                 } else {
-                    outputCode.value = ModelConverterEngine.exportJava117(model);
+                    outputFormatPill.textContent = 'Java 1.17+';
+                    outputCode.value = ModelConverter.exportJava117(model);
                 }
 
-                render3DModel(model);
-            } catch (err) {
-                outputCode.value = '// Parse error:\n// ' + err.message;
+                if (viewportModal.classList.contains('open')) {
+                    draw3D();
+                }
+            } catch (e) {
+                outputCode.value = '// Error: ' + e.message;
             }
         }
 
-        sourceCode.addEventListener('input', () => {
-            doConvert();
-        });
-
+        inputCode.addEventListener('input', convertNow);
         selectTarget.addEventListener('change', () => {
-            if (parsedModel) {
+            if (currentModel) {
                 if (selectTarget.value === 'bedrock') {
-                    outputCode.value = ModelConverterEngine.exportBedrock(parsedModel);
+                    outputFormatPill.textContent = 'Bedrock';
+                    outputCode.value = ModelConverter.exportBedrock(currentModel);
                 } else {
-                    outputCode.value = ModelConverterEngine.exportJava117(parsedModel);
+                    outputFormatPill.textContent = 'Java 1.17+';
+                    outputCode.value = ModelConverter.exportJava117(currentModel);
                 }
             }
         });
 
-        btnConvert.addEventListener('click', doConvert);
+        btnConvert.addEventListener('click', convertNow);
 
-        btnLoadExample.addEventListener('click', () => {
-            sourceCode.value = EXAMPLE_JAVA;
-            doConvert();
-            showToast('Loaded example model (Java Model from modelExample)');
+        btnLoadSample.addEventListener('click', () => {
+            inputCode.value = SAMPLE_JAVA;
+            convertNow();
+            showToast('Sample loaded');
         });
 
-        dropZone.addEventListener('click', () => fileInput.click());
+        btnClear.addEventListener('click', () => {
+            inputCode.value = '';
+            outputCode.value = '';
+            currentModel = null;
+            modelStats.textContent = 'No model loaded';
+            inputFormatPill.textContent = 'Auto';
+        });
+
+        dropArea.addEventListener('click', () => fileInput.click());
         fileInput.addEventListener('change', (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = (evt) => {
-                sourceCode.value = evt.target.result;
-                doConvert();
-                showToast(`Loaded ${file.name}`);
+            const f = e.target.files[0];
+            if (!f) return;
+            const r = new FileReader();
+            r.onload = ev => {
+                inputCode.value = ev.target.result;
+                convertNow();
+                showToast(`Loaded ${f.name}`);
             };
-            reader.readAsText(file);
+            r.readAsText(f);
         });
 
-        dropZone.addEventListener('dragover', (e) => {
+        dropArea.addEventListener('dragover', (e) => { e.preventDefault(); dropArea.classList.add('dragover'); });
+        dropArea.addEventListener('dragleave', () => dropArea.classList.remove('dragover'));
+        dropArea.addEventListener('drop', (e) => {
             e.preventDefault();
-            dropZone.classList.add('dragover');
-        });
-        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
-        dropZone.addEventListener('drop', (e) => {
-            e.preventDefault();
-            dropZone.classList.remove('dragover');
-            const file = e.dataTransfer.files[0];
-            if (file) {
-                const reader = new FileReader();
-                reader.onload = (evt) => {
-                    sourceCode.value = evt.target.result;
-                    doConvert();
-                    showToast(`Loaded ${file.name}`);
+            dropArea.classList.remove('dragover');
+            const f = e.dataTransfer.files[0];
+            if (f) {
+                const r = new FileReader();
+                r.onload = ev => {
+                    inputCode.value = ev.target.result;
+                    convertNow();
+                    showToast(`Loaded ${f.name}`);
                 };
-                reader.readAsText(file);
+                r.readAsText(f);
             }
         });
 
-        btnClearInput.addEventListener('click', () => {
-            sourceCode.value = '';
-            outputCode.value = '';
-            parsedModel = null;
-            statBones.textContent = '0';
-            statCubes.textContent = '0';
-            statBounds.textContent = '0 × 0';
-        });
-
-        btnSelectAll.addEventListener('click', () => {
-            outputCode.select();
-        });
-
-        btnCopyOutput.addEventListener('click', () => {
+        btnCopy.addEventListener('click', () => {
             if (!outputCode.value) return;
-            navigator.clipboard.writeText(outputCode.value).then(() => {
-                showToast('Output copied to clipboard!');
-            });
+            navigator.clipboard.writeText(outputCode.value).then(() => showToast('Copied to clipboard'));
         });
 
         btnDownload.addEventListener('click', () => {
             if (!outputCode.value) return;
-            const target = selectTarget.value;
-            const isBedrock = target === 'bedrock';
-            const filename = (inputIdentifier.value.replace('geometry.', '') || 'model') + (isBedrock ? '.geo.json' : '.java');
+            const isBedrock = selectTarget.value === 'bedrock';
+            const name = (currentModel?.identifier?.replace('geometry.', '') || 'model') + (isBedrock ? '.geo.json' : '.java');
             const blob = new Blob([outputCode.value], { type: 'text/plain;charset=utf-8' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = filename;
+            a.download = name;
             a.click();
             URL.revokeObjectURL(url);
-            showToast(`Downloaded ${filename}`);
+            showToast(`Downloaded ${name}`);
         });
 
         function showToast(msg) {
-            const toast = document.getElementById('toast');
-            toast.textContent = msg;
-            toast.classList.add('show');
-            setTimeout(() => toast.classList.remove('show'), 3000);
+            const t = document.getElementById('toast');
+            t.textContent = msg;
+            t.classList.add('show');
+            setTimeout(() => t.classList.remove('show'), 2500);
         }
 
-        // --- Tab Switching (Code vs 3D Preview) ---
-        const tabCodeView = document.getElementById('tabCodeView');
-        const tab3DView = document.getElementById('tab3DView');
-        const codeSplitView = document.getElementById('codeSplitView');
-        const viewport3D = document.getElementById('viewport3D');
-
-        tabCodeView.addEventListener('click', () => {
-            tabCodeView.classList.add('active');
-            tab3DView.classList.remove('active');
-            codeSplitView.style.display = 'grid';
-            viewport3D.style.display = 'none';
-        });
-
-        tab3DView.addEventListener('click', () => {
-            tab3DView.classList.add('active');
-            tabCodeView.classList.remove('active');
-            codeSplitView.style.display = 'none';
-            viewport3D.style.display = 'block';
-            resizeCanvas();
-            if (parsedModel) render3DModel(parsedModel);
-        });
-
-        // --- Lightweight 3D Canvas Visualizer ---
+        // --- 3D Modal & Minimal Canvas Renderer ---
         const canvas = document.getElementById('canvas3d');
         const ctx = canvas.getContext('2d');
-        let rotX = 25, rotY = -45;
-        let zoom = 12;
-        let panX = 0, panY = 0;
-        let isDragging = false, dragBtn = 0, lastMouseX = 0, lastMouseY = 0;
+        let rotX = 20, rotY = -40, zoom = 14, panX = 0, panY = 0;
+        let isDrag = false, lastX = 0, lastY = 0, btn = 0;
 
-        function resizeCanvas() {
-            canvas.width = viewport3D.clientWidth * window.devicePixelRatio;
-            canvas.height = viewport3D.clientHeight * window.devicePixelRatio;
-            ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
-        }
-        window.addEventListener('resize', () => {
-            if (viewport3D.style.display === 'block') {
+        btnToggle3D.addEventListener('click', () => {
+            viewportModal.classList.toggle('open');
+            if (viewportModal.classList.contains('open')) {
                 resizeCanvas();
-                if (parsedModel) render3DModel(parsedModel);
+                draw3D();
             }
         });
+        btnClose3D.addEventListener('click', () => viewportModal.classList.remove('open'));
 
-        canvas.addEventListener('mousedown', (e) => {
-            isDragging = true;
-            dragBtn = e.button;
-            lastMouseX = e.clientX;
-            lastMouseY = e.clientY;
+        function resizeCanvas() {
+            canvas.width = canvas.clientWidth * window.devicePixelRatio;
+            canvas.height = canvas.clientHeight * window.devicePixelRatio;
+            ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+        }
+
+        canvas.addEventListener('mousedown', e => {
+            isDrag = true;
+            btn = e.button;
+            lastX = e.clientX;
+            lastY = e.clientY;
         });
-        window.addEventListener('mouseup', () => isDragging = false);
-        window.addEventListener('mousemove', (e) => {
-            if (!isDragging) return;
-            const dx = e.clientX - lastMouseX;
-            const dy = e.clientY - lastMouseY;
-            lastMouseX = e.clientX;
-            lastMouseY = e.clientY;
-
-            if (dragBtn === 0) { // Rotate
-                rotY += dx * 0.6;
-                rotX = Math.max(-85, Math.min(85, rotX + dy * 0.6));
-            } else if (dragBtn === 2) { // Pan
+        window.addEventListener('mouseup', () => isDrag = false);
+        canvas.addEventListener('mousemove', e => {
+            if (!isDrag) return;
+            const dx = e.clientX - lastX, dy = e.clientY - lastY;
+            lastX = e.clientX; lastY = e.clientY;
+            if (btn === 0) {
+                rotY += dx * 0.5;
+                rotX = Math.max(-80, Math.min(80, rotX + dy * 0.5));
+            } else if (btn === 2) {
                 panX += dx;
                 panY += dy;
             }
-            if (parsedModel) render3DModel(parsedModel);
+            draw3D();
         });
         canvas.addEventListener('contextmenu', e => e.preventDefault());
-        canvas.addEventListener('wheel', (e) => {
+        canvas.addEventListener('wheel', e => {
             e.preventDefault();
-            zoom = Math.max(3, Math.min(40, zoom - Math.sign(e.deltaY) * 1.5));
-            if (parsedModel) render3DModel(parsedModel);
+            zoom = Math.max(4, Math.min(40, zoom - Math.sign(e.deltaY) * 1.5));
+            draw3D();
         });
 
-        function project3D(x, y, z, cx, cy) {
-            // Apply rotY then rotX
-            const radY = rotY * Math.PI / 180;
-            const radX = rotX * Math.PI / 180;
-
-            const cosY = Math.cos(radY), sinY = Math.sin(radY);
+        function project(x, y, z, cx, cy) {
+            const ry = rotY * Math.PI / 180, rx = rotX * Math.PI / 180;
+            const cosY = Math.cos(ry), sinY = Math.sin(ry);
             const x1 = x * cosY - z * sinY;
             const z1 = x * sinY + z * cosY;
 
-            const cosX = Math.cos(radX), sinX = Math.sin(radX);
+            const cosX = Math.cos(rx), sinX = Math.sin(rx);
             const y2 = y * cosX - z1 * sinX;
             const z2 = y * sinX + z1 * cosX;
 
-            const scale = zoom;
             return {
-                x: cx + panX + x1 * scale,
-                y: cy + panY - y2 * scale,
+                x: cx + panX + x1 * zoom,
+                y: cy + panY - y2 * zoom,
                 z: z2
             };
         }
 
-        function render3DModel(geo) {
-            const w = viewport3D.clientWidth;
-            const h = viewport3D.clientHeight;
+        function draw3D() {
+            const w = canvas.clientWidth, h = canvas.clientHeight;
             ctx.clearRect(0, 0, w, h);
+            const cx = w / 2, cy = h / 2 + 30;
 
-            const cx = w / 2;
-            const cy = h / 2 + 50;
-
-            // Draw Ground Grid (Bedrock Y=0)
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+            // Grid
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
             ctx.lineWidth = 1;
             for (let i = -16; i <= 16; i += 4) {
-                const p1 = project3D(i, 0, -16, cx, cy);
-                const p2 = project3D(i, 0, 16, cx, cy);
+                let p1 = project(i, 0, -16, cx, cy), p2 = project(i, 0, 16, cx, cy);
                 ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
-
-                const p3 = project3D(-16, 0, i, cx, cy);
-                const p4 = project3D(16, 0, i, cx, cy);
-                ctx.beginPath(); ctx.moveTo(p3.x, p3.y); ctx.lineTo(p4.x, p4.y); ctx.stroke();
+                p1 = project(-16, 0, i, cx, cy); p2 = project(16, 0, i, cx, cy);
+                ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
             }
 
-            // Draw Cubes
-            const colors = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4'];
-            let colorIdx = 0;
+            if (!currentModel) return;
 
-            for (let b of geo.bones) {
-                const color = colors[colorIdx % colors.length];
-                colorIdx++;
+            const colors = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'];
+            let ci = 0;
 
-                for (let cube of b.cubes) {
-                    const [ox, oy, oz] = cube.origin;
-                    const [dx, dy, dz] = cube.size;
+            for (let b of currentModel.bones) {
+                const color = colors[ci++ % colors.length];
+                for (let c of b.cubes) {
+                    const [ox, oy, oz] = c.origin;
+                    const [dx, dy, dz] = c.size;
 
-                    // 8 vertices of box
                     const v = [
-                        project3D(ox, oy, oz, cx, cy),
-                        project3D(ox + dx, oy, oz, cx, cy),
-                        project3D(ox + dx, oy + dy, oz, cx, cy),
-                        project3D(ox, oy + dy, oz, cx, cy),
-                        project3D(ox, oy, oz + dz, cx, cy),
-                        project3D(ox + dx, oy, oz + dz, cx, cy),
-                        project3D(ox + dx, oy + dy, oz + dz, cx, cy),
-                        project3D(ox, oy + dy, oz + dz, cx, cy),
+                        project(ox, oy, oz, cx, cy),
+                        project(ox + dx, oy, oz, cx, cy),
+                        project(ox + dx, oy + dy, oz, cx, cy),
+                        project(ox, oy + dy, oz, cx, cy),
+                        project(ox, oy, oz + dz, cx, cy),
+                        project(ox + dx, oy, oz + dz, cx, cy),
+                        project(ox + dx, oy + dy, oz + dz, cx, cy),
+                        project(ox, oy + dy, oz + dz, cx, cy)
                     ];
 
                     const faces = [
-                        [0, 1, 2, 3], // Front
-                        [5, 4, 7, 6], // Back
-                        [4, 0, 3, 7], // Left
-                        [1, 5, 6, 2], // Right
-                        [3, 2, 6, 7], // Top
-                        [4, 5, 1, 0]  // Bottom
+                        [0, 1, 2, 3], [5, 4, 7, 6], [4, 0, 3, 7],
+                        [1, 5, 6, 2], [3, 2, 6, 7], [4, 5, 1, 0]
                     ];
-
-                    // Sort faces by depth
-                    faces.forEach(f => {
-                        f.depth = (v[f[0]].z + v[f[1]].z + v[f[2]].z + v[f[3]].z) / 4;
-                    });
+                    faces.forEach(f => f.depth = (v[f[0]].z + v[f[1]].z + v[f[2]].z + v[f[3]].z) / 4);
                     faces.sort((a, b) => a.depth - b.depth);
 
                     for (let f of faces) {
-                        ctx.fillStyle = color + '44'; // Translucent
+                        ctx.fillStyle = color + '33';
                         ctx.strokeStyle = color;
-                        ctx.lineWidth = 1.5;
-
+                        ctx.lineWidth = 1;
                         ctx.beginPath();
                         ctx.moveTo(v[f[0]].x, v[f[0]].y);
                         ctx.lineTo(v[f[1]].x, v[f[1]].y);
@@ -1470,9 +1050,9 @@ public class bedrockModel<T extends Entity> extends EntityModel<T> {
             }
         }
 
-        // Auto load example on startup
-        sourceCode.value = EXAMPLE_JAVA;
-        doConvert();
+        // Start with sample
+        inputCode.value = SAMPLE_JAVA;
+        convertNow();
     </script>
 </body>
 </html>

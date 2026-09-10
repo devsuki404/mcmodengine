@@ -142,14 +142,16 @@ namespace JavaToBedrock
 
             var bonesDict = new Dictionary<string, ModelBone>(StringComparer.OrdinalIgnoreCase);
 
-            var partDefRegex = new Regex(@"(?:PartDefinition|ModelPartData)\s+([A-Za-z0-9_]+)\s*=\s*([A-Za-z0-9_]+)\.(?:addOrReplaceChild|addChild)\s*\(\s*""([^""]+)""\s*,\s*(.*?),\s*(PartPose|ModelTransform)\.([A-Za-z0-9_]+)\s*\((.*?)\)\s*\);", RegexOptions.Singleline);
+            // Matches both with variable assignment: PartDefinition head = root.addOrReplaceChild(...)
+            // and without variable assignment: root.addOrReplaceChild(...)
+            var partDefRegex = new Regex(@"(?:(?:PartDefinition|ModelPartData)\s+([A-Za-z0-9_]+)\s*=\s*)?([A-Za-z0-9_]+)\.(?:addOrReplaceChild|addChild)\s*\(\s*""([^""]+)""\s*,\s*([\s\S]*?),\s*(PartPose|ModelTransform)\.([A-Za-z0-9_]+)\s*\((.*?)\)\s*\);", RegexOptions.Multiline);
             var partMatches = partDefRegex.Matches(javaCode);
 
             if (partMatches.Count > 0)
             {
                 foreach (Match m in partMatches)
                 {
-                    string varName = m.Groups[1].Value;
+                    string varName = m.Groups[1].Success && !string.IsNullOrEmpty(m.Groups[1].Value) ? m.Groups[1].Value : m.Groups[3].Value;
                     string parentVar = m.Groups[2].Value;
                     string boneName = m.Groups[3].Value;
                     string cubesBlock = m.Groups[4].Value;
@@ -191,6 +193,7 @@ namespace JavaToBedrock
                     ParseCubesMojang117(cubesBlock, bone);
 
                     bonesDict[varName] = bone;
+                    bonesDict[boneName] = bone;
                     geo.Bones.Add(bone);
                 }
             }
@@ -864,7 +867,7 @@ namespace JavaToBedrock
             sb.AppendLine("\t}");
             sb.AppendLine();
             sb.AppendLine("\t@Override");
-            sb.AppendLine("\tpublic void renderToBuffer(PoseStack poseStack, VertexConsumer vertexConsumer, int packedLight, int packedOverlay, float red, float green, float blue, float alpha) {");
+            sb.AppendLine("\tpublic void renderToBuffer(PoseStack poseStack, VertexConsumer vertexConsumer, int packedLight, int packedOverlay, float red, float green, blue, alpha) {");
             foreach (var bone in geo.Bones)
             {
                 if (string.IsNullOrEmpty(bone.Parent))
@@ -1041,34 +1044,59 @@ namespace JavaToBedrock
         public static int Main(string[] args)
         {
             Console.OutputEncoding = Encoding.UTF8;
-            Console.WriteLine("==================================================================");
-            Console.WriteLine("   Minecraft Model Converter (Java <-> Bedrock & OptiFine)       ");
-            Console.WriteLine("          Precise Blockbench Mathematical Mapping                ");
-            Console.WriteLine("==================================================================");
 
-            if (args.Length == 0 || args[0] == "-h" || args[0] == "--help")
+            string inputPath = null;
+            string outputPath = null;
+
+            if (args.Length > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "/?"))
             {
+                PrintBanner();
                 PrintUsage();
                 return 0;
             }
 
-            string inputPath = args[0];
+            if (args.Length > 0)
+            {
+                inputPath = args[0].Trim('"', '\'', ' ');
+                if (args.Length > 1 && !args[1].StartsWith("-"))
+                {
+                    outputPath = args[1].Trim('"', '\'', ' ');
+                }
+            }
+            else
+            {
+                PrintBanner();
+                Console.ForegroundColor = ConsoleColor.Cyan;
+                Console.Write("Enter path to model file (or drag & drop file here): ");
+                Console.ResetColor();
+
+                string line = Console.ReadLine();
+                if (string.IsNullOrEmpty(line))
+                {
+                    PrintUsage();
+                    PauseIfInteractive();
+                    return 0;
+                }
+                inputPath = line.Trim('"', '\'', ' ');
+            }
+
             if (!File.Exists(inputPath))
             {
                 Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine("Error: Input file not found: " + inputPath);
+                Console.WriteLine("\n[ERROR] Input file not found: " + inputPath);
                 Console.ResetColor();
+                PauseIfInteractive();
                 return 1;
             }
 
-            string ext = Path.GetExtension(inputPath).ToLowerInvariant();
-            string content = File.ReadAllText(inputPath, Encoding.UTF8);
-
-            ModelGeometry model = null;
-            bool targetBedrock = true;
-
             try
             {
+                string ext = Path.GetExtension(inputPath).ToLowerInvariant();
+                string content = File.ReadAllText(inputPath, Encoding.UTF8);
+
+                ModelGeometry model = null;
+                bool targetBedrock = true;
+
                 if (ext == ".java")
                 {
                     Console.WriteLine("Parsing Java Entity Model (.java)...");
@@ -1110,7 +1138,6 @@ namespace JavaToBedrock
                 }
                 else
                 {
-                    Console.WriteLine("Detecting format by content...");
                     if (content.Contains("class") && content.Contains("EntityModel"))
                     {
                         model = ModelParser.ParseJavaEntity(content);
@@ -1126,57 +1153,84 @@ namespace JavaToBedrock
                 if (model == null || model.Bones.Count == 0)
                 {
                     Console.ForegroundColor = ConsoleColor.Yellow;
-                    Console.WriteLine("Warning: No bones or elements detected in model!");
+                    Console.WriteLine("[WARN] No bones or elements detected in model!");
                     Console.ResetColor();
                 }
                 else
                 {
                     int totalCubes = 0;
                     foreach (var b in model.Bones) totalCubes += b.Cubes.Count;
-                    Console.WriteLine(string.Format("Success: Parsed {0} bone(s) with {1} cube(s).", model.Bones.Count, totalCubes));
+                    Console.ForegroundColor = ConsoleColor.Green;
+                    Console.WriteLine(string.Format("[SUCCESS] Parsed {0} bone(s) with {1} cube(s).", model.Bones.Count, totalCubes));
+                    Console.ResetColor();
                 }
 
-                string outputPath = args.Length > 1 && !args[1].StartsWith("-") ? args[1] : null;
                 string outputContent = "";
 
                 if (targetBedrock)
                 {
                     if (string.IsNullOrEmpty(outputPath))
                     {
-                        outputPath = Path.ChangeExtension(inputPath, ".geo.json");
+                        string dir = Path.GetDirectoryName(inputPath);
+                        string fname = Path.GetFileNameWithoutExtension(inputPath);
+                        outputPath = Path.Combine(dir, fname + ".geo.json");
                     }
                     outputContent = ModelExporter.ExportBedrockGeoJson(model);
-                    Console.WriteLine("Target Format: Minecraft Bedrock Geometry 1.12.0 (.geo.json)");
+                    Console.WriteLine("Format: Minecraft Bedrock Geometry 1.12.0 (.geo.json)");
                 }
                 else
                 {
                     if (string.IsNullOrEmpty(outputPath))
                     {
-                        outputPath = Path.ChangeExtension(inputPath, ".java");
+                        string dir = Path.GetDirectoryName(inputPath);
+                        string fname = Path.GetFileNameWithoutExtension(inputPath);
+                        if (fname.EndsWith(".geo")) fname = fname.Substring(0, fname.Length - 4);
+                        outputPath = Path.Combine(dir, fname + ".java");
                     }
                     outputContent = ModelExporter.ExportJava117Entity(model);
-                    Console.WriteLine("Target Format: Minecraft Java Entity 1.17+ (.java)");
+                    Console.WriteLine("Format: Minecraft Java Entity 1.17+ (.java)");
+                }
+
+                string outDir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+                if (!string.IsNullOrEmpty(outDir) && !Directory.Exists(outDir))
+                {
+                    Directory.CreateDirectory(outDir);
                 }
 
                 File.WriteAllText(outputPath, outputContent, new UTF8Encoding(false));
+
                 Console.ForegroundColor = ConsoleColor.Green;
-                Console.WriteLine("Successfully wrote converted model to: " + outputPath);
+                Console.WriteLine("\n[DONE] Saved converted model to:");
+                Console.WriteLine("  -> " + Path.GetFullPath(outputPath));
                 Console.ResetColor();
+
+                if (args.Length == 0)
+                {
+                    PauseIfInteractive();
+                }
                 return 0;
             }
             catch (Exception ex)
             {
                 Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine("Conversion failed: " + ex.Message);
-                Console.WriteLine(ex.StackTrace);
+                Console.WriteLine("\n[ERROR] Conversion failed: " + ex.Message);
                 Console.ResetColor();
+                PauseIfInteractive();
                 return 1;
             }
         }
 
+        private static void PrintBanner()
+        {
+            Console.WriteLine("==================================================================");
+            Console.WriteLine("   Minecraft Model Converter (Java <-> Bedrock & OptiFine)       ");
+            Console.WriteLine("          Precise Blockbench Mathematical Mapping                ");
+            Console.WriteLine("==================================================================");
+        }
+
         private static void PrintUsage()
         {
-            Console.WriteLine("Usage: java2bedrock <input_file> [output_file]");
+            Console.WriteLine("\nUsage: java2bedrock <input_file> [output_file]");
             Console.WriteLine();
             Console.WriteLine("Supported Conversions:");
             Console.WriteLine("  1. Java Entity (.java)            -> Bedrock Geometry (.geo.json)");
@@ -1186,10 +1240,21 @@ namespace JavaToBedrock
             Console.WriteLine("  4. Bedrock Geometry (.geo.json)   -> Java Entity (.java)");
             Console.WriteLine();
             Console.WriteLine("Examples:");
-            Console.WriteLine("  java2bedrock modelExample\\javaModel.java");
-            Console.WriteLine("  java2bedrock modelExample\\javaModel.java output.geo.json");
-            Console.WriteLine("  java2bedrock custom_creeper.jem custom_creeper.geo.json");
-            Console.WriteLine("  java2bedrock bedrockModel.geo.json javaModel.java");
+            Console.WriteLine("  java2bedrock custom_creeper.java");
+            Console.WriteLine("  java2bedrock custom_creeper.java output.geo.json");
+            Console.WriteLine("  java2bedrock custom_model.geo.json custom_model.java");
+            Console.WriteLine();
+            Console.WriteLine("Tip: You can also drag & drop any file directly onto java2bedrock.bat!");
+        }
+
+        private static void PauseIfInteractive()
+        {
+            try
+            {
+                Console.WriteLine("\nPress any key to exit...");
+                Console.ReadKey(true);
+            }
+            catch { }
         }
     }
 }
