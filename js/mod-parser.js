@@ -69,6 +69,8 @@ class ModParser {
             geoModels: [],
             javaModels: [],
             classModels: [],
+            animationFiles: [],
+            javaAnimations: [],
             translations: {},
             rawFiles: []
         };
@@ -159,10 +161,34 @@ class ModParser {
                 const text = await entry.async('text');
                 modInfo.geoModels.push({ path, name: basename, content: text });
             }
-            // Java source models (if source jar or decompiled)
-            else if (/model.*\.java$/i.test(lower)) {
+            // GeckoLib / Bedrock Animation JSON
+            else if (/assets\/[^/]+\/animations?\/.*\.json$/i.test(lower) || /\.animation\.json$/i.test(lower) || (/\.json$/i.test(lower) && lower.includes('anim'))) {
                 const text = await entry.async('text');
-                modInfo.javaModels.push({ path, name: basename, content: text });
+                modInfo.animationFiles.push({ path, name: basename, content: text });
+            }
+            // Java source models (if source jar or decompiled)
+            else if (/\.java$/i.test(lower) && (/model/i.test(lower) || /entity/i.test(lower) || /render/i.test(lower))) {
+                const text = await entry.async('text');
+                if (text.includes('AnimationDefinition') || text.includes('KeyframeAnimations')) {
+                    modInfo.javaAnimations.push({ path, name: basename, content: text });
+                }
+                if (text.includes('Model') || text.includes('setupAnim') || text.includes('setRotationAngles') || text.includes('ModelPart') || text.includes('EntityModel')) {
+                    modInfo.javaModels.push({ path, name: basename, content: text });
+                }
+            }
+            // Java animation definitions (e.g. *Animations.java, *Animation.java)
+            else if (/\.java$/i.test(lower) && (/anim/i.test(lower) || /motion/i.test(lower))) {
+                const text = await entry.async('text');
+                modInfo.javaAnimations.push({ path, name: basename, content: text });
+            }
+            // Any other Java file with animation or model code
+            else if (/\.java$/i.test(lower)) {
+                const text = await entry.async('text');
+                if (text.includes('AnimationDefinition') || text.includes('KeyframeAnimations')) {
+                    modInfo.javaAnimations.push({ path, name: basename, content: text });
+                } else if (text.includes('setupAnim') || text.includes('setRotationAngles') || text.includes('ModelPart')) {
+                    modInfo.javaModels.push({ path, name: basename, content: text });
+                }
             }
             // Java class models (*.class)
             else if (/\.class$/i.test(lower)) {
@@ -284,6 +310,30 @@ class ModParser {
                 ? BedrockGenerator.detectMobArchetype(cleanId, friendlyName)
                 : 'passive';
 
+            // 4. Look for matching converted animations (GeckoLib or Java AnimationDefinition / setupAnim)
+            let matchedAnim = null;
+            for (const af of modInfo.animationFiles) {
+                const aName = af.name.toLowerCase();
+                const aBase = aName.replace('.animation.json', '').replace('.json', '');
+                if (aName.includes(cleanId) || cleanId.includes(aBase) || aName.includes(targetMob) || targetMob.includes(aBase)) {
+                    try {
+                        matchedAnim = ModelConverter.convertAnimationToBedrock(af.content, cleanId);
+                        if (matchedAnim) break;
+                    } catch (e) {}
+                }
+            }
+            if (!matchedAnim) {
+                for (const ja of [...modInfo.javaAnimations, ...modInfo.javaModels]) {
+                    const jName = ja.name.toLowerCase();
+                    if (jName.includes(cleanId) || jName.includes(targetMob) || (ja.content && ja.content.toLowerCase().includes(cleanId))) {
+                        try {
+                            matchedAnim = ModelConverter.convertAnimationToBedrock(ja.content, cleanId);
+                            if (matchedAnim) break;
+                        } catch (e) {}
+                    }
+                }
+            }
+
             entityRegistry[cleanId] = {
                 id: cleanId,
                 name: friendlyName,
@@ -295,7 +345,9 @@ class ModParser {
                 textureName: tex.name,
                 modelSource: modelSource,
                 geometry: finalGeo,
-                hasModel: !!(matchedGeo || matchedClass || matchedJava)
+                hasModel: !!(matchedGeo || matchedClass || matchedJava),
+                animations: matchedAnim,
+                hasAnimation: !!matchedAnim
             };
         }
 

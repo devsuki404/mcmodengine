@@ -933,6 +933,261 @@ class ModelConverter {
         this.calculateBounds(geo);
         return geo;
     }
+
+    /**
+     * Converts Java / GeckoLib animations to standard Minecraft Bedrock 1.8.0 format.
+     * Supports GeckoLib JSON files (*.animation.json), Java 1.19+ AnimationDefinition code,
+     * and Java EntityModel setupAnim / setRotationAngles procedural animation definitions.
+     */
+    static convertAnimationToBedrock(source, entityId = 'custom') {
+        if (!source) return null;
+
+        // Case 1: JSON String or Object (GeckoLib / Bedrock animation format)
+        if (typeof source === 'object' || (typeof source === 'string' && source.trim().startsWith('{'))) {
+            try {
+                const data = typeof source === 'object' ? source : JSON.parse(source);
+                const rawAnims = data.animations || {};
+                const converted = {
+                    format_version: '1.8.0',
+                    animations: {}
+                };
+
+                for (const [animKey, animDef] of Object.entries(rawAnims)) {
+                    // Extract action name (e.g. 'walk', 'idle', 'attack', 'run', 'death')
+                    let action = animKey.toLowerCase();
+                    if (action.includes('.')) {
+                        action = action.split('.').pop();
+                    }
+                    action = action.replace(/[^a-z0-9_]/g, '_');
+                    const bedrockKey = `animation.${entityId}.${action}`;
+
+                    const convertedBones = {};
+                    const rawBones = animDef.bones || {};
+
+                    for (const [boneName, rawBone] of Object.entries(rawBones)) {
+                        const boneObj = {};
+
+                        // Normalize channels: rotation, position, scale
+                        for (const channel of ['rotation', 'position', 'scale']) {
+                            if (!rawBone[channel]) continue;
+                            const chData = rawBone[channel];
+
+                            if (Array.isArray(chData)) {
+                                // Direct vector: [x, y, z]
+                                boneObj[channel] = chData.map(v => typeof v === 'number' ? this.roundVal(v, 4) : v);
+                            } else if (typeof chData === 'string' || typeof chData === 'number') {
+                                boneObj[channel] = chData;
+                            } else if (typeof chData === 'object') {
+                                // Keyframe dictionary: e.g. { "0.0": [0,0,0] } or { "0.5": { "vector": [15,0,0], "easing": "linear" } }
+                                const kfMap = {};
+                                for (const [timeStr, val] of Object.entries(chData)) {
+                                    const timeKey = parseFloat(timeStr).toString();
+                                    if (Array.isArray(val)) {
+                                        kfMap[timeKey] = val.map(v => typeof v === 'number' ? this.roundVal(v, 4) : v);
+                                    } else if (typeof val === 'object' && val !== null) {
+                                        if (val.vector && Array.isArray(val.vector)) {
+                                            kfMap[timeKey] = val.vector.map(v => typeof v === 'number' ? this.roundVal(v, 4) : v);
+                                        } else if (val.post && Array.isArray(val.post)) {
+                                            kfMap[timeKey] = {
+                                                pre: (val.pre && Array.isArray(val.pre)) ? val.pre.map(v => typeof v === 'number' ? this.roundVal(v, 4) : v) : undefined,
+                                                post: val.post.map(v => typeof v === 'number' ? this.roundVal(v, 4) : v),
+                                                lerp_mode: val.lerp_mode || 'linear'
+                                            };
+                                        } else {
+                                            kfMap[timeKey] = val;
+                                        }
+                                    } else {
+                                        kfMap[timeKey] = val;
+                                    }
+                                }
+                                boneObj[channel] = kfMap;
+                            }
+                        }
+
+                        convertedBones[boneName] = boneObj;
+                    }
+
+                    // Calculate animation length if not explicitly provided
+                    let animLen = animDef.animation_length;
+                    if (!animLen) {
+                        let maxT = 0;
+                        for (const b of Object.values(convertedBones)) {
+                            for (const ch of ['rotation', 'position', 'scale']) {
+                                if (b[ch] && typeof b[ch] === 'object' && !Array.isArray(b[ch])) {
+                                    for (const t of Object.keys(b[ch])) {
+                                        const numT = parseFloat(t);
+                                        if (!isNaN(numT) && numT > maxT) maxT = numT;
+                                    }
+                                }
+                            }
+                        }
+                        animLen = maxT > 0 ? this.roundVal(maxT, 2) : 1.0;
+                    }
+
+                    converted.animations[bedrockKey] = {
+                        animation_length: animLen,
+                        loop: animDef.loop !== undefined ? animDef.loop : true,
+                        bones: convertedBones
+                    };
+
+                    if (action === 'walk' || action === 'run') {
+                        converted.animations[bedrockKey].anim_time_update = 'query.modified_distance_moved';
+                    }
+                }
+
+                if (Object.keys(converted.animations).length > 0) {
+                    return converted;
+                }
+            } catch (e) {
+                console.warn('Failed to parse JSON animation:', e);
+            }
+        }
+
+        // Case 2: Java 1.19+ AnimationDefinition Source Code
+        if (typeof source === 'string' && (source.includes('AnimationDefinition') || source.includes('KeyframeAnimations') || source.includes('AnimationChannel'))) {
+            try {
+                const animRegex = /(?:public\s+|protected\s+|private\s+)?(?:static\s+)?(?:final\s+)?AnimationDefinition\s+([A-Za-z0-9_]+)\s*=\s*AnimationDefinition\.Builder\.withLength\s*\(\s*([0-9.]+)[fF]?\s*\)([\s\S]*?)\.build\s*\(\s*\);/g;
+                let am;
+                const converted = {
+                    format_version: '1.8.0',
+                    animations: {}
+                };
+
+                while ((am = animRegex.exec(source)) !== null) {
+                    const rawName = am[1].toLowerCase();
+                    const length = parseFloat(am[2]) || 1.0;
+                    const body = am[3];
+                    const isLooping = body.includes('.looping()');
+
+                    const bedrockKey = `animation.${entityId}.${rawName}`;
+                    const convertedBones = {};
+
+                    // Extract bone channels: .addAnimation("bone_name", new AnimationChannel(...))
+                    const channelRegex = /\.addAnimation\s*\(\s*"([^"]+)"\s*,\s*new\s+AnimationChannel\s*\(\s*AnimationChannel\.Targets\.([A-Z_]+)\s*,([\s\S]*?)\)\s*\)/g;
+                    let cm;
+                    while ((cm = channelRegex.exec(body)) !== null) {
+                        const boneName = cm[1];
+                        const targetType = cm[2].toLowerCase(); // rotation, position, scale
+                        const keyframesBlock = cm[3];
+
+                        if (!convertedBones[boneName]) convertedBones[boneName] = {};
+                        const kfMap = {};
+
+                        // Extract Keyframes: new Keyframe(0.25F, KeyframeAnimations.degreeVec(10.0F, 0.0F, 0.0F), AnimationChannel.Interpolations.LINEAR)
+                        const kfRegex = /new\s+Keyframe\s*\(\s*([0-9.]+)[fF]?\s*,\s*(?:KeyframeAnimations\.(?:degreeVec|posVec|scaleVec)|new\s+Vector3f)\s*\(\s*([0-9.-]+)[fF]?\s*,\s*([0-9.-]+)[fF]?\s*,\s*([0-9.-]+)[fF]?\s*\)(?:,\s*AnimationChannel\.Interpolations\.([A-Z_]+))?/gi;
+                        let km;
+                        while ((km = kfRegex.exec(keyframesBlock)) !== null) {
+                            const time = parseFloat(km[1]);
+                            const x = parseFloat(km[2]);
+                            const y = parseFloat(km[3]);
+                            const z = parseFloat(km[4]);
+                            const interp = km[5] ? km[5].toUpperCase() : 'LINEAR';
+                            const coords = [this.roundVal(x, 2), this.roundVal(y, 2), this.roundVal(z, 2)];
+
+                            if (interp === 'CATMULLROM') {
+                                kfMap[time.toString()] = {
+                                    pre: coords,
+                                    post: coords,
+                                    lerp_mode: 'catmullrom'
+                                };
+                            } else {
+                                kfMap[time.toString()] = coords;
+                            }
+                        }
+
+                        if (Object.keys(kfMap).length > 0) {
+                            convertedBones[boneName][targetType] = kfMap;
+                        }
+                    }
+
+                    converted.animations[bedrockKey] = {
+                        animation_length: length,
+                        loop: isLooping,
+                        bones: convertedBones
+                    };
+
+                    if (rawName.includes('walk') || rawName.includes('run')) {
+                        converted.animations[bedrockKey].anim_time_update = 'query.modified_distance_moved';
+                    }
+                }
+
+                if (Object.keys(converted.animations).length > 0) {
+                    return converted;
+                }
+            } catch (e) {
+                console.warn('Failed to parse Java AnimationDefinition:', e);
+            }
+        }
+
+        // Case 3: Java EntityModel setupAnim / setRotationAngles procedural math parsing
+        if (typeof source === 'string' && (source.includes('setupAnim') || source.includes('setRotationAngles'))) {
+            try {
+                const walkBones = {};
+                const idleBones = {};
+                const boneSwingRegex = /(?:this\.)?([A-Za-z0-9_]+)\.(?:xRot|rotateAngleX)\s*=\s*(?:Mth|MathHelper|Math)\.(?:cos|sin)\s*\(\s*(?:limbSwing|f)\s*\*\s*([0-9.]+)[fF]?(?:\s*([+-])\s*(?:\(float\)\s*)?(?:Math\.PI|3\.14159[0-9]*[fF]?))?\s*\)\s*\*\s*([0-9.]+)[fF]?\s*\*\s*(?:limbSwingAmount|f1);/gi;
+                let sm;
+
+                while ((sm = boneSwingRegex.exec(source)) !== null) {
+                    const boneVar = sm[1];
+                    const freq = parseFloat(sm[2]) || 0.6662;
+                    const hasPhaseSign = sm[3];
+                    const amp = parseFloat(sm[4]) || 1.4;
+                    const sign = hasPhaseSign ? '-' : '';
+
+                    // Convert Java radians amplitude to degrees: 1.4 rad ~ 80 deg
+                    const degAmp = this.roundVal(this.radToDeg(amp) * 0.5, 1);
+                    // Frequency scale for Bedrock query.anim_time (typical 38.17)
+                    const molangFreq = this.roundVal(freq * 57.3, 2);
+
+                    // Convert camelCase bone variable (e.g. rightHindLeg) to snake_case if needed
+                    const snakeBone = boneVar.replace(/([A-Z])/g, '_$1').toLowerCase().replace(/^_/, '');
+
+                    walkBones[snakeBone] = {
+                        rotation: [`${sign}(math.cos(query.anim_time * ${molangFreq}) * ${degAmp})`, 0.0, 0.0]
+                    };
+                }
+
+                // Detect head tracking assignments: e.g. this.head.yRot = netHeadYaw * ((float)Math.PI / 180F);
+                const headTrackRegex = /(?:this\.)?([A-Za-z0-9_]+)\.(?:yRot|rotateAngleY|xRot|rotateAngleX)\s*=\s*(?:netHeadYaw|headPitch|f3|f4)/i;
+                const headMatch = headTrackRegex.exec(source);
+                if (headMatch) {
+                    const headBone = headMatch[1].replace(/([A-Z])/g, '_$1').toLowerCase().replace(/^_/, '');
+                    idleBones[headBone] = {
+                        rotation: [
+                            'math.clamp(query.target_x_rotation, -30.0, 30.0) + (math.sin(query.anim_time * 20.0) * 1.5)',
+                            'math.clamp(query.target_y_rotation, -45.0, 45.0)',
+                            0.0
+                        ]
+                    };
+                }
+
+                if (Object.keys(walkBones).length > 0 || Object.keys(idleBones).length > 0) {
+                    const anims = {};
+                    if (Object.keys(walkBones).length > 0) {
+                        anims[`animation.${entityId}.walk`] = {
+                            anim_time_update: 'query.modified_distance_moved',
+                            loop: true,
+                            bones: walkBones
+                        };
+                    }
+                    if (Object.keys(idleBones).length > 0) {
+                        anims[`animation.${entityId}.idle`] = {
+                            loop: true,
+                            bones: idleBones
+                        };
+                    }
+                    return {
+                        format_version: '1.8.0',
+                        animations: anims
+                    };
+                }
+            } catch (e) {
+                console.warn('Failed to parse setupAnim procedural walk:', e);
+            }
+        }
+
+        return null;
+    }
 }
 
 if (typeof module !== 'undefined' && module.exports) {

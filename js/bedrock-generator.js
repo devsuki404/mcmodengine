@@ -25,8 +25,22 @@ class BedrockGenerator {
             boneMap[b.name] = b;
         }
 
+        // Expanded detection covering Java Forge/Fabric, GeckoLib, Bedrock, and legacy MCP naming conventions
         const isLimbName = (name) => {
-            return /leg|foot|paw|limb|hoof|claw|thigh/i.test(name) || /^leg\d+/i.test(name);
+            const n = name.toLowerCase();
+            return /leg|foot|paw|limb|hoof|claw|thigh|foreleg|hindleg|frontleg|backleg|upper_leg|upperleg/i.test(n) ||
+                   /(?:^|[_\W])(?:fl|fr|bl|br|hl|hr)(?:[_\W]|$)/i.test(n) ||
+                   /^(fl|fr|bl|br|hl|hr)[_-]?leg/i.test(n) ||
+                   /^leg[_-]?(fl|fr|bl|br|hl|hr)/i.test(n) ||
+                   /^(front|back|hind|fore)[_-]?(left|right)/i.test(n) ||
+                   /^(left|right)[_-]?(front|back|hind|fore)/i.test(n) ||
+                   /^leg[_-]?\d+/i.test(n) ||
+                   /arm/i.test(n); // front limbs in some quadruped models or biped arms
+        };
+
+        // Identifies sub-limb parts that should inherit parent movement, not be animated separately
+        const isSubLimbPart = (name) => {
+            return /shin|knee|ankle|foot|hoof|paw|claw|hock|pastern|toe|dewclaw|nail|lower|bottom|calf|wrist|elbow/i.test(name);
         };
 
         const rootLimbs = [];
@@ -38,7 +52,7 @@ class BedrockGenerator {
             let isChildLimb = false;
             while (current && current.parent) {
                 const parent = boneMap[current.parent];
-                if (parent && isLimbName(parent.name)) {
+                if (parent && (isLimbName(parent.name) || (!/body|torso|root|main/i.test(parent.name) && isSubLimbPart(b.name)))) {
                     isChildLimb = true;
                     break;
                 }
@@ -112,14 +126,50 @@ class BedrockGenerator {
 
         if (rootLimbs.length >= 4) {
             // Quadruped / multi-legged mob: classify spatial quadrants (Front-Left, Front-Right, Back-Left, Back-Right)
-            // In Minecraft coordinate system, Z+ is front/south or forward, X+ is left or right
+            const avgX = rootLimbs.reduce((sum, b) => sum + (b.pivot ? b.pivot[0] : 0), 0) / rootLimbs.length;
+            const avgZ = rootLimbs.reduce((sum, b) => sum + (b.pivot ? b.pivot[2] : 0), 0) / rootLimbs.length;
+
             rootLimbs.forEach((b, idx) => {
                 const name = b.name.toLowerCase();
                 const px = b.pivot ? b.pivot[0] : 0;
                 const pz = b.pivot ? b.pivot[2] : 0;
 
-                const isLeft = /left|^l_|_l\b|l\d/i.test(name) || (!/right|^r_|_r\b|r\d/i.test(name) && px > 0);
-                const isFront = /front|fore/i.test(name) || (!/back|rear|hind/i.test(name) && (pz > 0 || idx < 2));
+                // 1. Determine Left vs Right
+                let isLeft = null;
+                if (/(?:^|[_\W])(?:left|l|fl|bl|hl)(?:[_\W\d]|$)|left/i.test(name)) {
+                    isLeft = true;
+                } else if (/(?:^|[_\W])(?:right|r|fr|br|hr)(?:[_\W\d]|$)|right/i.test(name)) {
+                    isLeft = false;
+                }
+
+                // 2. Determine Front vs Back
+                let isFront = null;
+                if (/(?:^|[_\W])(?:front|fore|fl|fr)(?:[_\W\d]|$)|front|fore/i.test(name)) {
+                    isFront = true;
+                } else if (/(?:^|[_\W])(?:back|rear|hind|bl|br|hl|hr)(?:[_\W\d]|$)|back|rear|hind/i.test(name)) {
+                    isFront = false;
+                }
+
+                // Vanilla Java QuadrupedModel 0-indexed naming (leg0..leg3)
+                if (isFront === null && isLeft === null) {
+                    if (/leg[_-]?0\b/i.test(name)) {
+                        isFront = false; isLeft = false; // leg0 = back-right
+                    } else if (/leg[_-]?1\b/i.test(name)) {
+                        isFront = false; isLeft = true;  // leg1 = back-left
+                    } else if (/leg[_-]?2\b/i.test(name)) {
+                        isFront = true; isLeft = false;  // leg2 = front-right
+                    } else if (/leg[_-]?3\b/i.test(name)) {
+                        isFront = true; isLeft = true;   // leg3 = front-left
+                    }
+                }
+
+                // Spatial 3D pivot coordinate fallback (North = -Z, South = +Z, East = +X, West = -X)
+                if (isLeft === null) {
+                    isLeft = (px !== avgX) ? (px > avgX) : (idx % 2 === 0);
+                }
+                if (isFront === null) {
+                    isFront = (pz !== avgZ) ? (pz < avgZ) : (idx < 2);
+                }
 
                 // Natural diagonal trot gait:
                 // Front-Left & Back-Right swing forward together (+),
@@ -133,11 +183,23 @@ class BedrockGenerator {
             });
         } else if (rootLimbs.length > 0) {
             // Biped or dual legs
+            const avgX = rootLimbs.reduce((sum, b) => sum + (b.pivot ? b.pivot[0] : 0), 0) / rootLimbs.length;
             rootLimbs.forEach((b, idx) => {
                 const name = b.name.toLowerCase();
                 const px = b.pivot ? b.pivot[0] : 0;
-                const isLeft = /left|^l_|_l\b/i.test(name) || px > 0 || idx % 2 === 0;
-                const sign = isLeft ? '' : '-';
+                let isLeft = null;
+                if (/(?:^|[_\W])(?:left|l)(?:[_\W\d]|$)|left/i.test(name)) {
+                    isLeft = true;
+                } else if (/(?:^|[_\W])(?:right|r)(?:[_\W\d]|$)|right/i.test(name)) {
+                    isLeft = false;
+                } else {
+                    isLeft = (px !== avgX) ? (px > avgX) : (idx % 2 === 0);
+                }
+
+                const isArm = /arm|hand|wing/i.test(name);
+                // In bipeds, arms swing opposite to legs on the same side
+                const isPositiveSwing = isArm ? !isLeft : isLeft;
+                const sign = isPositiveSwing ? '' : '-';
 
                 walkBones[b.name] = {
                     rotation: [`${sign}(math.cos(query.anim_time * 38.17) * 40.0)`, 0.0, 0.0]
@@ -161,11 +223,11 @@ class BedrockGenerator {
             };
         });
 
-        // Head tracking for idle (clamped to prevent 180° neck snapping backwards when running or hit)
+        // Head tracking for idle (smooth natural clamp with subtle lifelike micro-motion)
         headBones.forEach(bName => {
             idleBones[bName] = {
                 rotation: [
-                    'math.clamp(query.target_x_rotation, -30.0, 30.0)',
+                    'math.clamp(query.target_x_rotation, -30.0, 30.0) + (math.sin(query.anim_time * 20.0) * 1.5)',
                     'math.clamp(query.target_y_rotation, -45.0, 45.0)',
                     0.0
                 ]
@@ -185,6 +247,153 @@ class BedrockGenerator {
                     bones: idleBones
                 }
             }
+        };
+    }
+
+    /**
+     * Generates standard Minecraft Bedrock 1.10.0 Animation Controllers
+     * providing smooth blending, transitions, and state management for movement, attack, and actions.
+     */
+    static generateAnimationControllers(entityId, animObj, geo) {
+        const controllers = {};
+        const anims = (animObj && animObj.animations) ? animObj.animations : {};
+
+        // Collect available animation aliases
+        const aliases = {};
+        for (const fullKey of Object.keys(anims)) {
+            const parts = fullKey.split('.');
+            let alias = parts.length > 2 ? parts.slice(2).join('_') : (parts.pop() || 'anim');
+            alias = alias.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+            aliases[alias] = fullKey;
+        }
+
+        const findAliasMatching = (regex) => Object.keys(aliases).find(k => regex.test(k));
+
+        const walkAlias = findAliasMatching(/walk|trot|gallop|move/);
+        const runAlias = findAliasMatching(/run|sprint/);
+        const idleAlias = findAliasMatching(/idle|stand|look/);
+        const swimAlias = findAliasMatching(/swim/);
+        const flyAlias = findAliasMatching(/fly|glide/);
+        const attackAlias = findAliasMatching(/attack|strike|bite|melee/);
+        const eatAlias = findAliasMatching(/eat|graze|grazing/);
+
+        // 1. Move Controller (Idle <-> Walk <-> Run <-> Swim <-> Fly)
+        const moveStates = {};
+
+        // Idle state
+        const idleAnimList = [];
+        if (idleAlias) idleAnimList.push(idleAlias);
+        const idleTransitions = [];
+        if (walkAlias) idleTransitions.push({ walk: 'query.modified_move_speed > 0.05' });
+        if (swimAlias) idleTransitions.push({ swimming: 'query.is_swimming' });
+        if (flyAlias) idleTransitions.push({ flying: 'query.is_flying' });
+
+        moveStates['idle'] = {
+            animations: idleAnimList,
+            transitions: idleTransitions,
+            blend_transition: 0.2
+        };
+
+        // Walk state
+        if (walkAlias) {
+            const walkTransitions = [
+                { idle: 'query.modified_move_speed <= 0.05' }
+            ];
+            if (runAlias) walkTransitions.unshift({ run: 'query.modified_move_speed > 0.7' });
+            if (swimAlias) walkTransitions.push({ swimming: 'query.is_swimming' });
+            if (flyAlias) walkTransitions.push({ flying: 'query.is_flying' });
+
+            moveStates['walk'] = {
+                animations: [walkAlias],
+                transitions: walkTransitions,
+                blend_transition: 0.2
+            };
+        }
+
+        // Run state
+        if (runAlias) {
+            moveStates['run'] = {
+                animations: [runAlias],
+                transitions: [
+                    { walk: 'query.modified_move_speed <= 0.7 && query.modified_move_speed > 0.05' },
+                    { idle: 'query.modified_move_speed <= 0.05' }
+                ],
+                blend_transition: 0.2
+            };
+        }
+
+        // Swimming state
+        if (swimAlias) {
+            moveStates['swimming'] = {
+                animations: [swimAlias],
+                transitions: [
+                    { idle: '!query.is_swimming' }
+                ],
+                blend_transition: 0.2
+            };
+        }
+
+        // Flying state
+        if (flyAlias) {
+            moveStates['flying'] = {
+                animations: [flyAlias],
+                transitions: [
+                    { idle: '!query.is_flying' }
+                ],
+                blend_transition: 0.2
+            };
+        }
+
+        controllers[`controller.animation.${entityId}.move`] = {
+            initial_state: 'idle',
+            states: moveStates
+        };
+
+        // 2. Attack Controller
+        if (attackAlias) {
+            controllers[`controller.animation.${entityId}.attack`] = {
+                initial_state: 'default',
+                states: {
+                    default: {
+                        transitions: [
+                            { attacking: 'query.all_animations_finished == 0.0' }
+                        ]
+                    },
+                    attacking: {
+                        animations: [attackAlias],
+                        transitions: [
+                            { default: 'query.all_animations_finished' }
+                        ],
+                        blend_transition: 0.1
+                    }
+                }
+            };
+        }
+
+        // 3. Eating / Grazing Controller
+        if (eatAlias) {
+            controllers[`controller.animation.${entityId}.eat`] = {
+                initial_state: 'default',
+                states: {
+                    default: {
+                        transitions: [
+                            { eating: 'query.is_grazing' }
+                        ]
+                    },
+                    eating: {
+                        animations: [eatAlias],
+                        transitions: [
+                            { default: '!query.is_grazing' }
+                        ],
+                        blend_transition: 0.2
+                    }
+                }
+            };
+        }
+
+        return {
+            format_version: '1.10.0',
+            animation_controllers: controllers
         };
     }
 
@@ -247,8 +456,83 @@ class BedrockGenerator {
         geoCopy.identifier = geoIdentifier;
         const bedrockGeoJson = ModelConverter.exportBedrock(geoCopy);
 
-        // Animations
-        const animJson = JSON.stringify(this.generateAnimations(entityId, geoCopy), null, 2);
+        // Animations: prioritize converted Java / GeckoLib animations, or generate tailored procedural animations
+        let animObj = entity.animations;
+        if (!animObj || !animObj.animations || Object.keys(animObj.animations).length === 0) {
+            animObj = this.generateAnimations(entityId, geoCopy);
+        } else {
+            // Clone to avoid mutating original
+            animObj = JSON.parse(JSON.stringify(animObj));
+        }
+
+        // Build client entity animation references and scripts
+        const clientAnimations = {};
+        const scriptAnimate = [];
+
+        for (const fullAnimKey of Object.keys(animObj.animations || {})) {
+            const parts = fullAnimKey.split('.');
+            let alias = parts.length > 2 ? parts.slice(2).join('_') : (parts.pop() || 'anim');
+            alias = alias.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+
+            let uniqueAlias = alias;
+            let counter = 1;
+            while (clientAnimations[uniqueAlias]) {
+                uniqueAlias = `${alias}_${counter++}`;
+            }
+            clientAnimations[uniqueAlias] = fullAnimKey;
+        }
+
+        // Ensure smooth head look tracking is included if not present in custom animation
+        if (!Object.keys(clientAnimations).some(k => /idle|look/i.test(k))) {
+            const proceduralIdleKey = `animation.${entityId}.idle`;
+            const procAnims = this.generateAnimations(entityId, geoCopy);
+            if (procAnims.animations[proceduralIdleKey]) {
+                animObj.animations[proceduralIdleKey] = procAnims.animations[proceduralIdleKey];
+                clientAnimations['look_at_target'] = proceduralIdleKey;
+            }
+        } else if (!clientAnimations['look_at_target']) {
+            // Find existing idle/look animation key to alias as look_at_target for head blending
+            const lookKey = Object.keys(clientAnimations).find(k => /idle|look/i.test(k));
+            if (lookKey) {
+                clientAnimations['look_at_target'] = clientAnimations[lookKey];
+            }
+        }
+
+        // Generate Bedrock Animation Controllers for state transitions and smooth blending
+        const animControllers = this.generateAnimationControllers(entityId, animObj, geoCopy);
+        const animControllerJson = JSON.stringify(animControllers, null, 2);
+
+        // Bind animation controllers into clientAnimations and scriptAnimate
+        const controllerMap = animControllers.animation_controllers || {};
+        if (controllerMap[`controller.animation.${entityId}.move`]) {
+            clientAnimations['controller_move'] = `controller.animation.${entityId}.move`;
+            scriptAnimate.push('controller_move');
+        }
+        if (controllerMap[`controller.animation.${entityId}.attack`]) {
+            clientAnimations['controller_attack'] = `controller.animation.${entityId}.attack`;
+            scriptAnimate.push('controller_attack');
+        }
+        if (controllerMap[`controller.animation.${entityId}.eat`]) {
+            clientAnimations['controller_eat'] = `controller.animation.${entityId}.eat`;
+            scriptAnimate.push('controller_eat');
+        }
+
+        // Smooth head look tracking overlay
+        if (clientAnimations['look_at_target']) {
+            scriptAnimate.push({ look_at_target: '1.0 - math.min(1.0, query.modified_move_speed * 1.5)' });
+        }
+
+        // Add any remaining animations not handled by the controllers
+        const handledAliases = new Set(['walk', 'run', 'swim', 'fly', 'idle', 'look_at_target', 'attack', 'eat']);
+        for (const alias of Object.keys(clientAnimations)) {
+            if (alias.startsWith('controller_')) continue;
+            const clean = alias.replace(/_\d+$/, '');
+            if (!handledAliases.has(clean) && !scriptAnimate.some(s => s === alias || (typeof s === 'object' && s[alias]))) {
+                scriptAnimate.push(alias);
+            }
+        }
+
+        const animJson = JSON.stringify(animObj, null, 2);
 
         // Client Entity Definition
         const clientEntity = {
@@ -265,15 +549,9 @@ class BedrockGenerator {
                     geometry: {
                         default: geoIdentifier
                     },
-                    animations: {
-                        walk: `animation.${entityId}.walk`,
-                        look_at_target: `animation.${entityId}.idle`
-                    },
+                    animations: clientAnimations,
                     scripts: {
-                        animate: [
-                            { look_at_target: 'query.is_moving ? 0.0 : (1.0 - math.min(1.0, query.modified_move_speed * 1.5))' },
-                            { walk: 'query.modified_move_speed' }
-                        ]
+                        animate: scriptAnimate
                     },
                     render_controllers: [
                         'controller.render.default'
@@ -325,6 +603,7 @@ class BedrockGenerator {
             [`models/entity/${entityId}.geo.json`]: bedrockGeoJson,
             [`entity/${entityId}.entity.json`]: JSON.stringify(clientEntity, null, 2),
             [`animations/${entityId}.animation.json`]: animJson,
+            [`animation_controllers/${entityId}.animation_controllers.json`]: animControllerJson,
             ['render_controllers/default.render_controllers.json']: JSON.stringify(renderController, null, 2),
             ['texts/en_US.lang']: langText,
             [`textures/entity/${entityId}.png`]: entity.textureData // binary or ArrayBuffer

@@ -310,6 +310,7 @@ function renderEntitiesTab() {
                     <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin-top: 4px;">
                         <span class="badge badge-version">${ent.modelSource}</span>
                         <span class="badge badge-${archetype}" style="text-transform: capitalize;">${archetype}</span>
+                        ${ent.hasAnimation ? '<span class="badge badge-animated">Animated</span>' : ''}
                     </div>
                 </div>
             </div>
@@ -611,7 +612,7 @@ function openEntityModal(ent) {
     setTimeout(() => {
         if (viewport) {
             viewport.resize();
-            viewport.setModel(ent.geometry, ent.textureImg || ent.textureUrl);
+            viewport.setModel(ent.geometry, ent.textureImg || ent.textureUrl, ent.animations);
         }
     }, 50);
 }

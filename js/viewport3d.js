@@ -82,8 +82,9 @@ class Viewport3D {
         this.canvas.height = Math.max(250, rect.height || 400);
     }
 
-    setModel(geo, textureUrlOrImg = null) {
+    setModel(geo, textureUrlOrImg = null, animation = null) {
         this.model = geo;
+        this.animation = animation;
         this.panX = 0;
         this.panY = 0;
         this.zoom = 14;
@@ -270,7 +271,20 @@ class Viewport3D {
         const boneMap = {};
         for (const b of this.model.bones) boneMap[b.name] = b;
 
-        const isLimb = (name) => /leg|foot|paw|limb|hoof|claw|thigh/i.test(name) || /^leg\d+/i.test(name);
+        const isLimb = (name) => {
+            const n = name.toLowerCase();
+            return /leg|foot|paw|limb|hoof|claw|thigh|foreleg|hindleg|frontleg|backleg|upper_leg|upperleg/i.test(n) ||
+                   /(?:^|[_\W])(?:fl|fr|bl|br|hl|hr)(?:[_\W]|$)/i.test(n) ||
+                   /^(fl|fr|bl|br|hl|hr)[_-]?leg/i.test(n) ||
+                   /^leg[_-]?(fl|fr|bl|br|hl|hr)/i.test(n) ||
+                   /^(front|back|hind|fore)[_-]?(left|right)/i.test(n) ||
+                   /^(left|right)[_-]?(front|back|hind|fore)/i.test(n) ||
+                   /^leg[_-]?\d+/i.test(n) ||
+                   /arm/i.test(n);
+        };
+
+        const isSubLimbPart = (name) => /shin|knee|ankle|foot|hoof|paw|claw|hock|pastern|toe|dewclaw|nail|lower|bottom|calf|wrist|elbow/i.test(name);
+
         const rootLimbs = [];
         for (const b of this.model.bones) {
             if (!isLimb(b.name)) continue;
@@ -278,7 +292,7 @@ class Viewport3D {
             let isChild = false;
             while (curr && curr.parent) {
                 const p = boneMap[curr.parent];
-                if (p && isLimb(p.name)) {
+                if (p && (isLimb(p.name) || (!/body|torso|root|main/i.test(p.name) && isSubLimbPart(b.name)))) {
                     isChild = true;
                     break;
                 }
@@ -286,6 +300,12 @@ class Viewport3D {
             }
             if (!isChild) rootLimbs.push(b);
         }
+
+        const avgX = rootLimbs.length ? (rootLimbs.reduce((sum, b) => sum + (b.pivot ? b.pivot[0] : 0), 0) / rootLimbs.length) : 0;
+        const avgZ = rootLimbs.length ? (rootLimbs.reduce((sum, b) => sum + (b.pivot ? b.pivot[2] : 0), 0) / rootLimbs.length) : 0;
+
+        const allHeadBones = this.model.bones.filter(b => /head/i.test(b.name) && !/wool|overlay|armor|helmet|horn|ear|eye|jaw|snout/i.test(b.name));
+        const rootHeadName = allHeadBones.length > 0 ? allHeadBones[0].name : (this.model.bones.find(b => /neck/i.test(b.name)) || {}).name;
 
         // Texture scaling
         const texW = this.model.texture_width || 64;
@@ -309,31 +329,86 @@ class Viewport3D {
 
             let animRotX = 0;
             let animRotY = 0;
+            let animRotZ = 0;
 
             if (this.animate) {
                 const bName = bone.name.toLowerCase();
-                const isRootLimb = rootLimbs.some(rl => rl.name === bone.name);
+                let customRot = null;
 
-                if (isRootLimb) {
-                    const px = bone.pivot ? bone.pivot[0] : 0;
-                    const pz = bone.pivot ? bone.pivot[2] : 0;
-                    const isLeft = /left|^l_|_l\b|l\d/i.test(bName) || (!/right|^r_|_r\b|r\d/i.test(bName) && px > 0);
-                    const isFront = /front|fore/i.test(bName) || (!/back|rear|hind/i.test(bName) && (pz > 0 || bIdx < 2));
+                // Check if custom converted animation has data for this bone
+                if (this.animation && this.animation.animations) {
+                    const animList = Object.values(this.animation.animations);
+                    const walkAnim = animList.find(a => a && a.bones && Object.keys(a.bones).length > 0);
+                    if (walkAnim && walkAnim.bones) {
+                        const boneAnim = walkAnim.bones[bone.name] || walkAnim.bones[bName] || walkAnim.bones[bName.replace(/([A-Z])/g, '_$1').toLowerCase()];
+                        if (boneAnim && boneAnim.rotation) {
+                            const r = boneAnim.rotation;
+                            if (Array.isArray(r) && typeof r[0] === 'number') {
+                                customRot = [r[0] * Math.PI / 180, r[1] * Math.PI / 180, r[2] * Math.PI / 180];
+                            } else if (typeof r === 'object') {
+                                const len = walkAnim.animation_length || 1.0;
+                                const t = this.animTime % len;
+                                const timeKeys = Object.keys(r).map(parseFloat).sort((a, b) => a - b);
+                                if (timeKeys.length > 0) {
+                                    let bestKey = timeKeys[0];
+                                    for (const tk of timeKeys) {
+                                        if (tk <= t) bestKey = tk;
+                                        else break;
+                                    }
+                                    const val = r[bestKey.toString()] || r[bestKey];
+                                    const vec = Array.isArray(val) ? val : (val && val.post ? val.post : [0, 0, 0]);
+                                    customRot = [vec[0] * Math.PI / 180, vec[1] * Math.PI / 180, vec[2] * Math.PI / 180];
+                                }
+                            }
+                        }
+                    }
+                }
 
-                    // Quadruped diagonal trot or biped swing
-                    const isPositive = (rootLimbs.length >= 4) ? ((isFront && isLeft) || (!isFront && !isLeft)) : isLeft;
-                    const sign = isPositive ? 1 : -1;
-                    animRotX = Math.cos(this.animTime * 3) * 0.45 * sign;
-                } else if (/head/i.test(bName) && (!bone.parent || !/head/i.test(bone.parent))) {
-                    animRotY = Math.sin(this.animTime * 1.5) * 0.2;
-                } else if (/tail/i.test(bName) && (!bone.parent || !/tail/i.test(bone.parent))) {
-                    animRotY = Math.cos(this.animTime * 3) * 0.3;
+                if (customRot) {
+                    animRotX = customRot[0];
+                    animRotY = customRot[1];
+                    animRotZ = customRot[2];
+                } else {
+                    const isRootLimb = rootLimbs.some(rl => rl.name === bone.name);
+
+                    if (isRootLimb) {
+                        const px = bone.pivot ? bone.pivot[0] : 0;
+                        const pz = bone.pivot ? bone.pivot[2] : 0;
+
+                        let isLeft = null;
+                        if (/(?:^|[_\W])(?:left|l|fl|bl|hl)(?:[_\W\d]|$)|left/i.test(bName)) isLeft = true;
+                        else if (/(?:^|[_\W])(?:right|r|fr|br|hr)(?:[_\W\d]|$)|right/i.test(bName)) isLeft = false;
+
+                        let isFront = null;
+                        if (/(?:^|[_\W])(?:front|fore|fl|fr)(?:[_\W\d]|$)|front|fore/i.test(bName)) isFront = true;
+                        else if (/(?:^|[_\W])(?:back|rear|hind|bl|br|hl|hr)(?:[_\W\d]|$)|back|rear|hind/i.test(bName)) isFront = false;
+
+                        if (isFront === null && isLeft === null) {
+                            if (/leg[_-]?0\b/i.test(bName)) { isFront = false; isLeft = false; }
+                            else if (/leg[_-]?1\b/i.test(bName)) { isFront = false; isLeft = true; }
+                            else if (/leg[_-]?2\b/i.test(bName)) { isFront = true; isLeft = false; }
+                            else if (/leg[_-]?3\b/i.test(bName)) { isFront = true; isLeft = true; }
+                        }
+
+                        if (isLeft === null) isLeft = (px !== avgX) ? (px > avgX) : (bIdx % 2 === 0);
+                        if (isFront === null) isFront = (pz !== avgZ) ? (pz < avgZ) : (bIdx < 2);
+
+                        // Quadruped diagonal trot or biped swing
+                        const isPositive = (rootLimbs.length >= 4) ? ((isFront && isLeft) || (!isFront && !isLeft)) : isLeft;
+                        const sign = isPositive ? 1 : -1;
+                        animRotX = Math.cos(this.animTime * 3) * 0.45 * sign;
+                    } else if (bone.name === rootHeadName) {
+                        animRotY = Math.sin(this.animTime * 1.5) * 0.2;
+                        animRotX = Math.cos(this.animTime * 1.0) * 0.08;
+                    } else if (/tail/i.test(bName) && (!bone.parent || !/tail/i.test(bone.parent))) {
+                        animRotY = Math.cos(this.animTime * 3) * 0.3;
+                    }
                 }
             }
 
             const totRotX = baseRotX + animRotX;
             const totRotY = baseRotY + animRotY;
-            const totRotZ = baseRotZ;
+            const totRotZ = baseRotZ + animRotZ;
 
             for (const c of bone.cubes) {
                 const [ox, oy, oz] = c.origin;

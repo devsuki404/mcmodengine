@@ -338,6 +338,12 @@ header {
     border: 1px solid #ddd6fe;
 }
 
+.badge-animated {
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+}
+
 /* Navigation Tabs */
 .tabs-nav {
     display: flex;
