@@ -1,6 +1,6 @@
 # Minecraft Java ⟷ Bedrock & OptiFine Model Converter
 
-[![CI & Build](https://github.com/user/java-to-bedrock-model/actions/workflows/ci.yml/badge.svg)](https://github.com/user/java-to-bedrock-model/actions/workflows/ci.yml)
+[![CI & Build](https://github.com/cristoparker/java-to-bedrock-model/actions/workflows/ci.yml/badge.svg)](https://github.com/cristoparker/java-to-bedrock-model/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Minecraft Versions](https://img.shields.io/badge/Minecraft-Java%20%26%20Bedrock-brightgreen.svg)]()
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Web-orange.svg)]()
