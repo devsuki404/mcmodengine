@@ -180,6 +180,16 @@ function renderModData() {
     const metaCard = document.getElementById('modMetaCard');
     metaCard.style.display = 'flex';
 
+    // Update Avatar Icon if present
+    const avatar = document.getElementById('modAvatar');
+    if (avatar) {
+        if (currentMod.iconUrl) {
+            avatar.innerHTML = `<img src="${currentMod.iconUrl}" alt="${currentMod.displayName}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 8px;">`;
+        } else {
+            avatar.textContent = (currentMod.displayName || 'MC').slice(0, 2).toUpperCase();
+        }
+    }
+
     document.getElementById('metaModName').textContent = currentMod.displayName || 'Minecraft Mod';
     document.getElementById('metaLoader').textContent = currentMod.loader || 'Forge / NeoForge';
     document.getElementById('metaVersion').textContent = `v${currentMod.version || '1.0.0'}`;
@@ -310,6 +320,7 @@ function renderEntitiesTab() {
                     <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin-top: 4px;">
                         <span class="badge badge-version">${ent.modelSource}</span>
                         <span class="badge badge-${archetype}" style="text-transform: capitalize;">${archetype}</span>
+                        ${ent.rank ? `<span class="badge badge-loader" style="background: linear-gradient(135deg, #7b2cbf, #b5179e); color: white;">${ent.rank}</span>` : ''}
                         ${ent.hasAnimation ? '<span class="badge badge-animated">Animated</span>' : ''}
                     </div>
                 </div>
@@ -404,6 +415,7 @@ function renderTexturesTab() {
     container.innerHTML = '';
 
     const allTextures = [
+        ...(currentMod.standaloneTextures || []),
         ...currentMod.entityTextures.map(t => ({ ...t, cat: 'Entity' })),
         ...currentMod.blockTextures.map(t => ({ ...t, cat: 'Block' })),
         ...currentMod.itemTextures.map(t => ({ ...t, cat: 'Item' }))
@@ -423,7 +435,7 @@ function renderTexturesTab() {
         div.innerHTML = `
             <img src="${t.url}" alt="${t.name}">
             <span title="${t.name}">${t.name}</span>
-            <span class="badge badge-version" style="font-size: 9px;">${t.cat}</span>
+            <span class="badge badge-version" style="font-size: 9px;">${t.cat || 'Texture'}</span>
         `;
         grid.appendChild(div);
     });
@@ -438,18 +450,41 @@ function renderBlocksTab() {
     const container = document.getElementById('blocksContainer');
     container.innerHTML = '';
 
-    const count = currentMod.blockModels.length + currentMod.itemModels.length;
+    const blocksAndItems = currentMod.blocksAndItems || [];
+    const count = blocksAndItems.length + currentMod.blockModels.length + currentMod.itemModels.length;
     if (count === 0) {
-        container.innerHTML = '<div class="empty-state"><p>No block or item models found in mod assets.</p></div>';
+        container.innerHTML = '<div class="empty-state"><p>No blocks, items, or recipes found in mod assets.</p></div>';
         return;
     }
 
     const list = document.createElement('div');
     list.style.display = 'grid';
-    list.style.gridTemplateColumns = 'repeat(auto-fill, minmax(220px, 1fr))';
-    list.style.gap = '8px';
+    list.style.gridTemplateColumns = 'repeat(auto-fill, minmax(240px, 1fr))';
+    list.style.gap = '12px';
+
+    blocksAndItems.forEach(b => {
+        const div = document.createElement('div');
+        div.className = 'texture-item';
+        div.style.flexDirection = 'column';
+        div.style.alignItems = 'flex-start';
+        div.style.padding = '12px';
+        div.style.background = 'var(--bg-card)';
+        div.style.border = '1px solid var(--border-color)';
+        div.style.borderRadius = 'var(--radius-md)';
+        div.innerHTML = `
+            <div style="display: flex; justify-content: space-between; width: 100%; align-items: center; margin-bottom: 6px;">
+                <span style="font-weight: 600; font-size: 14px; color: var(--text-main);">${b.name}</span>
+                <span class="badge badge-loader" style="font-size: 9px;">${b.type}</span>
+            </div>
+            ${b.recipe ? `<div style="font-size: 11px; color: var(--text-muted); margin-bottom: 4px;"><strong>Recipe:</strong> ${b.recipe}</div>` : ''}
+            ${b.lootTable ? `<div style="font-size: 11px; color: var(--text-muted);"><strong>Loot:</strong> ${b.lootTable.split('/').pop()}</div>` : ''}
+        `;
+        list.appendChild(div);
+    });
 
     currentMod.blockModels.forEach(m => {
+        const cleanId = m.name.replace(/\.json$/i, '').toLowerCase();
+        if (blocksAndItems.some(b => b.id === cleanId)) return;
         const div = document.createElement('div');
         div.className = 'texture-item';
         div.innerHTML = `<span style="font-weight: 500;">${m.name}</span><span class="badge badge-loader" style="font-size: 9px;">Block Model</span>`;
@@ -457,6 +492,8 @@ function renderBlocksTab() {
     });
 
     currentMod.itemModels.forEach(m => {
+        const cleanId = m.name.replace(/\.json$/i, '').toLowerCase();
+        if (blocksAndItems.some(b => b.id === cleanId)) return;
         const div = document.createElement('div');
         div.className = 'texture-item';
         div.innerHTML = `<span style="font-weight: 500;">${m.name}</span><span class="badge badge-version" style="font-size: 9px;">Item Model</span>`;

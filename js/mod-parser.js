@@ -64,6 +64,7 @@ class ModParser {
             entityTextures: [],
             blockTextures: [],
             itemTextures: [],
+            standaloneTextures: [],
             blockModels: [],
             itemModels: [],
             geoModels: [],
@@ -72,6 +73,14 @@ class ModParser {
             animationFiles: [],
             javaAnimations: [],
             translations: {},
+            entityTags: [],
+            entityLootTables: [],
+            blockLootTables: [],
+            recipes: [],
+            titles: {},
+            blocksAndItems: [],
+            customIcon: null,
+            iconUrl: null,
             rawFiles: []
         };
 
@@ -264,6 +273,61 @@ class ModParser {
             else if (/assets\/[^/]+\/models\/item\/.*\.json$/i.test(lower)) {
                 modInfo.itemModels.push({ path, name: basename });
             }
+            // Mod Icon
+            else if (lower.endsWith('icon.png') || lower.includes('/icon.png')) {
+                try {
+                    const blob = await entry.async('blob');
+                    const arrayBuffer = await entry.async('arraybuffer');
+                    modInfo.customIcon = new Uint8Array(arrayBuffer);
+                    modInfo.iconUrl = URL.createObjectURL(blob);
+                    modInfo.standaloneTextures.push({
+                        path,
+                        name: 'Mod Icon',
+                        url: modInfo.iconUrl,
+                        cat: 'Icon'
+                    });
+                } catch(e) {}
+            }
+            // Entity Type Tags (e.g. data/<namespace>/tags/entity_types/allowed.json)
+            else if (/data\/[^/]+\/tags\/entity_types?\/.*\.json$/i.test(lower) || /data\/minecraft\/tags\/entity_types?\/.*\.json$/i.test(lower)) {
+                try {
+                    const text = await entry.async('text');
+                    const t = JSON.parse(text);
+                    modInfo.entityTags.push({ path, name: basename.replace(/\.json$/i, ''), values: t.values || [] });
+                } catch(e) {}
+            }
+            // Entity Loot Tables (e.g. data/<namespace>/loot_tables/entities/eldritch_loot.json)
+            else if (/data\/[^/]+\/loot_tables?\/entities\/.*\.json$/i.test(lower)) {
+                try {
+                    const text = await entry.async('text');
+                    const l = JSON.parse(text);
+                    modInfo.entityLootTables.push({ path, name: basename.replace(/\.json$/i, ''), json: l });
+                } catch(e) {}
+            }
+            // Block Loot Tables (e.g. data/<namespace>/loot_tables/blocks/soothing_lantern.json)
+            else if (/data\/[^/]+\/loot_tables?\/blocks\/.*\.json$/i.test(lower)) {
+                try {
+                    const text = await entry.async('text');
+                    const bl = JSON.parse(text);
+                    modInfo.blockLootTables.push({ path, name: basename.replace(/\.json$/i, ''), json: bl });
+                } catch(e) {}
+            }
+            // Recipes (e.g. data/<namespace>/recipes/soothing_lantern.json)
+            else if (/data\/[^/]+\/recipes?\/.*\.json$/i.test(lower)) {
+                try {
+                    const text = await entry.async('text');
+                    const r = JSON.parse(text);
+                    modInfo.recipes.push({ path, name: basename.replace(/\.json$/i, ''), json: r });
+                } catch(e) {}
+            }
+            // Titles / Ranks (e.g. data/<namespace>/titles/eldritch.json)
+            else if (/data\/[^/]+\/titles?\/.*\.json$/i.test(lower)) {
+                try {
+                    const text = await entry.async('text');
+                    const tt = JSON.parse(text);
+                    modInfo.titles[basename.replace(/\.json$/i, '')] = tt.values || [];
+                } catch(e) {}
+            }
         }
 
         // Scan for Entity Dimensions (e.g. Fabric EntityDimensions.fixed(w, h) or Forge EntityType.Builder.sized)
@@ -451,9 +515,309 @@ class ModParser {
             };
         }
 
+        // Pass 2: Unmatched 3D Models (Geo, Java, Class)
+        for (const gm of modInfo.geoModels) {
+            const cleanId = gm.name.replace('.geo.json', '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+            if (!entityRegistry[cleanId]) {
+                try {
+                    const geo = ModelConverter.parseBedrockOrGecko(gm.content);
+                    entityRegistry[cleanId] = {
+                        id: cleanId,
+                        name: cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+                        modid: modInfo.modId || 'convertedmod',
+                        archetype: (typeof BedrockGenerator !== 'undefined') ? BedrockGenerator.detectMobArchetype(cleanId, cleanId) : 'passive',
+                        geometry: geo,
+                        modelSource: 'GeckoLib Model (.geo.json)',
+                        hasModel: true,
+                        textureUrl: null,
+                        textureData: null
+                    };
+                } catch(e) {}
+            }
+        }
+
+        // Pass 3: Mob Modifiers, Entity Tags, and Tag-Driven Entities (e.g. Eldritch Mobs, Infernal Mobs, Champions)
+        const isModifierMod = modInfo.entityLootTables.some(l => /eldritch|elite|ultra|champion|infernal/i.test(l.name)) ||
+                              /imbue|powers?|modifier|eldritch/i.test(modInfo.description) ||
+                              /eldritch|infernal|champion/i.test(modInfo.modId);
+
+        const allowedTag = modInfo.entityTags.find(t => t.name === 'allowed' || t.name.includes('entity') || t.name.includes('mob'));
+        const taggedMobs = allowedTag ? allowedTag.values.map(v => v.replace(/^minecraft:/, '')) : [];
+
+        if (isModifierMod && taggedMobs.length > 0) {
+            for (const rawMob of taggedMobs) {
+                const cleanId = `eldritch_${rawMob.replace(/[^a-z0-9_]/g, '_')}`;
+                if (!entityRegistry[cleanId]) {
+                    const isHumanoid = /zombie|skeleton|drowned|husk|stray|wither_skeleton|piglin|piglin_brute|vindicator|pillager|witch|evoker|illusioner/i.test(rawMob);
+                    const friendlyName = `Eldritch ${rawMob.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}`;
+                    const geo = isHumanoid
+                        ? this.createProportionalBipedModel(cleanId)
+                        : this.createProportionalAnimalModel(cleanId);
+
+                    // Accurate collision dimensions
+                    if (isHumanoid) {
+                        geo.collision_width = 0.6;
+                        geo.collision_height = 1.9;
+                    } else if (/creeper|spider|wolf|fox|hoglin/i.test(rawMob)) {
+                        geo.collision_width = 0.8;
+                        geo.collision_height = 0.9;
+                    } else if (/warden|golem|ravager/i.test(rawMob)) {
+                        geo.collision_width = 1.4;
+                        geo.collision_height = 2.4;
+                    }
+
+                    const procTex = this.generateProceduralTexture('eldritch', cleanId);
+
+                    entityRegistry[cleanId] = {
+                        id: cleanId,
+                        name: friendlyName,
+                        modid: modInfo.modId || 'eldritch_mobs',
+                        archetype: 'hostile',
+                        rank: 'Eldritch Boss',
+                        abilities: ['berserk', 'lifesteal', 'toxic', 'undying', 'speedster', 'withering', 'thorny', 'resistant'],
+                        health: 120,
+                        attackDamage: 14,
+                        walkSpeed: 0.35,
+                        lootTable: 'eldritch_loot',
+                        isBoss: true,
+                        geometry: geo,
+                        modelSource: 'Eldritch Mob Model',
+                        hasModel: true,
+                        texturePath: `textures/entity/${cleanId}.png`,
+                        textureUrl: procTex.url,
+                        textureData: procTex.data,
+                        textureName: `${cleanId}.png`,
+                        hasAnimation: false
+                    };
+                }
+            }
+        } else if (Object.keys(entityRegistry).length === 0 && modInfo.entityTags.length > 0) {
+            // Generic data-driven tag entities
+            for (const tag of modInfo.entityTags) {
+                for (const rawVal of tag.values) {
+                    const cleanId = rawVal.replace(/^[^:]+:/, '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                    if (!entityRegistry[cleanId]) {
+                        entityRegistry[cleanId] = {
+                            id: cleanId,
+                            name: cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+                            modid: modInfo.modId || 'convertedmod',
+                            archetype: 'hostile',
+                            geometry: this.createProportionalAnimalModel(cleanId),
+                            modelSource: 'Data Tag Definition',
+                            hasModel: true,
+                            textureUrl: null,
+                            textureData: null
+                        };
+                    }
+                }
+            }
+        }
+
+        // Pass 4: Translation keys entity.<modid>.<name>
+        for (const [k, v] of Object.entries(modInfo.translations)) {
+            if (k.startsWith(`entity.${modInfo.modId}.`)) {
+                const cleanId = k.replace(`entity.${modInfo.modId}.`, '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                if (!entityRegistry[cleanId]) {
+                    entityRegistry[cleanId] = {
+                        id: cleanId,
+                        name: v || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+                        modid: modInfo.modId || 'convertedmod',
+                        archetype: (typeof BedrockGenerator !== 'undefined') ? BedrockGenerator.detectMobArchetype(cleanId, v) : 'passive',
+                        geometry: this.createProportionalAnimalModel(cleanId),
+                        modelSource: 'Localization Definition',
+                        hasModel: true,
+                        textureUrl: null,
+                        textureData: null
+                    };
+                }
+            }
+        }
+
+        // Synthesize Blocks & Items (from block models, item models, block loot tables, and recipes)
+        const blockItemMap = {};
+        for (const bm of modInfo.blockModels) {
+            const cleanId = bm.name.replace(/\.json$/i, '').toLowerCase();
+            blockItemMap[cleanId] = {
+                id: cleanId,
+                name: cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+                type: 'Block',
+                model: bm.path,
+                source: 'Block Model JSON'
+            };
+        }
+        for (const im of modInfo.itemModels) {
+            const cleanId = im.name.replace(/\.json$/i, '').toLowerCase();
+            if (!blockItemMap[cleanId]) {
+                blockItemMap[cleanId] = {
+                    id: cleanId,
+                    name: cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+                    type: 'Item',
+                    model: im.path,
+                    source: 'Item Model JSON'
+                };
+            }
+        }
+        for (const bl of modInfo.blockLootTables) {
+            const cleanId = bl.name.replace(/\.json$/i, '').toLowerCase();
+            if (!blockItemMap[cleanId]) {
+                blockItemMap[cleanId] = {
+                    id: cleanId,
+                    name: cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+                    type: 'Block',
+                    lootTable: bl.path,
+                    source: 'Block Loot Table'
+                };
+            } else {
+                blockItemMap[cleanId].lootTable = bl.path;
+            }
+        }
+        for (const r of modInfo.recipes) {
+            const cleanId = r.name.replace(/\.json$/i, '').toLowerCase();
+            let recipeDesc = '';
+            if (r.json && r.json.result && r.json.result.id) {
+                const keyNames = Object.entries(r.json.key || {}).map(([k, v]) => `${v.split(':').pop()}`).join(', ');
+                recipeDesc = `${r.json.type ? r.json.type.split(':').pop().replace(/_/g, ' ') : 'Recipe'}: ${keyNames || 'Ingredients'}`;
+            }
+            if (!blockItemMap[cleanId]) {
+                blockItemMap[cleanId] = {
+                    id: cleanId,
+                    name: cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+                    type: 'Craftable Block / Item',
+                    recipe: recipeDesc,
+                    source: 'Recipe JSON'
+                };
+            } else if (recipeDesc) {
+                blockItemMap[cleanId].recipe = recipeDesc;
+            }
+        }
+        modInfo.blocksAndItems = Object.values(blockItemMap);
+
         modInfo.entities = Object.values(entityRegistry);
-        onProgress({ phase: 'complete', message: `Found ${modInfo.entities.length} entities and ${modInfo.entityTextures.length} textures!` });
+        onProgress({ phase: 'complete', message: `Found ${modInfo.entities.length} entities, ${modInfo.blocksAndItems.length} blocks/items, and ${modInfo.entityTextures.length} textures!` });
         return modInfo;
+    }
+
+    /**
+     * Generates a stylized procedural texture for entity preview and Bedrock export.
+     */
+    static generateProceduralTexture(theme = 'eldritch', id = '') {
+        if (typeof document === 'undefined') return { url: null, data: null };
+        try {
+            const canvas = document.createElement('canvas');
+            canvas.width = 64;
+            canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return { url: null, data: null };
+
+            let baseColor = '#241442';
+            let runeColor = '#8338ec';
+            let eyeColor = '#06d6a0';
+
+            if (theme === 'elite') {
+                baseColor = '#3a2e12';
+                runeColor = '#ffb703';
+                eyeColor = '#fb8500';
+            } else if (theme === 'ultra') {
+                baseColor = '#3d0c11';
+                runeColor = '#d90429';
+                eyeColor = '#ef233c';
+            }
+
+            ctx.fillStyle = baseColor;
+            ctx.fillRect(0, 0, 64, 64);
+
+            // Shading & mystic runes
+            ctx.fillStyle = runeColor;
+            for (let x = 0; x < 64; x += 4) {
+                for (let y = 0; y < 64; y += 4) {
+                    if ((x * 3 + y * 5) % 11 === 0) {
+                        ctx.fillRect(x, y, 2, 2);
+                    }
+                }
+            }
+
+            // Head eyes (UV 0,0 box: head front is at [8, 8, 8, 8])
+            ctx.fillStyle = eyeColor;
+            ctx.fillRect(10, 11, 2, 1);
+            ctx.fillRect(14, 11, 2, 1);
+
+            return {
+                url: canvas.toDataURL('image/png'),
+                data: null
+            };
+        } catch (e) {
+            return { url: null, data: null };
+        }
+    }
+
+    /**
+     * Creates a proportional biped base model (head, body, arms, legs)
+     * matching standard Minecraft humanoid dimensions (zombie, skeleton, etc.).
+     */
+    static createProportionalBipedModel(id) {
+        return {
+            identifier: `geometry.${id}`,
+            texture_width: 64,
+            texture_height: 64,
+            visible_bounds_width: 2,
+            visible_bounds_height: 2,
+            visible_bounds_offset: [0, 1, 0],
+            collision_width: 0.6,
+            collision_height: 1.9,
+            bones: [
+                {
+                    name: 'body',
+                    pivot: [0, 24, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 12, -2], size: [8, 12, 4], uv: [16, 16] }
+                    ]
+                },
+                {
+                    name: 'head',
+                    parent: 'body',
+                    pivot: [0, 24, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 24, -4], size: [8, 8, 8], uv: [0, 0] }
+                    ]
+                },
+                {
+                    name: 'right_arm',
+                    parent: 'body',
+                    pivot: [-5, 22, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-8, 12, -2], size: [4, 12, 4], uv: [40, 16] }
+                    ]
+                },
+                {
+                    name: 'left_arm',
+                    parent: 'body',
+                    pivot: [5, 22, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [4, 12, -2], size: [4, 12, 4], uv: [32, 48], mirror: true }
+                    ]
+                },
+                {
+                    name: 'right_leg',
+                    pivot: [-1.9, 12, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-3.9, 0, -2], size: [4, 12, 4], uv: [0, 16] }
+                    ]
+                },
+                {
+                    name: 'left_leg',
+                    pivot: [1.9, 12, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-0.1, 0, -2], size: [4, 12, 4], uv: [16, 48], mirror: true }
+                    ]
+                }
+            ]
+        };
     }
 
     /**

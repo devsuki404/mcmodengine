@@ -622,9 +622,9 @@ class BedrockGenerator {
         const archetype = options.archetype || entity.archetype || this.detectMobArchetype(entityId, entity.name);
 
         // Behavior parameters
-        const walkSpeed = options.walkSpeed || (archetype === 'hostile' ? 0.28 : 0.25);
-        const health = options.health || (archetype === 'hostile' ? 30 : (archetype === 'neutral' ? 25 : 20));
-        const attackDamage = options.attackDamage || (archetype === 'hostile' ? 5 : 4);
+        const walkSpeed = options.walkSpeed || entity.walkSpeed || (archetype === 'hostile' ? 0.28 : 0.25);
+        const health = options.health || entity.health || (archetype === 'hostile' ? 30 : (archetype === 'neutral' ? 25 : 20));
+        const attackDamage = options.attackDamage || entity.attackDamage || (archetype === 'hostile' ? 5 : 4);
 
         // Accurate collision box detection (prevents oversized boxes)
         const colWidth = (options.collisionWidth !== undefined && options.collisionWidth !== null) 
@@ -658,10 +658,38 @@ class BedrockGenerator {
             'minecraft:nameable': {}
         };
 
-        if (archetype === 'hostile') {
-            components['minecraft:type_family'] = {
-                family: ['mob', entityId, 'monster']
+        // Support Mob Modifiers & Boss components (e.g. Eldritch Mobs)
+        if (entity.isBoss || (entity.rank && entity.rank.includes('Boss'))) {
+            components['minecraft:boss'] = {
+                should_darken_sky: false,
+                hud_range: 24,
+                name: entity.name
             };
+        }
+        if (entity.lootTable) {
+            components['minecraft:loot'] = {
+                table: `loot_tables/entities/${entity.lootTable}.json`
+            };
+        }
+        if (entity.abilities && Array.isArray(entity.abilities)) {
+            components['minecraft:type_family'] = {
+                family: Array.from(new Set(['mob', entityId, 'monster', 'eldritch', ...entity.abilities]))
+            };
+        }
+
+        const addTypeFamily = (families) => {
+            if (!components['minecraft:type_family']) {
+                components['minecraft:type_family'] = { family: families };
+            } else {
+                components['minecraft:type_family'].family = Array.from(new Set([
+                    ...components['minecraft:type_family'].family,
+                    ...families
+                ]));
+            }
+        };
+
+        if (archetype === 'hostile') {
+            addTypeFamily(['mob', entityId, 'monster']);
             components['minecraft:navigation.walk'] = {
                 can_path_over_water: true,
                 avoid_water: false
@@ -697,9 +725,7 @@ class BedrockGenerator {
             components['minecraft:behavior.random_look_around'] = { priority: 8 };
 
         } else if (archetype === 'neutral') {
-            components['minecraft:type_family'] = {
-                family: ['mob', entityId, 'animal', 'neutral']
-            };
+            addTypeFamily(['mob', entityId, 'animal', 'neutral']);
             components['minecraft:navigation.walk'] = {
                 can_path_over_water: true,
                 avoid_water: true
@@ -726,9 +752,7 @@ class BedrockGenerator {
             components['minecraft:behavior.random_look_around'] = { priority: 8 };
 
         } else if (archetype === 'aquatic') {
-            components['minecraft:type_family'] = {
-                family: ['mob', entityId, 'animal', 'aquatic']
-            };
+            addTypeFamily(['mob', entityId, 'animal', 'aquatic']);
             components['minecraft:breathable'] = {
                 breathes_water: true,
                 breathes_air: false,
@@ -751,9 +775,7 @@ class BedrockGenerator {
             components['minecraft:behavior.random_look_around'] = { priority: 8 };
 
         } else if (archetype === 'flying') {
-            components['minecraft:type_family'] = {
-                family: ['mob', entityId, 'animal', 'flying']
-            };
+            addTypeFamily(['mob', entityId, 'animal', 'flying']);
             components['minecraft:can_fly'] = {};
             components['minecraft:navigation.fly'] = {
                 can_path_over_water: true
@@ -776,9 +798,7 @@ class BedrockGenerator {
             components['minecraft:behavior.random_look_around'] = { priority: 8 };
 
         } else { // default: passive
-            components['minecraft:type_family'] = {
-                family: ['mob', entityId, 'animal', 'passive']
-            };
+            addTypeFamily(['mob', entityId, 'animal', 'passive']);
             components['minecraft:navigation.walk'] = {
                 can_path_over_water: true,
                 avoid_water: true,

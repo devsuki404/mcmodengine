@@ -15,7 +15,7 @@
             <div class="brand-logo">JB</div>
             <div>
                 <div class="brand-title">Java to Bedrock Mod Converter</div>
-                <div class="brand-subtitle">Forge & NeoForge to Bedrock Resource & Behavior Packs</div>
+                <div class="brand-subtitle">Fabric, Quilt, Forge & NeoForge to Bedrock Resource & Behavior Packs</div>
             </div>
         </div>
         <div class="header-actions">
@@ -41,7 +41,7 @@
                     <line x1="12" y1="3" x2="12" y2="15"></line>
                 </svg>
             </div>
-            <div class="dropzone-title">Drop Forge / NeoForge Mod (.jar or .zip) Here</div>
+            <div class="dropzone-title">Drop Fabric, Quilt, Forge, or NeoForge Mod (.jar or .zip) Here</div>
             <div class="dropzone-desc">Or upload single .java / .class entity models, .geo.json, or texture files</div>
             <div class="dropzone-actions">
                 <button class="btn btn-primary btn-sm" type="button">Select File</button>
@@ -51,11 +51,11 @@
         <!-- Mod Metadata Card -->
         <div class="mod-meta-card" id="modMetaCard" style="display: none;">
             <div class="mod-meta-details">
-                <div class="mod-avatar">MC</div>
+                <div class="mod-avatar" id="modAvatar">MC</div>
                 <div>
                     <div class="mod-name" id="metaModName">Mod Name</div>
                     <div class="mod-badges">
-                        <span class="badge badge-loader" id="metaLoader">NeoForge</span>
+                        <span class="badge badge-loader" id="metaLoader">Fabric</span>
                         <span class="badge badge-version" id="metaVersion">v1.0.0</span>
                         <span class="badge badge-count" id="metaEntityCount">0 Entities</span>
                     </div>
@@ -100,7 +100,7 @@
                         <circle cx="8.5" cy="8.5" r="1.5"></circle>
                         <polyline points="21 15 16 10 5 21"></polyline>
                     </svg>
-                    <p>Upload a Forge/NeoForge mod (.jar) to explore entities and convert them to Bedrock.</p>
+                    <p>Upload a Fabric, Quilt, Forge, or NeoForge mod (.jar) to explore entities and convert them to Bedrock.</p>
                 </div>
             </div>
         </div>
