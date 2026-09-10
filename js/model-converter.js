@@ -331,10 +331,53 @@ class ModelConverter {
         geo.visible_bounds_offset = [0, this.roundVal((yMax + yMin) / 2), 0];
 
         // Estimated collision box for Bedrock behavior pack (in blocks, 16 units = 1 block)
-        const widthInBlocks = Math.max(0.4, this.roundVal(Math.max(maxX - minX, maxZ - minZ) / 16, 2));
-        const heightInBlocks = Math.max(0.5, this.roundVal((maxY - minY) / 16, 2));
-        geo.collision_width = Math.min(widthInBlocks, 2.5);
-        geo.collision_height = Math.min(heightInBlocks, 3.0);
+        // Note: Minecraft collision box width is transverse body width (X axis), NOT animal length (Z axis).
+        // Check for torso/body bone width to avoid oversized collision boxes from wings, horns, antlers, or spread legs.
+        let bodyMinX = Infinity, bodyMaxX = -Infinity;
+        let hasBodyCubes = false;
+
+        for (const b of geo.bones || []) {
+            if (/body|torso|chest|trunk|main|core/i.test(b.name)) {
+                for (const c of b.cubes || []) {
+                    hasBodyCubes = true;
+                    bodyMinX = Math.min(bodyMinX, c.origin[0]);
+                    bodyMaxX = Math.max(bodyMaxX, c.origin[0] + c.size[0]);
+                }
+            }
+        }
+
+        let spanX = Math.max(0.1, (maxX - minX) / 16);
+        let spanY = Math.max(0.1, (maxY - minY) / 16);
+
+        if (hasBodyCubes && (bodyMaxX - bodyMinX) > 0) {
+            const bodySpanX = (bodyMaxX - bodyMinX) / 16;
+            // Torso width + slight leg clearance (typically 1.15x torso width)
+            spanX = Math.min(spanX, bodySpanX * 1.15);
+        }
+
+        // Apply intelligent Minecraft entity scale constraints based on mob type/name
+        const idLower = (geo.identifier || '').toLowerCase();
+        let maxWidth = 0.9; // Standard animal default (sheep, cow, pig, goat, wolf)
+        let maxHeight = 1.4;
+
+        if (/chicken|bird|parrot|bat|rabbit|bunny|frog|toad|tadpole|rat|mouse|fish|bee|silverfish|endermite/i.test(idLower)) {
+            maxWidth = 0.5;
+            maxHeight = 0.7;
+        } else if (/zombie|skeleton|human|player|villager|illager|knight|guard|witch|enderman/i.test(idLower)) {
+            maxWidth = 0.6;
+            maxHeight = 2.0;
+        } else if (/bear|horse|donkey|mule|ravager|golem|elephant|rhino|hippo|dinosaur|t-rex|boss|dragon/i.test(idLower)) {
+            maxWidth = 1.4;
+            maxHeight = 2.4;
+        } else if (/spider|crab|turtle/i.test(idLower)) {
+            maxWidth = 1.3;
+            maxHeight = 0.9;
+        }
+
+        const widthInBlocks = Math.max(0.3, Math.min(maxWidth, this.roundVal(spanX, 1)));
+        const heightInBlocks = Math.max(0.4, Math.min(maxHeight, this.roundVal(spanY * 0.95, 1)));
+        geo.collision_width = widthInBlocks;
+        geo.collision_height = heightInBlocks;
     }
 
     /**

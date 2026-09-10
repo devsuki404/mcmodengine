@@ -173,24 +173,41 @@
                     <div class="sidebar-section-title">Behavior Pack Options</div>
 
                     <div class="form-group">
-                        <label class="form-label">Movement Speed</label>
-                        <input type="number" id="inputSpeed" class="form-input" value="0.25" step="0.05" min="0.05" max="1.5">
-                    </div>
-
-                    <div class="form-group">
-                        <label class="form-label">Health (HP)</label>
-                        <input type="number" id="inputHealth" class="form-input" value="20" min="1" max="1000">
+                        <label class="form-label">Behavior Archetype</label>
+                        <select id="selectArchetype" class="form-input">
+                            <option value="passive">Passive (Farms & Herbivores - Flees/Tempt/Breed)</option>
+                            <option value="neutral">Neutral (Defenders/Predators - Fights when Provoked)</option>
+                            <option value="hostile">Hostile (Monsters/Beasts - Attacks Players)</option>
+                            <option value="aquatic">Aquatic (Water Creatures - Swims/Bubbles)</option>
+                            <option value="flying">Flying (Birds/Insects - Flies/Air Movement)</option>
+                        </select>
                     </div>
 
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
                         <div class="form-group">
-                            <label class="form-label">Collision Width</label>
+                            <label class="form-label">Movement Speed</label>
+                            <input type="number" id="inputSpeed" class="form-input" value="0.25" step="0.05" min="0.05" max="1.5">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Health (HP)</label>
+                            <input type="number" id="inputHealth" class="form-input" value="20" min="1" max="1000">
+                        </div>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                        <div class="form-group">
+                            <label class="form-label">Collision Width (m)</label>
                             <input type="number" id="inputCollisionW" class="form-input" value="0.7" step="0.1">
                         </div>
                         <div class="form-group">
-                            <label class="form-label">Collision Height</label>
+                            <label class="form-label">Collision Height (m)</label>
                             <input type="number" id="inputCollisionH" class="form-input" value="0.9" step="0.1">
                         </div>
+                    </div>
+
+                    <div class="form-group" id="groupAttackDmg" style="display: none;">
+                        <label class="form-label">Attack Damage (HP)</label>
+                        <input type="number" id="inputAttackDmg" class="form-input" value="5" min="1" max="100">
                     </div>
 
                     <div class="sidebar-section-title" style="margin-top: 10px;">Export Bedrock Addon</div>

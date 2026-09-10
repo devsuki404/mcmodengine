@@ -280,10 +280,15 @@ class ModParser {
                         ? 'Java Source (.java)'
                         : 'Procedural Base Model'));
 
+            const archetype = (typeof BedrockGenerator !== 'undefined')
+                ? BedrockGenerator.detectMobArchetype(cleanId, friendlyName)
+                : 'passive';
+
             entityRegistry[cleanId] = {
                 id: cleanId,
                 name: friendlyName,
                 modid: modInfo.modId || 'convertedmod',
+                archetype: archetype,
                 texturePath: tex.path,
                 textureUrl: tex.url,
                 textureData: tex.data,

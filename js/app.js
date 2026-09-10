@@ -295,6 +295,9 @@ function renderEntitiesTab() {
             img.src = ent.textureUrl;
         }
 
+        const archetype = ent.archetype || (typeof BedrockGenerator !== 'undefined' ? BedrockGenerator.detectMobArchetype(ent.id, ent.name) : 'passive');
+        ent.archetype = archetype;
+
         card.innerHTML = `
             <div class="entity-card-select">
                 <input type="checkbox" class="entity-checkbox" data-id="${ent.id}" ${isSelected ? 'checked' : ''}>
@@ -304,7 +307,10 @@ function renderEntitiesTab() {
                 <div class="entity-info">
                     <div class="entity-title">${ent.name}</div>
                     <div class="entity-id" id="ent-id-${ent.id}">${currentNamespace}:${ent.id}</div>
-                    <span class="badge badge-version" style="margin-top: 4px;">${ent.modelSource}</span>
+                    <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin-top: 4px;">
+                        <span class="badge badge-version">${ent.modelSource}</span>
+                        <span class="badge badge-${archetype}" style="text-transform: capitalize;">${archetype}</span>
+                    </div>
                 </div>
             </div>
             <div class="entity-card-footer">
@@ -560,6 +566,17 @@ function initModal() {
         }
     });
 
+    // Behavior archetype dropdown handler
+    const selArch = document.getElementById('selectArchetype');
+    if (selArch) {
+        selArch.addEventListener('change', () => {
+            const arch = selArch.value;
+            const groupAttack = document.getElementById('groupAttackDmg');
+            if (groupAttack) groupAttack.style.display = (arch === 'hostile' || arch === 'neutral') ? 'block' : 'none';
+            if (selectedEntity) selectedEntity.archetype = arch;
+        });
+    }
+
     // Export Buttons inside Modal
     document.getElementById('btnExportAddon').addEventListener('click', () => exportCurrentAddon('mcaddon'));
     document.getElementById('btnExportRP').addEventListener('click', () => exportCurrentAddon('rp'));
@@ -569,11 +586,24 @@ function initModal() {
 
 function openEntityModal(ent) {
     selectedEntity = ent;
+    const arch = ent.archetype || (typeof BedrockGenerator !== 'undefined' ? BedrockGenerator.detectMobArchetype(ent.id, ent.name) : 'passive');
+    ent.archetype = arch;
+
     document.getElementById('modalTitle').textContent = `${ent.name} (${currentNamespace}:${ent.id}) - Bedrock Model & Behavior`;
-    document.getElementById('inputSpeed').value = '0.25';
-    document.getElementById('inputHealth').value = '20';
-    document.getElementById('inputCollisionW').value = ent.geometry.collision_width || '0.7';
-    document.getElementById('inputCollisionH').value = ent.geometry.collision_height || '0.9';
+
+    const selArch = document.getElementById('selectArchetype');
+    if (selArch) selArch.value = arch;
+
+    const groupAttack = document.getElementById('groupAttackDmg');
+    if (groupAttack) groupAttack.style.display = (arch === 'hostile' || arch === 'neutral') ? 'block' : 'none';
+
+    const attackDmgInput = document.getElementById('inputAttackDmg');
+    if (attackDmgInput) attackDmgInput.value = (arch === 'hostile' ? 5 : (arch === 'neutral' ? 4 : 3));
+
+    document.getElementById('inputSpeed').value = (arch === 'hostile' ? '0.28' : '0.25');
+    document.getElementById('inputHealth').value = (arch === 'hostile' ? '30' : (arch === 'neutral' ? '25' : '20'));
+    document.getElementById('inputCollisionW').value = ent.geometry.collision_width || '0.9';
+    document.getElementById('inputCollisionH').value = ent.geometry.collision_height || '1.3';
 
     const overlay = document.getElementById('modalOverlay');
     overlay.classList.add('active');
@@ -598,8 +628,14 @@ async function exportCurrentAddon(type = 'mcaddon') {
     if (!selectedEntity) return;
 
     showToast('Packaging Bedrock Add-on in memory...');
+    const arch = document.getElementById('selectArchetype') ? document.getElementById('selectArchetype').value : (selectedEntity.archetype || 'passive');
+    selectedEntity.archetype = arch;
+    const attackDmg = document.getElementById('inputAttackDmg') ? (parseInt(document.getElementById('inputAttackDmg').value) || 5) : 5;
+
     const options = {
         namespace: currentNamespace,
+        archetype: arch,
+        attackDamage: attackDmg,
         walkSpeed: parseFloat(document.getElementById('inputSpeed').value) || 0.25,
         health: parseInt(document.getElementById('inputHealth').value) || 20,
         collisionWidth: parseFloat(document.getElementById('inputCollisionW').value) || 0.7,

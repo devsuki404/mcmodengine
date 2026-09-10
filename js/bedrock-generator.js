@@ -61,25 +61,49 @@ class BedrockGenerator {
         const idleBones = {};
 
         // 1. Categorize non-limb bones
-        const headBones = [];
-        const tailBones = [];
-        const wingBones = [];
-
         const boneMap = {};
         for (const b of bones) boneMap[b.name] = b;
 
+        // Helper to check if any ancestor of bone matches a regex
+        const hasAncestor = (bone, regex) => {
+            let curr = bone.parent ? boneMap[bone.parent] : null;
+            while (curr) {
+                if (regex.test(curr.name)) return true;
+                curr = curr.parent ? boneMap[curr.parent] : null;
+            }
+            return false;
+        };
+
+        // Separate head vs neck bones to prevent double rotation (e.g. neck rotates 45 deg + head rotates 45 deg = 90-180 deg snap)
+        const allHeadBones = bones.filter(b => /head/i.test(b.name) && !/wool|overlay|armor|helmet|horn|ear|eye|jaw|snout|mouth|teeth|tongue|hair/i.test(b.name));
+        const allNeckBones = bones.filter(b => /neck/i.test(b.name));
+
+        const headBones = [];
+        if (allHeadBones.length > 0) {
+            // If model has a head bone, ONLY apply rotation to root head bone(s) - NEVER neck
+            for (const b of allHeadBones) {
+                if (!hasAncestor(b, /head/i)) {
+                    headBones.push(b.name);
+                }
+            }
+        } else if (allNeckBones.length > 0) {
+            // Fallback: only if no head bone exists, use root neck
+            for (const b of allNeckBones) {
+                if (!hasAncestor(b, /neck/i)) {
+                    headBones.push(b.name);
+                }
+            }
+        }
+
+        const tailBones = [];
+        const wingBones = [];
+
         for (const b of bones) {
             const name = b.name.toLowerCase();
-            if (/head|neck/i.test(name)) {
-                // Only root head
-                const parent = b.parent ? boneMap[b.parent] : null;
-                if (!parent || !/head/i.test(parent.name)) headBones.push(b.name);
-            } else if (/tail/i.test(name)) {
-                const parent = b.parent ? boneMap[b.parent] : null;
-                if (!parent || !/tail/i.test(parent.name)) tailBones.push(b.name);
+            if (/tail/i.test(name)) {
+                if (!hasAncestor(b, /tail/i)) tailBones.push(b.name);
             } else if (/wing/i.test(name)) {
-                const parent = b.parent ? boneMap[b.parent] : null;
-                if (!parent || !/wing/i.test(parent.name)) wingBones.push(b.name);
+                if (!hasAncestor(b, /wing/i)) wingBones.push(b.name);
             }
         }
 
@@ -137,10 +161,14 @@ class BedrockGenerator {
             };
         });
 
-        // Head tracking for idle
+        // Head tracking for idle (clamped to prevent 180° neck snapping backwards when running or hit)
         headBones.forEach(bName => {
             idleBones[bName] = {
-                rotation: ['query.target_x_rotation', 'query.target_y_rotation', 0.0]
+                rotation: [
+                    'math.clamp(query.target_x_rotation, -30.0, 30.0)',
+                    'math.clamp(query.target_y_rotation, -45.0, 45.0)',
+                    0.0
+                ]
             };
         });
 
@@ -158,6 +186,51 @@ class BedrockGenerator {
                 }
             }
         };
+    }
+
+    /**
+     * Automatically detects mob behavior archetype from entity name and ID.
+     */
+    static detectMobArchetype(entityId, entityName = '') {
+        const combined = `${entityId} ${entityName}`.toLowerCase();
+
+        // 1. Hostile (Monsters, predators, aggressive)
+        const hostileKeywords = [
+            'zombie', 'skeleton', 'creeper', 'spider', 'monster', 'hostile', 'beast',
+            'mutant', 'demon', 'ghost', 'wraith', 'ghast', 'vampire', 'werewolf',
+            'dragon', 'boss', 'hydra', 'predator', 'enderman', 'witch', 'slime',
+            'magma', 'wither', 'warden', 'ravager', 'pillager', 'vindicator', 'evoker',
+            'alligator', 'crocodile', 'shark', 't-rex', 'velociraptor', 'dinosaur'
+        ];
+        if (hostileKeywords.some(k => combined.includes(k))) return 'hostile';
+
+        // 2. Neutral (Predators / defensive animals that fight back when attacked)
+        const neutralKeywords = [
+            'wolf', 'bear', 'polar_bear', 'grizzly', 'panda', 'bee', 'wasp', 'piglin',
+            'iron_golem', 'golem', 'llama', 'fox', 'dolphin', 'badger', 'boar',
+            'lion', 'tiger', 'leopard', 'cheetah', 'panther', 'jaguar', 'gorilla',
+            'rhino', 'hippopotamus', 'hippo', 'elephant', 'hyena'
+        ];
+        if (neutralKeywords.some(k => combined.includes(k))) return 'neutral';
+
+        // 3. Aquatic / Swimming mobs
+        const aquaticKeywords = [
+            'fish', 'salmon', 'cod', 'squid', 'glow_squid', 'whale', 'orca',
+            'jellyfish', 'octopus', 'crab', 'lobster', 'shrimp', 'sea_turtle',
+            'stingray', 'ray', 'eel', 'axolotl', 'tadpole'
+        ];
+        if (aquaticKeywords.some(k => combined.includes(k))) return 'aquatic';
+
+        // 4. Flying / Avian mobs
+        const flyingKeywords = [
+            'bird', 'parrot', 'crow', 'raven', 'bat', 'eagle', 'falcon', 'hawk',
+            'owl', 'toucan', 'seagull', 'sparrow', 'pigeon', 'pelican', 'vulture',
+            'mosquito', 'dragonfly', 'moth', 'butterfly'
+        ];
+        if (flyingKeywords.some(k => combined.includes(k))) return 'flying';
+
+        // 5. Default: Passive (Farm animals, peaceful creatures)
+        return 'passive';
     }
 
     /**
@@ -194,11 +267,11 @@ class BedrockGenerator {
                     },
                     animations: {
                         walk: `animation.${entityId}.walk`,
-                        idle: `animation.${entityId}.idle`
+                        look_at_target: `animation.${entityId}.idle`
                     },
                     scripts: {
                         animate: [
-                            'idle',
+                            { look_at_target: 'query.is_moving ? 0.0 : (1.0 - math.min(1.0, query.modified_move_speed * 1.5))' },
                             { walk: 'query.modified_move_speed' }
                         ]
                     },
@@ -259,18 +332,205 @@ class BedrockGenerator {
     }
 
     /**
-     * Builds complete Behavior Pack files.
+     * Builds complete Behavior Pack files with intelligent mob archetypes.
      */
     static buildBehaviorPack(entity, options, bpUuid, bpModuleUuid, rpUuid) {
         const entityId = entity.id;
         const modId = options.namespace || entity.modid || 'custom';
         const fullId = `${modId}:${entityId}`;
 
+        // Detect or use specified archetype
+        const archetype = options.archetype || entity.archetype || this.detectMobArchetype(entityId, entity.name);
+
         // Behavior parameters
-        const walkSpeed = options.walkSpeed || 0.25;
-        const health = options.health || 20;
-        const colWidth = options.collisionWidth || (entity.geometry.collision_width || 0.6);
-        const colHeight = options.collisionHeight || (entity.geometry.collision_height || 0.9);
+        const walkSpeed = options.walkSpeed || (archetype === 'hostile' ? 0.28 : 0.25);
+        const health = options.health || (archetype === 'hostile' ? 30 : (archetype === 'neutral' ? 25 : 20));
+        const attackDamage = options.attackDamage || (archetype === 'hostile' ? 5 : 4);
+
+        // Accurate collision box detection (prevents oversized boxes)
+        const colWidth = (options.collisionWidth !== undefined && options.collisionWidth !== null) 
+            ? options.collisionWidth 
+            : (entity.geometry && entity.geometry.collision_width ? entity.geometry.collision_width : 0.8);
+        const colHeight = (options.collisionHeight !== undefined && options.collisionHeight !== null) 
+            ? options.collisionHeight 
+            : (entity.geometry && entity.geometry.collision_height ? entity.geometry.collision_height : 1.0);
+
+        // Base components
+        const components = {
+            'minecraft:collision_box': {
+                width: colWidth,
+                height: colHeight
+            },
+            'minecraft:health': {
+                value: health,
+                max: health
+            },
+            'minecraft:movement': {
+                value: walkSpeed
+            },
+            'minecraft:movement.basic': {},
+            'minecraft:jump.static': {},
+            'minecraft:can_climb': {},
+            'minecraft:physics': {},
+            'minecraft:pushable': {
+                is_pushable: true,
+                is_pushable_by_piston: true
+            },
+            'minecraft:nameable': {}
+        };
+
+        if (archetype === 'hostile') {
+            components['minecraft:type_family'] = {
+                family: ['mob', entityId, 'monster']
+            };
+            components['minecraft:navigation.walk'] = {
+                can_path_over_water: true,
+                avoid_water: false
+            };
+            components['minecraft:attack'] = {
+                damage: attackDamage
+            };
+            components['minecraft:behavior.float'] = { priority: 0 };
+            components['minecraft:behavior.hurt_by_target'] = { priority: 1 };
+            components['minecraft:behavior.nearest_attackable_target'] = {
+                priority: 2,
+                entity_types: [
+                    { filters: { test: 'is_family', subject: 'other', value: 'player' }, max_dist: 16 },
+                    { filters: { test: 'is_family', subject: 'other', value: 'villager' }, max_dist: 16 },
+                    { filters: { test: 'is_family', subject: 'other', value: 'iron_golem' }, max_dist: 16 }
+                ],
+                must_see: true
+            };
+            components['minecraft:behavior.melee_attack'] = {
+                priority: 3,
+                speed_multiplier: 1.25,
+                track_target: true
+            };
+            components['minecraft:behavior.random_stroll'] = {
+                priority: 6,
+                speed_multiplier: 0.9
+            };
+            components['minecraft:behavior.look_at_player'] = {
+                priority: 7,
+                look_distance: 8.0,
+                probability: 0.05
+            };
+            components['minecraft:behavior.random_look_around'] = { priority: 8 };
+
+        } else if (archetype === 'neutral') {
+            components['minecraft:type_family'] = {
+                family: ['mob', entityId, 'animal', 'neutral']
+            };
+            components['minecraft:navigation.walk'] = {
+                can_path_over_water: true,
+                avoid_water: true
+            };
+            components['minecraft:attack'] = {
+                damage: attackDamage
+            };
+            components['minecraft:behavior.float'] = { priority: 0 };
+            components['minecraft:behavior.hurt_by_target'] = { priority: 1 };
+            components['minecraft:behavior.melee_attack'] = {
+                priority: 2,
+                speed_multiplier: 1.25,
+                track_target: true
+            };
+            components['minecraft:behavior.random_stroll'] = {
+                priority: 6,
+                speed_multiplier: 0.8
+            };
+            components['minecraft:behavior.look_at_player'] = {
+                priority: 7,
+                look_distance: 6.0,
+                probability: 0.02
+            };
+            components['minecraft:behavior.random_look_around'] = { priority: 8 };
+
+        } else if (archetype === 'aquatic') {
+            components['minecraft:type_family'] = {
+                family: ['mob', entityId, 'animal', 'aquatic']
+            };
+            components['minecraft:breathable'] = {
+                breathes_water: true,
+                breathes_air: false,
+                generates_bubbles: true
+            };
+            components['minecraft:navigation.swim'] = {
+                can_swim: true,
+                can_path_over_water: false
+            };
+            components['minecraft:movement.swimming'] = {};
+            components['minecraft:behavior.panic'] = {
+                priority: 1,
+                speed_multiplier: 1.4
+            };
+            components['minecraft:behavior.swim_wander'] = {
+                priority: 4,
+                interval: 0.1,
+                speed_multiplier: 1.0
+            };
+            components['minecraft:behavior.random_look_around'] = { priority: 8 };
+
+        } else if (archetype === 'flying') {
+            components['minecraft:type_family'] = {
+                family: ['mob', entityId, 'animal', 'flying']
+            };
+            components['minecraft:can_fly'] = {};
+            components['minecraft:navigation.fly'] = {
+                can_path_over_water: true
+            };
+            components['minecraft:movement.fly'] = {};
+            components['minecraft:behavior.float'] = { priority: 0 };
+            components['minecraft:behavior.panic'] = {
+                priority: 1,
+                speed_multiplier: 1.4
+            };
+            components['minecraft:behavior.random_stroll'] = {
+                priority: 6,
+                speed_multiplier: 1.0
+            };
+            components['minecraft:behavior.look_at_player'] = {
+                priority: 7,
+                look_distance: 8.0,
+                probability: 0.02
+            };
+            components['minecraft:behavior.random_look_around'] = { priority: 8 };
+
+        } else { // default: passive
+            components['minecraft:type_family'] = {
+                family: ['mob', entityId, 'animal', 'passive']
+            };
+            components['minecraft:navigation.walk'] = {
+                can_path_over_water: true,
+                avoid_water: true,
+                can_pass_doors: false,
+                can_open_doors: false
+            };
+            components['minecraft:behavior.float'] = { priority: 0 };
+            components['minecraft:behavior.panic'] = {
+                priority: 1,
+                speed_multiplier: 1.35
+            };
+            components['minecraft:behavior.tempt'] = {
+                priority: 2,
+                speed_multiplier: 1.1,
+                items: ['wheat', 'carrot', 'potato', 'beetroot', 'wheat_seeds']
+            };
+            components['minecraft:behavior.breed'] = {
+                priority: 3,
+                speed_multiplier: 1.0
+            };
+            components['minecraft:behavior.random_stroll'] = {
+                priority: 6,
+                speed_multiplier: 0.8
+            };
+            components['minecraft:behavior.look_at_player'] = {
+                priority: 7,
+                look_distance: 6.0,
+                probability: 0.02
+            };
+            components['minecraft:behavior.random_look_around'] = { priority: 8 };
+        }
 
         // Server Entity Definition
         const serverEntity = {
@@ -283,56 +543,7 @@ class BedrockGenerator {
                     is_experimental: false
                 },
                 component_groups: {},
-                components: {
-                    'minecraft:type_family': {
-                        family: ['mob', entityId, 'animal']
-                    },
-                    'minecraft:collision_box': {
-                        width: colWidth,
-                        height: colHeight
-                    },
-                    'minecraft:health': {
-                        value: health,
-                        max: health
-                    },
-                    'minecraft:movement': {
-                        value: walkSpeed
-                    },
-                    'minecraft:navigation.walk': {
-                        can_path_over_water: true,
-                        avoid_water: true,
-                        can_pass_doors: false,
-                        can_open_doors: false
-                    },
-                    'minecraft:movement.basic': {},
-                    'minecraft:jump.static': {},
-                    'minecraft:can_climb': {},
-                    'minecraft:behavior.float': {
-                        priority: 0
-                    },
-                    'minecraft:behavior.panic': {
-                        priority: 1,
-                        speed_multiplier: 1.3
-                    },
-                    'minecraft:behavior.random_stroll': {
-                        priority: 6,
-                        speed_multiplier: 0.8
-                    },
-                    'minecraft:behavior.look_at_player': {
-                        priority: 7,
-                        look_distance: 6.0,
-                        probability: 0.02
-                    },
-                    'minecraft:behavior.random_look_around': {
-                        priority: 8
-                    },
-                    'minecraft:physics': {},
-                    'minecraft:pushable': {
-                        is_pushable: true,
-                        is_pushable_by_piston: true
-                    },
-                    'minecraft:nameable': {}
-                }
+                components: components
             }
         };
 
