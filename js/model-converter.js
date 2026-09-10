@@ -13,7 +13,7 @@ class ModelConverter {
         return deg * (Math.PI / 180);
     }
 
-    static roundVal(val, decimals = 4) {
+    static roundVal(val, decimals = 6) {
         const factor = Math.pow(10, decimals);
         return Math.round(val * factor) / factor;
     }
