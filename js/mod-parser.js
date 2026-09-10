@@ -267,10 +267,14 @@ class ModParser {
                     modInfo.iconUrl = url;
                 }
             }
-            // GeckoLib / Bedrock Geo JSON
-            else if (/assets\/[^/]+\/geo\/.*\.geo\.json$/i.test(lower) || /assets\/[^/]+\/models\/.*\.geo\.json$/i.test(lower)) {
-                const text = await entry.async('text');
-                modInfo.geoModels.push({ path, name: basename, content: text });
+            // GeckoLib / Bedrock / Custom Geo JSON
+            else if (/\.geo\.json$/i.test(lower) || /assets\/[^/]+\/(?:geo|models\/entity)\/.*\.json$/i.test(lower)) {
+                try {
+                    const text = await entry.async('text');
+                    if (text.includes('"bones"') || text.includes('"minecraft:geometry"') || text.includes('format_version')) {
+                        modInfo.geoModels.push({ path, name: basename, content: text });
+                    }
+                } catch (e) {}
             }
             // GeckoLib / Bedrock Animation JSON
             else if (/assets\/[^/]+\/animations?\/.*\.json$/i.test(lower) || /\.animation\.json$/i.test(lower) || (/\.json$/i.test(lower) && lower.includes('anim'))) {
@@ -503,8 +507,8 @@ class ModParser {
                 }
             }
 
-            // Fallback geometry: generate proportional animal model if none provided
-            const finalGeo = matchedGeo || matchedClass || matchedJava || this.createProportionalAnimalModel(cleanId);
+            // Fallback geometry: generate proportional mob model tailored to mob identity
+            const finalGeo = matchedGeo || matchedClass || matchedJava || this.createModelForMob(targetMob || cleanId, cleanId);
             const modelSource = matchedGeo
                 ? 'GeckoLib (.geo.json)'
                 : (matchedClass
@@ -600,31 +604,16 @@ class ModParser {
             for (const rawMob of taggedMobs) {
                 const cleanId = `eldritch_${rawMob.replace(/[^a-z0-9_]/g, '_')}`;
                 if (!entityRegistry[cleanId]) {
-                    const isHumanoid = /zombie|skeleton|drowned|husk|stray|wither_skeleton|piglin|piglin_brute|vindicator|pillager|witch|evoker|illusioner/i.test(rawMob);
                     const friendlyName = `Eldritch ${rawMob.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}`;
-                    const geo = isHumanoid
-                        ? this.createProportionalBipedModel(cleanId)
-                        : this.createProportionalAnimalModel(cleanId);
-
-                    // Accurate collision dimensions
-                    if (isHumanoid) {
-                        geo.collision_width = 0.6;
-                        geo.collision_height = 1.9;
-                    } else if (/creeper|spider|wolf|fox|hoglin/i.test(rawMob)) {
-                        geo.collision_width = 0.8;
-                        geo.collision_height = 0.9;
-                    } else if (/warden|golem|ravager/i.test(rawMob)) {
-                        geo.collision_width = 1.4;
-                        geo.collision_height = 2.4;
-                    }
-
-                    const procTex = this.generateProceduralTexture('eldritch', cleanId);
+                    const geo = this.createModelForMob(rawMob, cleanId);
+                    const procTex = this.generateProceduralTexture('eldritch', rawMob, cleanId);
 
                     entityRegistry[cleanId] = {
                         id: cleanId,
                         name: friendlyName,
                         modid: modInfo.modId || 'eldritch_mobs',
-                        archetype: 'hostile',
+                        vanillaMob: rawMob,
+                        archetype: (typeof BedrockGenerator !== 'undefined') ? BedrockGenerator.detectMobArchetype(cleanId, friendlyName) : 'hostile',
                         rank: 'Eldritch Boss',
                         abilities: ['berserk', 'lifesteal', 'toxic', 'undying', 'speedster', 'withering', 'thorny', 'resistant'],
                         health: 120,
@@ -633,13 +622,13 @@ class ModParser {
                         lootTable: 'eldritch_loot',
                         isBoss: true,
                         geometry: geo,
-                        modelSource: 'Eldritch Mob Model',
+                        modelSource: `Eldritch ${rawMob.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())} Model`,
                         hasModel: true,
                         texturePath: `textures/entity/${cleanId}.png`,
                         textureUrl: procTex.url,
                         textureData: procTex.data,
                         textureName: `${cleanId}.png`,
-                        hasAnimation: false
+                        hasAnimation: true
                     };
                 }
             }
@@ -647,18 +636,22 @@ class ModParser {
             // Generic data-driven tag entities
             for (const tag of modInfo.entityTags) {
                 for (const rawVal of tag.values) {
-                    const cleanId = rawVal.replace(/^[^:]+:/, '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                    const baseId = rawVal.replace(/^[^:]+:/, '').toLowerCase();
+                    const cleanId = baseId.replace(/[^a-z0-9_]/g, '_');
                     if (!entityRegistry[cleanId]) {
+                        const procTex = this.generateProceduralTexture('eldritch', baseId, cleanId);
                         entityRegistry[cleanId] = {
                             id: cleanId,
                             name: cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
                             modid: modInfo.modId || 'convertedmod',
+                            vanillaMob: baseId,
                             archetype: 'hostile',
-                            geometry: this.createProportionalAnimalModel(cleanId),
+                            geometry: this.createModelForMob(baseId, cleanId),
                             modelSource: 'Data Tag Definition',
                             hasModel: true,
-                            textureUrl: null,
-                            textureData: null
+                            textureUrl: procTex.url,
+                            textureData: procTex.data,
+                            hasAnimation: true
                         };
                     }
                 }
@@ -670,16 +663,19 @@ class ModParser {
             if (k.startsWith(`entity.${modInfo.modId}.`)) {
                 const cleanId = k.replace(`entity.${modInfo.modId}.`, '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
                 if (!entityRegistry[cleanId]) {
+                    const procTex = this.generateProceduralTexture('eldritch', cleanId, cleanId);
                     entityRegistry[cleanId] = {
                         id: cleanId,
                         name: v || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
                         modid: modInfo.modId || 'convertedmod',
+                        vanillaMob: cleanId,
                         archetype: (typeof BedrockGenerator !== 'undefined') ? BedrockGenerator.detectMobArchetype(cleanId, v) : 'passive',
-                        geometry: this.createProportionalAnimalModel(cleanId),
+                        geometry: this.createModelForMob(cleanId, cleanId),
                         modelSource: 'Localization Definition',
                         hasModel: true,
-                        textureUrl: null,
-                        textureData: null
+                        textureUrl: procTex.url,
+                        textureData: procTex.data,
+                        hasAnimation: true
                     };
                 }
             }
@@ -751,55 +747,1043 @@ class ModParser {
 
     /**
      * Generates a stylized procedural texture for entity preview and Bedrock export.
+     * Matches standard Minecraft UV maps (Creeper face, Spider eyes, Enderman gaze, etc.).
      */
-    static generateProceduralTexture(theme = 'eldritch', id = '') {
+    static generateProceduralTexture(theme = 'eldritch', mobType = '', id = '') {
         if (typeof document === 'undefined') return { url: null, data: null };
         try {
+            const m = (mobType || id || '').toLowerCase();
+            const isGolem = m.includes('golem');
+            const isGhast = m.includes('ghast');
+            const isSpider = m.includes('spider');
+            const isCreeper = m.includes('creeper');
+            const isEnderman = m.includes('enderman');
+            const isSkeleton = m.includes('skeleton') || m.includes('stray');
+            const isSlime = m.includes('slime') || m.includes('magma');
+            const isBlaze = m.includes('blaze');
+
+            const width = isGolem ? 128 : 64;
+            const height = isGolem ? 128 : 64;
+
             const canvas = document.createElement('canvas');
-            canvas.width = 64;
-            canvas.height = 64;
+            canvas.width = width;
+            canvas.height = height;
             const ctx = canvas.getContext('2d');
             if (!ctx) return { url: null, data: null };
 
-            let baseColor = '#241442';
-            let runeColor = '#8338ec';
-            let eyeColor = '#06d6a0';
+            // Theme color palette
+            let baseColor = '#181028';     // deep void obsidian
+            let accentColor = '#2d184d';   // dark purple shading
+            let runeColor = '#8b5cf6';     // mystical violet
+            let highlightColor = '#c084fc'; // vibrant glow
+            let eyeColor = '#06d6a0';      // eldritch cyan/green
 
             if (theme === 'elite') {
-                baseColor = '#3a2e12';
-                runeColor = '#ffb703';
-                eyeColor = '#fb8500';
+                baseColor = '#241a0b';
+                accentColor = '#3f2d12';
+                runeColor = '#f59e0b';
+                highlightColor = '#fbbf24';
+                eyeColor = '#fb923c';
             } else if (theme === 'ultra') {
-                baseColor = '#3d0c11';
-                runeColor = '#d90429';
-                eyeColor = '#ef233c';
+                baseColor = '#260a0f';
+                accentColor = '#45101a';
+                runeColor = '#e11d48';
+                highlightColor = '#fb7185';
+                eyeColor = '#f43f5e';
             }
 
-            ctx.fillStyle = baseColor;
-            ctx.fillRect(0, 0, 64, 64);
+            // Custom mob undertones
+            if (isCreeper) {
+                baseColor = '#0f241a';
+                accentColor = '#133927';
+                runeColor = '#10b981';
+                highlightColor = '#34d399';
+                eyeColor = '#a7f3d0';
+            } else if (isEnderman) {
+                baseColor = '#0c0714';
+                accentColor = '#170f26';
+                runeColor = '#a855f7';
+                highlightColor = '#d946ef';
+                eyeColor = '#e879f9';
+            } else if (isSpider) {
+                baseColor = '#17111a';
+                accentColor = '#261b2c';
+                runeColor = '#9333ea';
+                highlightColor = '#c084fc';
+                eyeColor = '#ef4444'; // spider red eyes
+            } else if (isSkeleton) {
+                baseColor = '#27272a';
+                accentColor = '#3f3f46';
+                runeColor = '#818cf8';
+                highlightColor = '#a5b4fc';
+                eyeColor = '#38bdf8';
+            } else if (isBlaze) {
+                baseColor = '#2d1205';
+                accentColor = '#4a1e09';
+                runeColor = '#f97316';
+                highlightColor = '#fb923c';
+                eyeColor = '#facc15';
+            } else if (isGhast) {
+                baseColor = '#2e273b';
+                accentColor = '#433b52';
+                runeColor = '#a78bfa';
+                highlightColor = '#c4b5fd';
+                eyeColor = '#dc2626';
+            }
 
-            // Shading & mystic runes
-            ctx.fillStyle = runeColor;
-            for (let x = 0; x < 64; x += 4) {
-                for (let y = 0; y < 64; y += 4) {
-                    if ((x * 3 + y * 5) % 11 === 0) {
+            // Fill base coat
+            ctx.fillStyle = baseColor;
+            ctx.fillRect(0, 0, width, height);
+
+            // Shading & subtle texture noise across UV zones
+            ctx.fillStyle = accentColor;
+            for (let x = 0; x < width; x += 2) {
+                for (let y = 0; y < height; y += 2) {
+                    if ((x * 7 + y * 13) % 5 === 0) {
                         ctx.fillRect(x, y, 2, 2);
                     }
                 }
             }
 
-            // Head eyes (UV 0,0 box: head front is at [8, 8, 8, 8])
-            ctx.fillStyle = eyeColor;
-            ctx.fillRect(10, 11, 2, 1);
-            ctx.fillRect(14, 11, 2, 1);
+            // Mystical glowing eldritch runes & vein patterns
+            ctx.fillStyle = runeColor;
+            for (let x = 0; x < width; x += 4) {
+                for (let y = 0; y < height; y += 4) {
+                    if ((x * 3 + y * 11) % 17 === 0) {
+                        ctx.fillRect(x, y, 2, 2);
+                    }
+                }
+            }
+
+            // Tailored UV face & feature painting
+            if (isCreeper) {
+                // Creeper head front is at UV [8, 8, 8, 8]
+                // Eyes (dark recessed void with inner glow)
+                ctx.fillStyle = '#05110b';
+                ctx.fillRect(9, 10, 2, 2);
+                ctx.fillRect(13, 10, 2, 2);
+                // Glowing pupils
+                ctx.fillStyle = eyeColor;
+                ctx.fillRect(9, 10, 1, 1);
+                ctx.fillRect(14, 10, 1, 1);
+                // Creeper nose bridge
+                ctx.fillStyle = '#05110b';
+                ctx.fillRect(11, 12, 2, 2);
+                // Creeper mouth
+                ctx.fillRect(10, 13, 4, 3);
+                ctx.fillRect(9, 14, 1, 2);
+                ctx.fillRect(14, 14, 1, 2);
+                // Inner mouth mystic glow
+                ctx.fillStyle = highlightColor;
+                ctx.fillRect(11, 14, 2, 1);
+            } else if (isSpider) {
+                // Spider head is at UV [32, 4, 8, 8] -> Front face is [34, 6] to [39, 10]
+                ctx.fillStyle = eyeColor; // Crimson glowing cluster eyes
+                // Main front eye pairs
+                ctx.fillRect(34, 7, 1, 1);
+                ctx.fillRect(35, 7, 1, 1);
+                ctx.fillRect(37, 7, 1, 1);
+                ctx.fillRect(38, 7, 1, 1);
+                // Side eyes
+                ctx.fillRect(33, 8, 1, 1);
+                ctx.fillRect(39, 8, 1, 1);
+                // Lower eye pair
+                ctx.fillStyle = highlightColor;
+                ctx.fillRect(35, 9, 1, 1);
+                ctx.fillRect(37, 9, 1, 1);
+                // Abdomen rune markings [0, 12, 10, 8]
+                ctx.fillStyle = runeColor;
+                ctx.fillRect(3, 14, 4, 2);
+                ctx.fillRect(4, 17, 2, 3);
+            } else if (isEnderman) {
+                // Enderman head front is at UV [8, 8, 8, 8]
+                // Glowing horizontal purple slit eyes
+                ctx.fillStyle = highlightColor;
+                ctx.fillRect(9, 11, 2, 1);
+                ctx.fillRect(13, 11, 2, 1);
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(10, 11, 1, 1);
+                ctx.fillRect(13, 11, 1, 1);
+            } else if (isSkeleton) {
+                // Skeleton skull front is at UV [8, 8, 8, 8]
+                // Hollow eye sockets
+                ctx.fillStyle = '#0a0a0c';
+                ctx.fillRect(9, 10, 2, 2);
+                ctx.fillRect(13, 10, 2, 2);
+                // Eye glow points
+                ctx.fillStyle = eyeColor;
+                ctx.fillRect(10, 10, 1, 1);
+                ctx.fillRect(13, 10, 1, 1);
+                // Nasal cavity
+                ctx.fillStyle = '#0a0a0c';
+                ctx.fillRect(11, 12, 2, 1);
+                // Teeth
+                ctx.fillStyle = '#d4d4d8';
+                ctx.fillRect(10, 14, 1, 1);
+                ctx.fillRect(11, 14, 1, 1);
+                ctx.fillRect(12, 14, 1, 1);
+                ctx.fillRect(13, 14, 1, 1);
+                // Ribcage on body front [20, 20, 8, 12]
+                ctx.fillStyle = '#52525b';
+                ctx.fillRect(21, 22, 6, 1);
+                ctx.fillRect(21, 24, 6, 1);
+                ctx.fillRect(21, 26, 6, 1);
+                ctx.fillStyle = runeColor;
+                ctx.fillRect(23, 22, 2, 6); // spine glow
+            } else if (isGhast) {
+                // Ghast body front face is at [16, 16, 16, 16]
+                // Closed/crying eyes
+                ctx.fillStyle = '#1e1b2e';
+                ctx.fillRect(19, 21, 3, 2);
+                ctx.fillRect(26, 21, 3, 2);
+                // Glowing teardrops streaming down
+                ctx.fillStyle = eyeColor;
+                ctx.fillRect(20, 23, 1, 4);
+                ctx.fillRect(27, 23, 1, 4);
+                // Open mouth
+                ctx.fillStyle = '#1e1b2e';
+                ctx.fillRect(22, 26, 4, 3);
+                ctx.fillStyle = highlightColor;
+                ctx.fillRect(23, 27, 2, 1);
+            } else if (isSlime) {
+                // Slime face eyes at UV [32, 0] and [32, 4]
+                ctx.fillStyle = eyeColor;
+                ctx.fillRect(32, 0, 2, 2);
+                ctx.fillRect(32, 4, 2, 2);
+                // Core glow at [0, 0, 6, 6]
+                ctx.fillStyle = highlightColor;
+                ctx.fillRect(2, 2, 4, 4);
+            } else if (isGolem) {
+                // Iron Golem (128x128), head front at [16, 16, 16, 20]
+                ctx.fillStyle = eyeColor;
+                ctx.fillRect(18, 22, 3, 2);
+                ctx.fillRect(27, 22, 3, 2);
+                // Stone nose at [22, 24, 4, 6]
+                ctx.fillStyle = accentColor;
+                ctx.fillRect(22, 24, 4, 6);
+                // Eldritch vine tendrils across chest [0, 80, 36, 24]
+                ctx.fillStyle = runeColor;
+                ctx.fillRect(4, 84, 28, 2);
+                ctx.fillRect(16, 82, 4, 12);
+            } else {
+                // Generic Biped / Animal Front Head Eyes [8, 8, 8, 8]
+                ctx.fillStyle = eyeColor;
+                ctx.fillRect(10, 11, 2, 1);
+                ctx.fillRect(14, 11, 2, 1);
+                // Highlight pupil
+                ctx.fillStyle = highlightColor;
+                ctx.fillRect(10, 11, 1, 1);
+                ctx.fillRect(14, 11, 1, 1);
+            }
+
+            const dataUrl = canvas.toDataURL('image/png');
+            let bytes = null;
+            try {
+                const base64 = dataUrl.split(',')[1];
+                const bin = atob(base64);
+                bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) {
+                    bytes[i] = bin.charCodeAt(i);
+                }
+            } catch (e) {}
 
             return {
-                url: canvas.toDataURL('image/png'),
-                data: null
+                url: dataUrl,
+                data: bytes
             };
         } catch (e) {
             return { url: null, data: null };
         }
+    }
+
+    /**
+     * Creates an authentic Minecraft geometry matching the mob's specific anatomy.
+     */
+    static createModelForMob(mobType = '', id = 'custom') {
+        const t = (mobType || id || '').toLowerCase();
+        if (t.includes('creeper')) {
+            return this.createCreeperModel(id);
+        } else if (t.includes('cave_spider')) {
+            return this.createSpiderModel(id, true);
+        } else if (t.includes('spider')) {
+            return this.createSpiderModel(id, false);
+        } else if (t.includes('enderman')) {
+            return this.createEndermanModel(id);
+        } else if (t.includes('magma_cube')) {
+            return this.createSlimeModel(id, true);
+        } else if (t.includes('slime')) {
+            return this.createSlimeModel(id, false);
+        } else if (t.includes('ghast')) {
+            return this.createGhastModel(id);
+        } else if (t.includes('iron_golem') || t.includes('golem')) {
+            return this.createIronGolemModel(id);
+        } else if (t.includes('blaze')) {
+            return this.createBlazeModel(id);
+        } else if (t.includes('phantom') || t.includes('bat') || t.includes('bee')) {
+            return this.createFlyingMobModel(id);
+        } else if (t.includes('wolf') || t.includes('dog') || t.includes('fox') || t.includes('cat') || t.includes('ocelot')) {
+            return this.createWolfModel(id);
+        } else if (t.includes('skeleton') || t.includes('stray')) {
+            return this.createSkeletonModel(id);
+        } else if (t.includes('zombie') || t.includes('drowned') || t.includes('husk') || t.includes('piglin')) {
+            return this.createZombieModel(id);
+        } else if (t.includes('pillager') || t.includes('vindicator') || t.includes('evoker') || t.includes('witch') || t.includes('villager') || t.includes('illager')) {
+            return this.createIllagerModel(id);
+        } else if (t.includes('cow') || t.includes('sheep') || t.includes('pig') || t.includes('hoglin') || t.includes('ravager') || t.includes('horse')) {
+            return this.createProportionalAnimalModel(id);
+        }
+
+        return this.createProportionalBipedModel(id);
+    }
+
+    /**
+     * Creeper Model: 4 legs, torso, head, no arms.
+     */
+    static createCreeperModel(id) {
+        return {
+            identifier: `geometry.${id}`,
+            texture_width: 64,
+            texture_height: 32,
+            visible_bounds_width: 2,
+            visible_bounds_height: 2,
+            visible_bounds_offset: [0, 1, 0],
+            collision_width: 0.6,
+            collision_height: 1.7,
+            bones: [
+                {
+                    name: 'body',
+                    pivot: [0, 6, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 6, -2], size: [8, 12, 4], uv: [16, 16] }
+                    ]
+                },
+                {
+                    name: 'head',
+                    parent: 'body',
+                    pivot: [0, 18, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 18, -4], size: [8, 8, 8], uv: [0, 0] }
+                    ]
+                },
+                {
+                    name: 'leg_front_right',
+                    pivot: [-2, 6, -4],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 0, -6], size: [4, 6, 4], uv: [0, 16] }
+                    ]
+                },
+                {
+                    name: 'leg_front_left',
+                    pivot: [2, 6, -4],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [0, 0, -6], size: [4, 6, 4], uv: [0, 16] }
+                    ]
+                },
+                {
+                    name: 'leg_back_right',
+                    pivot: [-2, 6, 4],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 0, 2], size: [4, 6, 4], uv: [0, 16] }
+                    ]
+                },
+                {
+                    name: 'leg_back_left',
+                    pivot: [2, 6, 4],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [0, 0, 2], size: [4, 6, 4], uv: [0, 16] }
+                    ]
+                }
+            ]
+        };
+    }
+
+    /**
+     * Spider Model: 8 splayed legs, cephalothorax (head), abdomen.
+     */
+    static createSpiderModel(id, isCave = false) {
+        return {
+            identifier: `geometry.${id}`,
+            texture_width: 64,
+            texture_height: 32,
+            visible_bounds_width: 3,
+            visible_bounds_height: 1.5,
+            visible_bounds_offset: [0, 0.75, 0],
+            collision_width: isCave ? 0.7 : 1.4,
+            collision_height: isCave ? 0.5 : 0.9,
+            bones: [
+                {
+                    name: 'body',
+                    pivot: [0, 8, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-3, 5, -3], size: [6, 6, 6], uv: [0, 0] }
+                    ]
+                },
+                {
+                    name: 'head',
+                    parent: 'body',
+                    pivot: [0, 8, -3],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 4, -11], size: [8, 8, 8], uv: [32, 4] }
+                    ]
+                },
+                {
+                    name: 'abdomen',
+                    parent: 'body',
+                    pivot: [0, 9, 3],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-5, 4, 3], size: [10, 8, 12], uv: [0, 12] }
+                    ]
+                },
+                // Right legs
+                {
+                    name: 'leg_right_1',
+                    pivot: [-3, 8, -2],
+                    rotation: [0, 30, -30],
+                    cubes: [{ origin: [-19, 7, -3], size: [16, 2, 2], uv: [18, 0] }]
+                },
+                {
+                    name: 'leg_right_2',
+                    pivot: [-3, 8, 0],
+                    rotation: [0, 10, -25],
+                    cubes: [{ origin: [-19, 7, -1], size: [16, 2, 2], uv: [18, 0] }]
+                },
+                {
+                    name: 'leg_right_3',
+                    pivot: [-3, 8, 2],
+                    rotation: [0, -10, -25],
+                    cubes: [{ origin: [-19, 7, 1], size: [16, 2, 2], uv: [18, 0] }]
+                },
+                {
+                    name: 'leg_right_4',
+                    pivot: [-3, 8, 4],
+                    rotation: [0, -30, -30],
+                    cubes: [{ origin: [-19, 7, 3], size: [16, 2, 2], uv: [18, 0] }]
+                },
+                // Left legs
+                {
+                    name: 'leg_left_1',
+                    pivot: [3, 8, -2],
+                    rotation: [0, -30, 30],
+                    cubes: [{ origin: [3, 7, -3], size: [16, 2, 2], uv: [18, 0] }]
+                },
+                {
+                    name: 'leg_left_2',
+                    pivot: [3, 8, 0],
+                    rotation: [0, -10, 25],
+                    cubes: [{ origin: [3, 7, -1], size: [16, 2, 2], uv: [18, 0] }]
+                },
+                {
+                    name: 'leg_left_3',
+                    pivot: [3, 8, 2],
+                    rotation: [0, 10, 25],
+                    cubes: [{ origin: [3, 7, 1], size: [16, 2, 2], uv: [18, 0] }]
+                },
+                {
+                    name: 'leg_left_4',
+                    pivot: [3, 8, 4],
+                    rotation: [0, 30, 30],
+                    cubes: [{ origin: [3, 7, 3], size: [16, 2, 2], uv: [18, 0] }]
+                }
+            ]
+        };
+    }
+
+    /**
+     * Enderman Model: 2.9m tall, elongated limbs.
+     */
+    static createEndermanModel(id) {
+        return {
+            identifier: `geometry.${id}`,
+            texture_width: 64,
+            texture_height: 32,
+            visible_bounds_width: 2,
+            visible_bounds_height: 3.5,
+            visible_bounds_offset: [0, 1.75, 0],
+            collision_width: 0.6,
+            collision_height: 2.9,
+            bones: [
+                {
+                    name: 'body',
+                    pivot: [0, 29, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 29, -2], size: [8, 12, 4], uv: [0, 16] }
+                    ]
+                },
+                {
+                    name: 'head',
+                    parent: 'body',
+                    pivot: [0, 41, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 41, -4], size: [8, 8, 8], uv: [0, 0] }
+                    ]
+                },
+                {
+                    name: 'right_arm',
+                    parent: 'body',
+                    pivot: [-5, 40, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-6, 11, -1], size: [2, 30, 2], uv: [56, 0] }
+                    ]
+                },
+                {
+                    name: 'left_arm',
+                    parent: 'body',
+                    pivot: [5, 40, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [4, 11, -1], size: [2, 30, 2], uv: [56, 0], mirror: true }
+                    ]
+                },
+                {
+                    name: 'right_leg',
+                    pivot: [-2, 30, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-3, 0, -1], size: [2, 30, 2], uv: [56, 0] }
+                    ]
+                },
+                {
+                    name: 'left_leg',
+                    pivot: [2, 30, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [1, 0, -1], size: [2, 30, 2], uv: [56, 0], mirror: true }
+                    ]
+                }
+            ]
+        };
+    }
+
+    /**
+     * Slime / Magma Cube Model: Outer cube, inner core, eyes, mouth.
+     */
+    static createSlimeModel(id, isMagma = false) {
+        return {
+            identifier: `geometry.${id}`,
+            texture_width: 64,
+            texture_height: 32,
+            visible_bounds_width: 2,
+            visible_bounds_height: 2,
+            visible_bounds_offset: [0, 0.5, 0],
+            collision_width: 0.8,
+            collision_height: 0.8,
+            bones: [
+                {
+                    name: 'body',
+                    pivot: [0, 0, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 0, -4], size: [8, 8, 8], uv: [0, 16] }
+                    ]
+                },
+                {
+                    name: 'inner_core',
+                    parent: 'body',
+                    pivot: [0, 0, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-3, 1, -3], size: [6, 6, 6], uv: [0, 0] }
+                    ]
+                },
+                {
+                    name: 'right_eye',
+                    parent: 'body',
+                    pivot: [0, 0, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-3.5, 4, -4.2], size: [2, 2, 1], uv: [32, 0] }
+                    ]
+                },
+                {
+                    name: 'left_eye',
+                    parent: 'body',
+                    pivot: [0, 0, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [1.5, 4, -4.2], size: [2, 2, 1], uv: [32, 4] }
+                    ]
+                },
+                {
+                    name: 'mouth',
+                    parent: 'body',
+                    pivot: [0, 0, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-1, 1.5, -4.2], size: [1, 1, 1], uv: [32, 8] }
+                    ]
+                }
+            ]
+        };
+    }
+
+    /**
+     * Ghast Model: 16x16 cube body with 9 hanging tentacles.
+     */
+    static createGhastModel(id) {
+        const tentacles = [];
+        const positions = [
+            [-6, -6], [-1, -6], [4, -6],
+            [-6, -1], [-1, -1], [4, -1],
+            [-6, 4],  [-1, 4],  [4, 4]
+        ];
+        positions.forEach((pos, i) => {
+            tentacles.push({
+                name: `tentacle_${i}`,
+                pivot: [pos[0] + 1, 8, pos[1] + 1],
+                rotation: [0, 0, 0],
+                cubes: [
+                    { origin: [pos[0], -2, pos[1]], size: [2, 10, 2], uv: [0, 0] }
+                ]
+            });
+        });
+
+        return {
+            identifier: `geometry.${id}`,
+            texture_width: 64,
+            texture_height: 64,
+            visible_bounds_width: 5,
+            visible_bounds_height: 5,
+            visible_bounds_offset: [0, 1.5, 0],
+            collision_width: 4.0,
+            collision_height: 4.0,
+            bones: [
+                {
+                    name: 'body',
+                    pivot: [0, 16, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-8, 8, -8], size: [16, 16, 16], uv: [0, 0] }
+                    ]
+                },
+                ...tentacles
+            ]
+        };
+    }
+
+    /**
+     * Iron Golem Model: Massive broad chest, long arms, stone nose.
+     */
+    static createIronGolemModel(id) {
+        return {
+            identifier: `geometry.${id}`,
+            texture_width: 128,
+            texture_height: 128,
+            visible_bounds_width: 3,
+            visible_bounds_height: 3,
+            visible_bounds_offset: [0, 1.5, 0],
+            collision_width: 1.4,
+            collision_height: 2.7,
+            bones: [
+                {
+                    name: 'body',
+                    pivot: [0, 21, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-9, 21, -6], size: [18, 12, 11], uv: [0, 40] },
+                        { origin: [-4.5, 16, -3], size: [9, 5, 6], uv: [0, 70] }
+                    ]
+                },
+                {
+                    name: 'head',
+                    parent: 'body',
+                    pivot: [0, 33, -2],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 33, -7.5], size: [8, 10, 8], uv: [0, 0] },
+                        { origin: [-1, 32, -9.5], size: [2, 4, 2], uv: [24, 0] }
+                    ]
+                },
+                {
+                    name: 'right_arm',
+                    parent: 'body',
+                    pivot: [-11, 31, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-13, 11, -3], size: [4, 30, 6], uv: [60, 21] }
+                    ]
+                },
+                {
+                    name: 'left_arm',
+                    parent: 'body',
+                    pivot: [11, 31, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [9, 11, -3], size: [4, 30, 6], uv: [60, 58] }
+                    ]
+                },
+                {
+                    name: 'right_leg',
+                    pivot: [-4, 16, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-6.5, 0, -3], size: [6, 16, 5], uv: [37, 0] }
+                    ]
+                },
+                {
+                    name: 'left_leg',
+                    pivot: [4, 16, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [0.5, 0, -3], size: [6, 16, 5], uv: [60, 0] }
+                    ]
+                }
+            ]
+        };
+    }
+
+    /**
+     * Blaze Model: Floating head surrounded by 12 orbiting rods.
+     */
+    static createBlazeModel(id) {
+        const rods = [];
+        const upperOffsets = [[-7, -7], [7, -7], [7, 7], [-7, 7]];
+        upperOffsets.forEach((pos, i) => {
+            rods.push({
+                name: `rod_${i}`,
+                pivot: [pos[0], 18, pos[1]],
+                cubes: [{ origin: [pos[0] - 1, 14, pos[1] - 1], size: [2, 8, 2], uv: [0, 16] }]
+            });
+        });
+        const midOffsets = [[-5, 0], [5, 0], [0, -5], [0, 5]];
+        midOffsets.forEach((pos, i) => {
+            rods.push({
+                name: `rod_${i + 4}`,
+                pivot: [pos[0], 10, pos[1]],
+                cubes: [{ origin: [pos[0] - 1, 6, pos[1] - 1], size: [2, 8, 2], uv: [0, 16] }]
+            });
+        });
+        const lowOffsets = [[-3, -3], [3, -3], [3, 3], [-3, 3]];
+        lowOffsets.forEach((pos, i) => {
+            rods.push({
+                name: `rod_${i + 8}`,
+                pivot: [pos[0], 2, pos[1]],
+                cubes: [{ origin: [pos[0] - 1, -2, pos[1] - 1], size: [2, 8, 2], uv: [0, 16] }]
+            });
+        });
+
+        return {
+            identifier: `geometry.${id}`,
+            texture_width: 64,
+            texture_height: 32,
+            visible_bounds_width: 2,
+            visible_bounds_height: 2.5,
+            visible_bounds_offset: [0, 1.25, 0],
+            collision_width: 0.6,
+            collision_height: 1.8,
+            bones: [
+                {
+                    name: 'head',
+                    pivot: [0, 24, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 20, -4], size: [8, 8, 8], uv: [0, 0] }
+                    ]
+                },
+                ...rods
+            ]
+        };
+    }
+
+    /**
+     * Flying Mob Model (Phantom / Bat): Wings, body, head, tail.
+     */
+    static createFlyingMobModel(id) {
+        return {
+            identifier: `geometry.${id}`,
+            texture_width: 64,
+            texture_height: 32,
+            visible_bounds_width: 3,
+            visible_bounds_height: 1.5,
+            visible_bounds_offset: [0, 0.75, 0],
+            collision_width: 0.9,
+            collision_height: 0.5,
+            bones: [
+                {
+                    name: 'body',
+                    pivot: [0, 4, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-2.5, 3, -4], size: [5, 3, 9], uv: [0, 8] }
+                    ]
+                },
+                {
+                    name: 'head',
+                    parent: 'body',
+                    pivot: [0, 4, -4],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-3.5, 2.5, -8], size: [7, 3, 5], uv: [0, 0] }
+                    ]
+                },
+                {
+                    name: 'right_wing',
+                    parent: 'body',
+                    pivot: [-2.5, 5, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-8.5, 4, -3], size: [6, 2, 9], uv: [23, 12] }
+                    ]
+                },
+                {
+                    name: 'left_wing',
+                    parent: 'body',
+                    pivot: [2.5, 5, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [2.5, 4, -3], size: [6, 2, 9], uv: [23, 12], mirror: true }
+                    ]
+                },
+                {
+                    name: 'tail',
+                    parent: 'body',
+                    pivot: [0, 4.5, 5],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-1.5, 3.5, 5], size: [3, 2, 6], uv: [0, 21] }
+                    ]
+                }
+            ]
+        };
+    }
+
+    /**
+     * Wolf / Canine Model: Snout, upright ears, chest mane, 4 legs, tail.
+     */
+    static createWolfModel(id) {
+        return {
+            identifier: `geometry.${id}`,
+            texture_width: 64,
+            texture_height: 32,
+            visible_bounds_width: 2,
+            visible_bounds_height: 1.5,
+            visible_bounds_offset: [0, 0.75, 0],
+            collision_width: 0.6,
+            collision_height: 0.85,
+            bones: [
+                {
+                    name: 'body',
+                    pivot: [0, 10, 2],
+                    rotation: [90, 0, 0],
+                    cubes: [
+                        { origin: [-3, 7, -3], size: [6, 6, 9], uv: [18, 14] }
+                    ]
+                },
+                {
+                    name: 'mane',
+                    pivot: [0, 10, -2],
+                    rotation: [90, 0, 0],
+                    cubes: [
+                        { origin: [-4, 7, -3], size: [8, 6, 7], uv: [21, 0] }
+                    ]
+                },
+                {
+                    name: 'head',
+                    pivot: [-1, 10.5, -7],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-3, 7.5, -9], size: [6, 6, 4], uv: [0, 0] },
+                        { origin: [-1.5, 7.5, -12], size: [3, 3, 4], uv: [0, 10] },
+                        { origin: [-3, 13.5, -7], size: [2, 2, 1], uv: [16, 14] },
+                        { origin: [1, 13.5, -7], size: [2, 2, 1], uv: [16, 14] }
+                    ]
+                },
+                {
+                    name: 'leg_front_left',
+                    pivot: [1.5, 8, -4],
+                    rotation: [0, 0, 0],
+                    cubes: [{ origin: [0.5, 0, -5], size: [2, 8, 2], uv: [0, 18] }]
+                },
+                {
+                    name: 'leg_front_right',
+                    pivot: [-1.5, 8, -4],
+                    rotation: [0, 0, 0],
+                    cubes: [{ origin: [-2.5, 0, -5], size: [2, 8, 2], uv: [0, 18] }]
+                },
+                {
+                    name: 'leg_back_left',
+                    pivot: [1.5, 8, 6],
+                    rotation: [0, 0, 0],
+                    cubes: [{ origin: [0.5, 0, 5], size: [2, 8, 2], uv: [0, 18] }]
+                },
+                {
+                    name: 'leg_back_right',
+                    pivot: [-1.5, 8, 6],
+                    rotation: [0, 0, 0],
+                    cubes: [{ origin: [-2.5, 0, 5], size: [2, 8, 2], uv: [0, 18] }]
+                },
+                {
+                    name: 'tail',
+                    pivot: [0, 12, 8],
+                    rotation: [45, 0, 0],
+                    cubes: [{ origin: [-1, 4, 7], size: [2, 8, 2], uv: [9, 18] }]
+                }
+            ]
+        };
+    }
+
+    /**
+     * Skeleton Model: Slender bone limbs, ribcage, hollow skull.
+     */
+    static createSkeletonModel(id) {
+        return {
+            identifier: `geometry.${id}`,
+            texture_width: 64,
+            texture_height: 32,
+            visible_bounds_width: 2,
+            visible_bounds_height: 2,
+            visible_bounds_offset: [0, 1, 0],
+            collision_width: 0.6,
+            collision_height: 1.9,
+            bones: [
+                {
+                    name: 'body',
+                    pivot: [0, 24, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 12, -2], size: [8, 12, 4], uv: [16, 16] }
+                    ]
+                },
+                {
+                    name: 'head',
+                    parent: 'body',
+                    pivot: [0, 24, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 24, -4], size: [8, 8, 8], uv: [0, 0] }
+                    ]
+                },
+                {
+                    name: 'right_arm',
+                    parent: 'body',
+                    pivot: [-5, 22, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-6, 12, -1], size: [2, 12, 2], uv: [40, 16] }
+                    ]
+                },
+                {
+                    name: 'left_arm',
+                    parent: 'body',
+                    pivot: [5, 22, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [4, 12, -1], size: [2, 12, 2], uv: [40, 16], mirror: true }
+                    ]
+                },
+                {
+                    name: 'right_leg',
+                    pivot: [-2, 12, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-3, 0, -1], size: [2, 12, 2], uv: [0, 16] }
+                    ]
+                },
+                {
+                    name: 'left_leg',
+                    pivot: [2, 12, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [1, 0, -1], size: [2, 12, 2], uv: [0, 16], mirror: true }
+                    ]
+                }
+            ]
+        };
+    }
+
+    /**
+     * Zombie Model: Humanoid with forward outstretched arms.
+     */
+    static createZombieModel(id) {
+        const biped = this.createProportionalBipedModel(id);
+        for (const b of biped.bones) {
+            if (b.name === 'right_arm' || b.name === 'left_arm') {
+                b.rotation = [-90, 0, 0];
+            }
+        }
+        return biped;
+    }
+
+    /**
+     * Illager Model: Head with prominent nose, robe, folded arms.
+     */
+    static createIllagerModel(id) {
+        return {
+            identifier: `geometry.${id}`,
+            texture_width: 64,
+            texture_height: 64,
+            visible_bounds_width: 2,
+            visible_bounds_height: 2,
+            visible_bounds_offset: [0, 1, 0],
+            collision_width: 0.6,
+            collision_height: 1.95,
+            bones: [
+                {
+                    name: 'body',
+                    pivot: [0, 24, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 12, -3], size: [8, 12, 6], uv: [16, 20] },
+                        { origin: [-4, 6, -3], size: [8, 18, 6], uv: [0, 38] }
+                    ]
+                },
+                {
+                    name: 'head',
+                    parent: 'body',
+                    pivot: [0, 24, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 24, -4], size: [8, 10, 8], uv: [0, 0] },
+                        { origin: [-1, 23, -6], size: [2, 4, 2], uv: [24, 0] }
+                    ]
+                },
+                {
+                    name: 'right_arm',
+                    parent: 'body',
+                    pivot: [-5, 22, 0],
+                    rotation: [-45, 0, 0],
+                    cubes: [
+                        { origin: [-8, 12, -2], size: [4, 12, 4], uv: [40, 46] }
+                    ]
+                },
+                {
+                    name: 'left_arm',
+                    parent: 'body',
+                    pivot: [5, 22, 0],
+                    rotation: [-45, 0, 0],
+                    cubes: [
+                        { origin: [4, 12, -2], size: [4, 12, 4], uv: [40, 46], mirror: true }
+                    ]
+                },
+                {
+                    name: 'right_leg',
+                    pivot: [-2, 12, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [-4, 0, -2], size: [4, 12, 4], uv: [0, 22] }
+                    ]
+                },
+                {
+                    name: 'left_leg',
+                    pivot: [2, 12, 0],
+                    rotation: [0, 0, 0],
+                    cubes: [
+                        { origin: [0, 0, -2], size: [4, 12, 4], uv: [0, 22], mirror: true }
+                    ]
+                }
+            ]
+        };
     }
 
     /**
@@ -874,8 +1858,7 @@ class ModParser {
 
     /**
      * Creates a proportional animal base model (body, head, 4 legs)
-     * if the mod only contains compiled .class without source, ensuring
-     * instant visual verification and 100% working Bedrock export.
+     * for quadruped livestock (cows, pigs, sheep, etc.).
      */
     static createProportionalAnimalModel(id) {
         return {
@@ -903,7 +1886,7 @@ class ModParser {
                     rotation: [0, 0, 0],
                     cubes: [
                         { origin: [-4, 9, -13], size: [8, 7, 7], uv: [0, 22] },
-                        { origin: [-2, 8, -16], size: [4, 3, 3], uv: [30, 22] } // snout
+                        { origin: [-2, 8, -16], size: [4, 3, 3], uv: [30, 22] }
                     ]
                 },
                 {

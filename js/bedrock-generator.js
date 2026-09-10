@@ -124,7 +124,24 @@ class BedrockGenerator {
         // 2. Identify root limbs only (avoids compounding limb rotations that break knees/feet)
         const rootLimbs = this.findRootLimbBones(bones);
 
-        if (rootLimbs.length >= 4) {
+        // Spider multi-leg scuttle detection
+        const spiderLegs = bones.filter(b => /^leg_(?:left|right)_[1-4]$/i.test(b.name));
+        if (spiderLegs.length >= 6) {
+            spiderLegs.forEach(b => {
+                const name = b.name.toLowerCase();
+                const num = parseInt(name.match(/\d/)[0], 10);
+                const isLeft = name.includes('left');
+                const sign = isLeft ? 1 : -1;
+                const alt = (num % 2 === 1) ? 1 : -1;
+                walkBones[b.name] = {
+                    rotation: [
+                        0.0,
+                        `${sign * alt * 20.0} * math.cos(query.anim_time * 50.0)`,
+                        `${alt * 15.0} * math.sin(query.anim_time * 50.0)`
+                    ]
+                };
+            });
+        } else if (rootLimbs.length >= 4) {
             // Quadruped / multi-legged mob: classify spatial quadrants (Front-Left, Front-Right, Back-Left, Back-Right)
             const avgX = rootLimbs.reduce((sum, b) => sum + (b.pivot ? b.pivot[0] : 0), 0) / rootLimbs.length;
             const avgZ = rootLimbs.reduce((sum, b) => sum + (b.pivot ? b.pivot[2] : 0), 0) / rootLimbs.length;
@@ -222,6 +239,67 @@ class BedrockGenerator {
                 rotation: [0.0, 0.0, `${sign}(math.cos(query.anim_time * 45.0) * 35.0)`]
             };
         });
+
+        // Tentacle swaying (Ghast, Squids)
+        const tentacleBones = bones.filter(b => /tentacle/i.test(b.name));
+        if (tentacleBones.length > 0) {
+            tentacleBones.forEach((b, idx) => {
+                const angleOffset = (idx * 0.7).toFixed(2);
+                idleBones[b.name] = {
+                    rotation: [
+                        `math.sin(query.anim_time * 20.0 + ${angleOffset} * 57.3) * 16.0`,
+                        0.0,
+                        `math.cos(query.anim_time * 20.0 + ${angleOffset} * 57.3) * 12.0`
+                    ]
+                };
+                walkBones[b.name] = {
+                    rotation: [
+                        `math.sin(query.anim_time * 35.0 + ${angleOffset} * 57.3) * 28.0`,
+                        0.0,
+                        `math.cos(query.anim_time * 35.0 + ${angleOffset} * 57.3) * 18.0`
+                    ]
+                };
+            });
+        }
+
+        // Blaze floating / orbiting rods
+        const rodBones = bones.filter(b => /rod/i.test(b.name));
+        if (rodBones.length > 0) {
+            rodBones.forEach((b, idx) => {
+                const phase = (idx * 30.0).toFixed(1);
+                idleBones[b.name] = {
+                    position: [
+                        0.0,
+                        `math.sin(query.anim_time * 40.0 + ${phase}) * 2.0`,
+                        0.0
+                    ],
+                    rotation: [
+                        0.0,
+                        `math.sin(query.anim_time * 30.0 + ${phase}) * 15.0`,
+                        0.0
+                    ]
+                };
+            });
+        }
+
+        // Slime / Magma Cube squish and bounce
+        const isSlime = bones.some(b => b.name === 'inner_core');
+        if (isSlime) {
+            idleBones['body'] = {
+                scale: [
+                    '1.0 + (math.sin(query.anim_time * 20.0) * 0.05)',
+                    '1.0 - (math.sin(query.anim_time * 20.0) * 0.08)',
+                    '1.0 + (math.sin(query.anim_time * 20.0) * 0.05)'
+                ]
+            };
+            walkBones['body'] = {
+                scale: [
+                    '1.0 + (math.sin(query.anim_time * 45.0) * 0.2)',
+                    '1.0 - (math.sin(query.anim_time * 45.0) * 0.3)',
+                    '1.0 + (math.sin(query.anim_time * 45.0) * 0.2)'
+                ]
+            };
+        }
 
         // Head tracking for idle (smooth natural clamp with subtle lifelike micro-motion)
         headBones.forEach(bName => {
