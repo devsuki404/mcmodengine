@@ -154,6 +154,41 @@ class ModParser {
             }
         }
 
+        // Fallback icon search in zip root or assets
+        if (!modInfo.customIcon) {
+            const possibleIcons = [
+                `assets/${modInfo.modId}/icon.png`,
+                'assets/icon.png',
+                'icon.png',
+                'pack.png',
+                'logo.png'
+            ];
+            for (const pi of possibleIcons) {
+                if (zip.file(pi)) {
+                    const iconData = await zip.file(pi).async('arraybuffer');
+                    modInfo.customIcon = new Uint8Array(iconData);
+                    break;
+                }
+            }
+        }
+
+        if (modInfo.customIcon && !modInfo.iconUrl) {
+            let binary = '';
+            const bytes = modInfo.customIcon;
+            const len = bytes.byteLength;
+            for (let i = 0; i < len; i++) {
+                binary += String.fromCharCode(bytes[i]);
+            }
+            modInfo.iconUrl = 'data:image/png;base64,' + btoa(binary);
+            modInfo.standaloneTextures.push({
+                name: 'Mod Icon',
+                path: 'icon.png',
+                url: modInfo.iconUrl,
+                data: modInfo.customIcon,
+                cat: 'Mod Icon'
+            });
+        }
+
         // 2. Parse Translations (assets/<modid>/lang/en_us.json)
         onProgress({ phase: 'lang', message: 'Scanning localizations...' });
         for (const path of fileNames) {
@@ -214,6 +249,23 @@ class ModParser {
                 const blob = await entry.async('blob');
                 const url = URL.createObjectURL(blob);
                 modInfo.itemTextures.push({ path, name: basename, url });
+            }
+            // Standalone Textures (e.g. icon.png, banners, logos, ui)
+            else if (/\.(png|jpg|jpeg)$/i.test(lower)) {
+                const blob = await entry.async('blob');
+                const arrayBuffer = await entry.async('arraybuffer');
+                const url = URL.createObjectURL(blob);
+                const isIcon = lower.includes('icon') || basename.toLowerCase() === 'icon.png';
+                modInfo.standaloneTextures.push({
+                    path,
+                    name: basename,
+                    url,
+                    data: new Uint8Array(arrayBuffer),
+                    cat: isIcon ? 'Mod Icon' : 'Standalone'
+                });
+                if (isIcon && !modInfo.iconUrl) {
+                    modInfo.iconUrl = url;
+                }
             }
             // GeckoLib / Bedrock Geo JSON
             else if (/assets\/[^/]+\/geo\/.*\.geo\.json$/i.test(lower) || /assets\/[^/]+\/models\/.*\.geo\.json$/i.test(lower)) {

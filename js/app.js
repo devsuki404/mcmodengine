@@ -636,12 +636,12 @@ function openEntityModal(ent) {
     if (groupAttack) groupAttack.style.display = (arch === 'hostile' || arch === 'neutral') ? 'block' : 'none';
 
     const attackDmgInput = document.getElementById('inputAttackDmg');
-    if (attackDmgInput) attackDmgInput.value = (arch === 'hostile' ? 5 : (arch === 'neutral' ? 4 : 3));
+    if (attackDmgInput) attackDmgInput.value = (ent.attackDamage !== undefined) ? ent.attackDamage : (arch === 'hostile' ? 5 : (arch === 'neutral' ? 4 : 3));
 
-    document.getElementById('inputSpeed').value = (arch === 'hostile' ? '0.28' : '0.25');
-    document.getElementById('inputHealth').value = (arch === 'hostile' ? '30' : (arch === 'neutral' ? '25' : '20'));
-    document.getElementById('inputCollisionW').value = ent.geometry.collision_width || '0.9';
-    document.getElementById('inputCollisionH').value = ent.geometry.collision_height || '1.3';
+    document.getElementById('inputSpeed').value = (ent.walkSpeed !== undefined) ? ent.walkSpeed : (arch === 'hostile' ? '0.28' : '0.25');
+    document.getElementById('inputHealth').value = (ent.health !== undefined) ? ent.health : (arch === 'hostile' ? '30' : (arch === 'neutral' ? '25' : '20'));
+    document.getElementById('inputCollisionW').value = (ent.geometry && ent.geometry.collision_width) ? ent.geometry.collision_width : '0.7';
+    document.getElementById('inputCollisionH').value = (ent.geometry && ent.geometry.collision_height) ? ent.geometry.collision_height : '0.9';
 
     const overlay = document.getElementById('modalOverlay');
     overlay.classList.add('active');
@@ -657,6 +657,49 @@ function openEntityModal(ent) {
 function openStandaloneEntity(ent) {
     selectedEntity = ent;
     openEntityModal(ent);
+}
+
+/**
+ * Export Selected Entities as Multi-Entity Add-on Package
+ */
+async function exportSelectedAddon(type = 'mcaddon') {
+    if (!currentMod || !currentMod.entities || currentMod.entities.length === 0) return;
+
+    const entitiesToExport = currentMod.entities.filter(e => selectedEntityIds.has(e.id));
+    if (entitiesToExport.length === 0) {
+        showToast('Please select at least one entity to export');
+        return;
+    }
+
+    showToast(`Packaging ${entitiesToExport.length} entities into Bedrock Add-on...`);
+
+    const options = {
+        namespace: currentNamespace,
+        packName: currentMod.displayName || 'Converted Addon',
+        description: currentMod.description || `Converted ${entitiesToExport.length} entities from Java mod`
+    };
+
+    try {
+        const pkg = await BedrockGenerator.generateMultiAddonPackage(entitiesToExport, options);
+
+        let blobToDownload, filename;
+        if (type === 'mcaddon') {
+            blobToDownload = pkg.mcaddonBlob;
+            filename = pkg.filenames.mcaddon;
+        } else if (type === 'rp') {
+            blobToDownload = pkg.rpBlob;
+            filename = pkg.filenames.rp;
+        } else {
+            blobToDownload = pkg.bpBlob;
+            filename = pkg.filenames.bp;
+        }
+
+        downloadBlob(blobToDownload, filename);
+        showToast(`Downloaded ${filename} (${entitiesToExport.length} entities)! Ready for Bedrock.`);
+    } catch (err) {
+        console.error(err);
+        alert(`Batch export error: ${err.message}`);
+    }
 }
 
 /**
