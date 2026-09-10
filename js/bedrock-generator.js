@@ -17,6 +17,42 @@ class BedrockGenerator {
     }
 
     /**
+     * Identifies root limb bones (excluding sub-limb child bones to prevent broken/twisted animations).
+     */
+    static findRootLimbBones(bones) {
+        const boneMap = {};
+        for (const b of bones) {
+            boneMap[b.name] = b;
+        }
+
+        const isLimbName = (name) => {
+            return /leg|foot|paw|limb|hoof|claw|thigh/i.test(name) || /^leg\d+/i.test(name);
+        };
+
+        const rootLimbs = [];
+        for (const b of bones) {
+            if (!isLimbName(b.name)) continue;
+
+            // Check if any ancestor is already a limb bone
+            let current = b;
+            let isChildLimb = false;
+            while (current && current.parent) {
+                const parent = boneMap[current.parent];
+                if (parent && isLimbName(parent.name)) {
+                    isChildLimb = true;
+                    break;
+                }
+                current = parent;
+            }
+
+            if (!isChildLimb) {
+                rootLimbs.push(b);
+            }
+        }
+        return rootLimbs;
+    }
+
+    /**
      * Generates intelligent procedural animations (walk & idle) tailored to the model's bones.
      */
     static generateAnimations(entityId, geo) {
@@ -24,39 +60,63 @@ class BedrockGenerator {
         const walkBones = {};
         const idleBones = {};
 
-        // Categorize bones
-        const legBones = [];
+        // 1. Categorize non-limb bones
         const headBones = [];
         const tailBones = [];
         const wingBones = [];
 
+        const boneMap = {};
+        for (const b of bones) boneMap[b.name] = b;
+
         for (const b of bones) {
             const name = b.name.toLowerCase();
-            if (/head|neck/i.test(name)) headBones.push(b.name);
-            else if (/tail/i.test(name)) tailBones.push(b.name);
-            else if (/wing/i.test(name)) wingBones.push(b.name);
-            else if (/leg|foot|paw|limb|hoof|claw/i.test(name) || /leg\d+/i.test(name)) legBones.push(b.name);
+            if (/head|neck/i.test(name)) {
+                // Only root head
+                const parent = b.parent ? boneMap[b.parent] : null;
+                if (!parent || !/head/i.test(parent.name)) headBones.push(b.name);
+            } else if (/tail/i.test(name)) {
+                const parent = b.parent ? boneMap[b.parent] : null;
+                if (!parent || !/tail/i.test(parent.name)) tailBones.push(b.name);
+            } else if (/wing/i.test(name)) {
+                const parent = b.parent ? boneMap[b.parent] : null;
+                if (!parent || !/wing/i.test(parent.name)) wingBones.push(b.name);
+            }
         }
 
-        // Setup walk cycle for legs
-        if (legBones.length >= 4) {
-            // Quadruped / multi-legged mob
-            legBones.forEach((bName, idx) => {
-                const isLeft = /left|^l_|l\d/i.test(bName) || idx % 2 === 0;
-                const isFront = /front|fore/i.test(bName) || idx < 2;
-                // Diagonal trot: left front + right back swing together
-                const sign = (isFront === isLeft) ? '' : '-';
-                walkBones[bName] = {
-                    rotation: [`${sign}Math.cos(query.anim_time * 38.17) * 40.0`, 0, 0]
+        // 2. Identify root limbs only (avoids compounding limb rotations that break knees/feet)
+        const rootLimbs = this.findRootLimbBones(bones);
+
+        if (rootLimbs.length >= 4) {
+            // Quadruped / multi-legged mob: classify spatial quadrants (Front-Left, Front-Right, Back-Left, Back-Right)
+            // In Minecraft coordinate system, Z+ is front/south or forward, X+ is left or right
+            rootLimbs.forEach((b, idx) => {
+                const name = b.name.toLowerCase();
+                const px = b.pivot ? b.pivot[0] : 0;
+                const pz = b.pivot ? b.pivot[2] : 0;
+
+                const isLeft = /left|^l_|_l\b|l\d/i.test(name) || (!/right|^r_|_r\b|r\d/i.test(name) && px > 0);
+                const isFront = /front|fore/i.test(name) || (!/back|rear|hind/i.test(name) && (pz > 0 || idx < 2));
+
+                // Natural diagonal trot gait:
+                // Front-Left & Back-Right swing forward together (+),
+                // Front-Right & Back-Left swing backward together (-).
+                const isPositiveSwing = (isFront && isLeft) || (!isFront && !isLeft);
+                const sign = isPositiveSwing ? '' : '-';
+
+                walkBones[b.name] = {
+                    rotation: [`${sign}(math.cos(query.anim_time * 38.17) * 40.0)`, 0.0, 0.0]
                 };
             });
-        } else if (legBones.length > 0) {
-            // Biped or simple legs
-            legBones.forEach((bName, idx) => {
-                const isLeft = /left|^l_/i.test(bName) || idx % 2 === 0;
+        } else if (rootLimbs.length > 0) {
+            // Biped or dual legs
+            rootLimbs.forEach((b, idx) => {
+                const name = b.name.toLowerCase();
+                const px = b.pivot ? b.pivot[0] : 0;
+                const isLeft = /left|^l_|_l\b/i.test(name) || px > 0 || idx % 2 === 0;
                 const sign = isLeft ? '' : '-';
-                walkBones[bName] = {
-                    rotation: [`${sign}Math.cos(query.anim_time * 38.17) * 40.0`, 0, 0]
+
+                walkBones[b.name] = {
+                    rotation: [`${sign}(math.cos(query.anim_time * 38.17) * 40.0)`, 0.0, 0.0]
                 };
             });
         }
@@ -64,23 +124,23 @@ class BedrockGenerator {
         // Tail wag while walking
         tailBones.forEach(bName => {
             walkBones[bName] = {
-                rotation: [0, `Math.cos(query.anim_time * 38.17) * 18.0`, 0]
+                rotation: [0.0, `(math.cos(query.anim_time * 38.17) * 18.0)`, 0.0]
             };
         });
 
-        // Wings flap if flying/walking
+        // Wings flap
         wingBones.forEach((bName, idx) => {
             const isLeft = /left|^l_/i.test(bName) || idx % 2 === 0;
             const sign = isLeft ? '' : '-';
             walkBones[bName] = {
-                rotation: [0, 0, `${sign}Math.cos(query.anim_time * 45.0) * 35.0`]
+                rotation: [0.0, 0.0, `${sign}(math.cos(query.anim_time * 45.0) * 35.0)`]
             };
         });
 
         // Head tracking for idle
         headBones.forEach(bName => {
             idleBones[bName] = {
-                rotation: ['query.target_x_rotation', 'query.target_y_rotation', 0]
+                rotation: ['query.target_x_rotation', 'query.target_y_rotation', 0.0]
             };
         });
 
@@ -105,7 +165,7 @@ class BedrockGenerator {
      */
     static buildResourcePack(entity, options, rpUuid, rpModuleUuid) {
         const entityId = entity.id;
-        const modId = entity.modid || 'custom';
+        const modId = options.namespace || entity.modid || 'custom';
         const fullId = `${modId}:${entityId}`;
         const geoIdentifier = `geometry.${entityId}`;
 
@@ -203,7 +263,7 @@ class BedrockGenerator {
      */
     static buildBehaviorPack(entity, options, bpUuid, bpModuleUuid, rpUuid) {
         const entityId = entity.id;
-        const modId = entity.modid || 'custom';
+        const modId = options.namespace || entity.modid || 'custom';
         const fullId = `${modId}:${entityId}`;
 
         // Behavior parameters
@@ -424,6 +484,155 @@ class BedrockGenerator {
                 mcaddon: `${entity.id}_bedrock_addon.mcaddon`,
                 rp: `${entity.id}_RP.mcpack`,
                 bp: `${entity.id}_BP.mcpack`
+            }
+        };
+    }
+
+    /**
+     * Packs MULTIPLE entities into a single unified Resource Pack and Behavior Pack (.mcaddon).
+     */
+    static async generateMultiAddonPackage(entities, options = {}) {
+        if (!entities || entities.length === 0) {
+            throw new Error('No entities selected for addon package');
+        }
+        if (typeof JSZip === 'undefined') {
+            throw new Error('JSZip library is required to build Bedrock add-ons');
+        }
+
+        const namespace = (options.namespace || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const packName = options.packName || `${namespace.toUpperCase()} Addon`;
+        const rpUuid = this.generateUUID();
+        const rpModuleUuid = this.generateUUID();
+        const bpUuid = this.generateUUID();
+        const bpModuleUuid = this.generateUUID();
+        const iconData = this.createDefaultPackIcon();
+
+        const rpFiles = {};
+        const bpFiles = {};
+        let combinedRpLang = '';
+        let combinedBpLang = '';
+
+        // Shared render controller
+        const renderController = {
+            format_version: '1.8.0',
+            render_controllers: {
+                'controller.render.default': {
+                    geometry: 'Geometry.default',
+                    materials: [{ '*': 'Material.default' }],
+                    textures: ['Texture.default']
+                }
+            }
+        };
+        rpFiles['render_controllers/default.render_controllers.json'] = JSON.stringify(renderController, null, 2);
+
+        for (const entity of entities) {
+            const entOptions = Object.assign({}, options, { namespace });
+            const entRp = this.buildResourcePack(entity, entOptions, rpUuid, rpModuleUuid);
+            const entBp = this.buildBehaviorPack(entity, entOptions, bpUuid, bpModuleUuid, rpUuid);
+
+            for (const [p, content] of Object.entries(entRp)) {
+                if (p === 'manifest.json' || p === 'texts/en_US.lang') continue;
+                rpFiles[p] = content;
+            }
+            for (const [p, content] of Object.entries(entBp)) {
+                if (p === 'manifest.json' || p === 'texts/en_US.lang') continue;
+                bpFiles[p] = content;
+            }
+
+            combinedRpLang += entRp['texts/en_US.lang'] || '';
+            combinedBpLang += entBp['texts/en_US.lang'] || '';
+        }
+
+        // Unified RP Manifest
+        const rpManifest = {
+            format_version: 2,
+            header: {
+                name: `${packName} RP`,
+                description: `Resource Pack for ${entities.length} entities converted to Bedrock`,
+                uuid: rpUuid,
+                version: [1, 0, 0],
+                min_engine_version: [1, 20, 0]
+            },
+            modules: [
+                {
+                    type: 'resources',
+                    uuid: rpModuleUuid,
+                    version: [1, 0, 0]
+                }
+            ]
+        };
+        rpFiles['manifest.json'] = JSON.stringify(rpManifest, null, 2);
+        rpFiles['texts/en_US.lang'] = combinedRpLang;
+
+        // Unified BP Manifest
+        const bpManifest = {
+            format_version: 2,
+            header: {
+                name: `${packName} BP`,
+                description: `Behavior Pack for ${entities.length} entities converted to Bedrock`,
+                uuid: bpUuid,
+                version: [1, 0, 0],
+                min_engine_version: [1, 20, 0]
+            },
+            modules: [
+                {
+                    type: 'data',
+                    uuid: bpModuleUuid,
+                    version: [1, 0, 0]
+                }
+            ],
+            dependencies: [
+                {
+                    uuid: rpUuid,
+                    version: [1, 0, 0]
+                }
+            ]
+        };
+        bpFiles['manifest.json'] = JSON.stringify(bpManifest, null, 2);
+        bpFiles['texts/en_US.lang'] = combinedBpLang;
+
+        // 1. Build RP Zip
+        const rpZip = new JSZip();
+        for (const [path, content] of Object.entries(rpFiles)) {
+            if (content) rpZip.file(path, content);
+        }
+        rpZip.file('pack_icon.png', iconData);
+
+        // 2. Build BP Zip
+        const bpZip = new JSZip();
+        for (const [path, content] of Object.entries(bpFiles)) {
+            if (content) bpZip.file(path, content);
+        }
+        bpZip.file('pack_icon.png', iconData);
+
+        // 3. Build .mcaddon Zip (Contains RP and BP folders)
+        const mcaddonZip = new JSZip();
+        const rpFolder = mcaddonZip.folder(`${namespace}_RP`);
+        for (const [path, content] of Object.entries(rpFiles)) {
+            if (content) rpFolder.file(path, content);
+        }
+        rpFolder.file('pack_icon.png', iconData);
+
+        const bpFolder = mcaddonZip.folder(`${namespace}_BP`);
+        for (const [path, content] of Object.entries(bpFiles)) {
+            if (content) bpFolder.file(path, content);
+        }
+        bpFolder.file('pack_icon.png', iconData);
+
+        const mcaddonBlob = await mcaddonZip.generateAsync({ type: 'blob' });
+        const rpBlob = await rpZip.generateAsync({ type: 'blob' });
+        const bpBlob = await bpZip.generateAsync({ type: 'blob' });
+
+        return {
+            mcaddonBlob,
+            rpBlob,
+            bpBlob,
+            count: entities.length,
+            namespace,
+            filenames: {
+                mcaddon: `${namespace}_multi_addon.mcaddon`,
+                rp: `${namespace}_RP.mcpack`,
+                bp: `${namespace}_BP.mcpack`
             }
         };
     }

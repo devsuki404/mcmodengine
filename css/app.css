@@ -88,7 +88,42 @@ header {
 .header-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
+}
+
+.namespace-header-box {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    padding: 3px 8px;
+    border-radius: var(--radius-sm);
+}
+
+.namespace-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.namespace-input {
+    border: 1px solid var(--border-color);
+    background: #ffffff;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--primary);
+    width: 85px;
+    outline: none;
+    transition: all 0.15s ease;
+}
+
+.namespace-input:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--primary-light);
 }
 
 /* Buttons */
@@ -317,6 +352,46 @@ header {
     display: block;
 }
 
+/* Entities Toolbar */
+.entities-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--bg-main);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 10px 16px;
+    margin-bottom: 16px;
+    box-shadow: var(--shadow-sm);
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.entities-toolbar-left, .entities-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.select-all-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.select-all-label input[type="checkbox"], .entity-card-select input[type="checkbox"] {
+    width: 17px;
+    height: 17px;
+    accent-color: var(--primary);
+    cursor: pointer;
+}
+
 /* Entity Grid */
 .entity-grid {
     display: grid;
@@ -325,6 +400,7 @@ header {
 }
 
 .entity-card {
+    position: relative;
     background: var(--bg-main);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
@@ -341,21 +417,36 @@ header {
     box-shadow: var(--shadow-md);
 }
 
+.entity-card.selected {
+    border-color: var(--primary);
+    background: #f8faff;
+    box-shadow: 0 0 0 1px var(--primary);
+}
+
+.entity-card-select {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    z-index: 2;
+}
+
 .entity-card-top {
     display: flex;
     align-items: center;
     gap: 12px;
+    padding-right: 24px;
 }
 
 .entity-thumb {
-    width: 54px;
-    height: 54px;
-    background: var(--bg-subtle);
+    width: 60px;
+    height: 60px;
+    background: radial-gradient(circle, #f8fafc 0%, #e2e8f0 100%);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
     object-fit: contain;
     image-rendering: pixelated;
-    padding: 4px;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
+    flex-shrink: 0;
 }
 
 .entity-info {

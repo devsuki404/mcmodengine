@@ -1,6 +1,6 @@
 /**
  * Minimal Interactive 3D Model Viewport
- * Renders Bedrock / Java geometry in 3D with orbit, pan, zoom, wireframe, and animation preview.
+ * Renders Bedrock / Java geometry in 3D with orbit, pan, zoom, texture mapping, wireframe, and animation preview.
  */
 
 class Viewport3D {
@@ -11,11 +11,12 @@ class Viewport3D {
 
         this.model = null;
         this.textureImg = null;
+        this.useTexture = true;
         this.rotX = 0.35;
         this.rotY = -0.65;
         this.panX = 0;
         this.panY = 0;
-        this.zoom = 12;
+        this.zoom = 14;
 
         this.isDragging = false;
         this.dragButton = 0;
@@ -69,7 +70,7 @@ class Viewport3D {
         this.canvas.addEventListener('wheel', e => {
             e.preventDefault();
             const factor = e.deltaY < 0 ? 1.1 : 0.9;
-            this.zoom = Math.max(2, Math.min(60, this.zoom * factor));
+            this.zoom = Math.max(2, Math.min(80, this.zoom * factor));
         }, { passive: false });
 
         this.canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -81,24 +82,32 @@ class Viewport3D {
         this.canvas.height = Math.max(250, rect.height || 400);
     }
 
-    setModel(geo, textureUrl = null) {
+    setModel(geo, textureUrlOrImg = null) {
         this.model = geo;
         this.panX = 0;
         this.panY = 0;
         this.zoom = 14;
 
-        if (textureUrl) {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => { this.textureImg = img; };
-            img.src = textureUrl;
+        if (textureUrlOrImg) {
+            if (typeof textureUrlOrImg === 'string') {
+                const img = new Image();
+                img.crossOrigin = 'anonymous';
+                img.onload = () => { this.textureImg = img; };
+                img.src = textureUrlOrImg;
+            } else if (textureUrlOrImg instanceof Image || textureUrlOrImg instanceof HTMLCanvasElement) {
+                this.textureImg = textureUrlOrImg;
+            }
         } else {
             this.textureImg = null;
         }
     }
 
+    toggleTexture() {
+        this.useTexture = !this.useTexture;
+        return this.useTexture;
+    }
+
     project(x, y, z, cx, cy) {
-        // Center around ground level (y = 0)
         const cosY = Math.cos(this.rotY), sinY = Math.sin(this.rotY);
         const x1 = x * cosY - z * sinY;
         const z1 = x * sinY + z * cosY;
@@ -121,6 +130,96 @@ class Viewport3D {
             this.animationId = requestAnimationFrame(tick);
         };
         this.animationId = requestAnimationFrame(tick);
+    }
+
+    /**
+     * Renders a textured triangle onto canvas using affine transformation.
+     */
+    static drawTexturedTriangle(ctx, img, p0, p1, p2, t0, t1, t2) {
+        const x0 = p0.x, y0 = p0.y;
+        const x1 = p1.x, y1 = p1.y;
+        const x2 = p2.x, y2 = p2.y;
+        const u0 = t0.u, v0 = t0.v;
+        const u1 = t1.u, v1 = t1.v;
+        const u2 = t2.u, v2 = t2.v;
+
+        const denom = u0 * (v1 - v2) - v0 * (u1 - u2) + (u1 * v2 - u2 * v1);
+        if (Math.abs(denom) < 1e-6) return;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.closePath();
+        ctx.clip();
+
+        const m11 = (x0 * (v1 - v2) - v0 * (x1 - x2) + (x1 * v2 - x2 * v1)) / denom;
+        const m12 = (y0 * (v1 - v2) - v0 * (y1 - y2) + (y1 * v2 - y2 * v1)) / denom;
+        const m21 = (u0 * (x1 - x2) - x0 * (u1 - u2) + (u1 * x2 - u2 * x1)) / denom;
+        const m22 = (u0 * (y1 - y2) - y0 * (u1 - u2) + (u1 * y2 - u2 * y1)) / denom;
+        const dx  = (u0 * (v1 * x2 - v2 * x1) - v0 * (u1 * x2 - u2 * x1) + x0 * (u1 * v2 - u2 * v1)) / denom;
+        const dy  = (u0 * (v1 * y2 - v2 * y1) - v0 * (u1 * y2 - u2 * y1) + y0 * (u1 * v2 - u2 * v1)) / denom;
+
+        ctx.transform(m11, m12, m21, m22, dx, dy);
+        ctx.drawImage(img, 0, 0);
+        ctx.restore();
+    }
+
+    /**
+     * Helper to render a quad with texture or color + directional shading.
+     */
+    static drawQuad(ctx, img, useTexture, quad, wireframeOnly = false) {
+        const { pts, uvs, color, brightness, normal } = quad;
+
+        if (!wireframeOnly && useTexture && img && img.complete && img.naturalWidth > 0 && uvs) {
+            // Textured quad: draw as 2 affine triangles
+            ctx.imageSmoothingEnabled = false;
+            this.drawTexturedTriangle(ctx, img, pts[0], pts[1], pts[2], uvs[0], uvs[1], uvs[2]);
+            this.drawTexturedTriangle(ctx, img, pts[0], pts[2], pts[3], uvs[0], uvs[2], uvs[3]);
+
+            // Directional shading overlay
+            if (brightness < 0.98) {
+                ctx.beginPath();
+                ctx.moveTo(pts[0].x, pts[0].y);
+                ctx.lineTo(pts[1].x, pts[1].y);
+                ctx.lineTo(pts[2].x, pts[2].y);
+                ctx.lineTo(pts[3].x, pts[3].y);
+                ctx.closePath();
+                const shadow = Math.min(0.65, (1.0 - brightness) * 0.7);
+                ctx.fillStyle = `rgba(0, 0, 0, ${shadow.toFixed(2)})`;
+                ctx.fill();
+            }
+        } else if (!wireframeOnly) {
+            // Shaded flat face
+            ctx.beginPath();
+            ctx.moveTo(pts[0].x, pts[0].y);
+            ctx.lineTo(pts[1].x, pts[1].y);
+            ctx.lineTo(pts[2].x, pts[2].y);
+            ctx.lineTo(pts[3].x, pts[3].y);
+            ctx.closePath();
+
+            // Apply directional brightness to color
+            ctx.fillStyle = color;
+            ctx.fill();
+
+            if (brightness < 0.98) {
+                const shadow = Math.min(0.6, (1.0 - brightness) * 0.7);
+                ctx.fillStyle = `rgba(0, 0, 0, ${shadow.toFixed(2)})`;
+                ctx.fill();
+            }
+        }
+
+        // Crisp polygon outline
+        ctx.strokeStyle = (useTexture && img && !wireframeOnly) ? 'rgba(0, 0, 0, 0.15)' : color;
+        ctx.lineWidth = wireframeOnly ? 1.5 : 0.75;
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        ctx.lineTo(pts[1].x, pts[1].y);
+        ctx.lineTo(pts[2].x, pts[2].y);
+        ctx.lineTo(pts[3].x, pts[3].y);
+        ctx.closePath();
+        ctx.stroke();
     }
 
     render() {
@@ -167,7 +266,33 @@ class Viewport3D {
 
         if (!this.model || !this.model.bones) return;
 
-        // Collect all faces across all bones
+        // 1. Identify Root Limbs for clean natural walk cycle
+        const boneMap = {};
+        for (const b of this.model.bones) boneMap[b.name] = b;
+
+        const isLimb = (name) => /leg|foot|paw|limb|hoof|claw|thigh/i.test(name) || /^leg\d+/i.test(name);
+        const rootLimbs = [];
+        for (const b of this.model.bones) {
+            if (!isLimb(b.name)) continue;
+            let curr = b;
+            let isChild = false;
+            while (curr && curr.parent) {
+                const p = boneMap[curr.parent];
+                if (p && isLimb(p.name)) {
+                    isChild = true;
+                    break;
+                }
+                curr = p;
+            }
+            if (!isChild) rootLimbs.push(b);
+        }
+
+        // Texture scaling
+        const texW = this.model.texture_width || 64;
+        const texH = this.model.texture_height || 64;
+        const imgScaleX = (this.textureImg && this.textureImg.naturalWidth) ? (this.textureImg.naturalWidth / texW) : 1;
+        const imgScaleY = (this.textureImg && this.textureImg.naturalHeight) ? (this.textureImg.naturalHeight / texH) : 1;
+
         const facesToDraw = [];
         const palette = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#6366f1'];
 
@@ -177,23 +302,31 @@ class Viewport3D {
 
             const boneColor = palette[bIdx % palette.length];
 
-            // Base bone rotation from geometry (degrees to radians)
+            // Base bone rotation (degrees to radians)
             const baseRotX = bone.rotation && bone.rotation[0] ? bone.rotation[0] * Math.PI / 180 : 0;
             const baseRotY = bone.rotation && bone.rotation[1] ? bone.rotation[1] * Math.PI / 180 : 0;
             const baseRotZ = bone.rotation && bone.rotation[2] ? bone.rotation[2] * Math.PI / 180 : 0;
 
-            // Real-time animation calculation if enabled
             let animRotX = 0;
             let animRotY = 0;
+
             if (this.animate) {
                 const bName = bone.name.toLowerCase();
-                if (/leg|paw|foot/i.test(bName)) {
-                    const isLeft = /left|^l_/i.test(bName) || bIdx % 2 === 0;
-                    const sign = isLeft ? 1 : -1;
+                const isRootLimb = rootLimbs.some(rl => rl.name === bone.name);
+
+                if (isRootLimb) {
+                    const px = bone.pivot ? bone.pivot[0] : 0;
+                    const pz = bone.pivot ? bone.pivot[2] : 0;
+                    const isLeft = /left|^l_|_l\b|l\d/i.test(bName) || (!/right|^r_|_r\b|r\d/i.test(bName) && px > 0);
+                    const isFront = /front|fore/i.test(bName) || (!/back|rear|hind/i.test(bName) && (pz > 0 || bIdx < 2));
+
+                    // Quadruped diagonal trot or biped swing
+                    const isPositive = (rootLimbs.length >= 4) ? ((isFront && isLeft) || (!isFront && !isLeft)) : isLeft;
+                    const sign = isPositive ? 1 : -1;
                     animRotX = Math.cos(this.animTime * 3) * 0.45 * sign;
-                } else if (/head/i.test(bName)) {
+                } else if (/head/i.test(bName) && (!bone.parent || !/head/i.test(bone.parent))) {
                     animRotY = Math.sin(this.animTime * 1.5) * 0.2;
-                } else if (/tail/i.test(bName)) {
+                } else if (/tail/i.test(bName) && (!bone.parent || !/tail/i.test(bone.parent))) {
                     animRotY = Math.cos(this.animTime * 3) * 0.3;
                 }
             }
@@ -206,24 +339,22 @@ class Viewport3D {
                 const [ox, oy, oz] = c.origin;
                 const [dx, dy, dz] = c.size;
 
-                // Vertices relative to bone pivot
                 const px = bone.pivot ? bone.pivot[0] : 0;
                 const py = bone.pivot ? bone.pivot[1] : 0;
                 const pz = bone.pivot ? bone.pivot[2] : 0;
 
                 const rawCoords = [
-                    [ox, oy, oz],
-                    [ox + dx, oy, oz],
-                    [ox + dx, oy + dy, oz],
-                    [ox, oy + dy, oz],
-                    [ox, oy, oz + dz],
-                    [ox + dx, oy, oz + dz],
-                    [ox + dx, oy + dy, oz + dz],
-                    [ox, oy + dy, oz + dz]
+                    [ox, oy, oz],             // 0
+                    [ox + dx, oy, oz],        // 1
+                    [ox + dx, oy + dy, oz],   // 2
+                    [ox, oy + dy, oz],        // 3
+                    [ox, oy, oz + dz],        // 4
+                    [ox + dx, oy, oz + dz],   // 5
+                    [ox + dx, oy + dy, oz + dz], // 6
+                    [ox, oy + dy, oz + dz]    // 7
                 ];
 
                 const v = rawCoords.map(([vx, vy, vz]) => {
-                    // Apply bone animation & base rotation around pivot
                     let rx = vx - px;
                     let ry = vy - py;
                     let rz = vz - pz;
@@ -250,51 +381,232 @@ class Viewport3D {
                     return this.project(px + rx, py + ry, pz + rz, cx, cy);
                 });
 
+                // UV calculations (Minecraft standard box unwrapping)
+                const u0 = Array.isArray(c.uv) ? c.uv[0] : 0;
+                const v0 = Array.isArray(c.uv) ? c.uv[1] : 0;
+                const sx = imgScaleX, sy = imgScaleY;
+
+                // Faces with normal vector for lighting
+                // North (Z-), South (Z+), West (X-), East (X+), Up (Y+), Down (Y-)
                 const cubeFaces = [
-                    { verts: [0, 1, 2, 3], normal: 'front' },
-                    { verts: [5, 4, 7, 6], normal: 'back' },
-                    { verts: [4, 0, 3, 7], normal: 'left' },
-                    { verts: [1, 5, 6, 2], normal: 'right' },
-                    { verts: [3, 2, 6, 7], normal: 'top' },
-                    { verts: [4, 5, 1, 0], normal: 'bottom' }
+                    {
+                        verts: [1, 0, 3, 2],
+                        normal: 'north',
+                        brightness: 0.85,
+                        uvs: [
+                            { u: (u0 + dz) * sx, v: (v0 + dz + dy) * sy },
+                            { u: (u0 + dz + dx) * sx, v: (v0 + dz + dy) * sy },
+                            { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy },
+                            { u: (u0 + dz) * sx, v: (v0 + dz) * sy }
+                        ]
+                    },
+                    {
+                        verts: [4, 5, 6, 7],
+                        normal: 'south',
+                        brightness: 0.85,
+                        uvs: [
+                            { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz + dy) * sy },
+                            { u: (u0 + 2 * dz + 2 * dx) * sx, v: (v0 + dz + dy) * sy },
+                            { u: (u0 + 2 * dz + 2 * dx) * sx, v: (v0 + dz) * sy },
+                            { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz) * sy }
+                        ]
+                    },
+                    {
+                        verts: [0, 4, 7, 3],
+                        normal: 'west',
+                        brightness: 0.75,
+                        uvs: [
+                            { u: u0 * sx, v: (v0 + dz + dy) * sy },
+                            { u: (u0 + dz) * sx, v: (v0 + dz + dy) * sy },
+                            { u: (u0 + dz) * sx, v: (v0 + dz) * sy },
+                            { u: u0 * sx, v: (v0 + dz) * sy }
+                        ]
+                    },
+                    {
+                        verts: [5, 1, 2, 6],
+                        normal: 'east',
+                        brightness: 0.75,
+                        uvs: [
+                            { u: (u0 + dz + dx) * sx, v: (v0 + dz + dy) * sy },
+                            { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz + dy) * sy },
+                            { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz) * sy },
+                            { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }
+                        ]
+                    },
+                    {
+                        verts: [3, 2, 6, 7],
+                        normal: 'up',
+                        brightness: 1.0,
+                        uvs: [
+                            { u: (u0 + dz) * sx, v: v0 * sy },
+                            { u: (u0 + dz + dx) * sx, v: v0 * sy },
+                            { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy },
+                            { u: (u0 + dz) * sx, v: (v0 + dz) * sy }
+                        ]
+                    },
+                    {
+                        verts: [4, 5, 1, 0],
+                        normal: 'down',
+                        brightness: 0.60,
+                        uvs: [
+                            { u: (u0 + dz + dx) * sx, v: v0 * sy },
+                            { u: (u0 + dz + 2 * dx) * sx, v: v0 * sy },
+                            { u: (u0 + dz + 2 * dx) * sx, v: (v0 + dz) * sy },
+                            { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }
+                        ]
+                    }
                 ];
 
                 for (const f of cubeFaces) {
                     const depth = (v[f.verts[0]].z + v[f.verts[1]].z + v[f.verts[2]].z + v[f.verts[3]].z) / 4;
                     facesToDraw.push({
-                        v,
-                        indices: f.verts,
+                        pts: [v[f.verts[0]], v[f.verts[1]], v[f.verts[2]], v[f.verts[3]]],
+                        uvs: f.uvs,
                         depth,
-                        color: boneColor
+                        color: boneColor,
+                        brightness: f.brightness,
+                        normal: f.normal
                     });
                 }
             }
         }
 
-        // Sort faces painter's algorithm (back to front)
+        // Painter's algorithm sort (back to front)
         facesToDraw.sort((a, b) => a.depth - b.depth);
 
         for (const face of facesToDraw) {
-            const v = face.v;
-            const idx = face.indices;
-
-            ctx.beginPath();
-            ctx.moveTo(v[idx[0]].x, v[idx[0]].y);
-            ctx.lineTo(v[idx[1]].x, v[idx[1]].y);
-            ctx.lineTo(v[idx[2]].x, v[idx[2]].y);
-            ctx.lineTo(v[idx[3]].x, v[idx[3]].y);
-            ctx.closePath();
-
-            if (!this.wireframeOnly) {
-                // Subtle clean pastel fill
-                ctx.fillStyle = face.color + '44';
-                ctx.fill();
-            }
-
-            ctx.strokeStyle = face.color;
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
+            Viewport3D.drawQuad(ctx, this.textureImg, this.useTexture, face, this.wireframeOnly);
         }
+    }
+
+    /**
+     * Static helper to render an offscreen 3D isometric thumbnail of an entity.
+     */
+    static renderThumbnail(geo, textureImgOrUrl, width = 72, height = 72) {
+        if (!geo || !geo.bones) return null;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = false;
+
+        // Calculate model bounding box to auto-center and auto-scale
+        let minX = Infinity, maxX = -Infinity;
+        let minY = Infinity, maxY = -Infinity;
+        let minZ = Infinity, maxZ = -Infinity;
+
+        for (const b of geo.bones) {
+            if (!b.cubes) continue;
+            for (const c of b.cubes) {
+                const [ox, oy, oz] = c.origin;
+                const [dx, dy, dz] = c.size;
+                minX = Math.min(minX, ox); maxX = Math.max(maxX, ox + dx);
+                minY = Math.min(minY, oy); maxY = Math.max(maxY, oy + dy);
+                minZ = Math.min(minZ, oz); maxZ = Math.max(maxZ, oz + dz);
+            }
+        }
+
+        if (!isFinite(minX)) {
+            minX = -8; maxX = 8; minY = 0; maxY = 16; minZ = -8; maxZ = 8;
+        }
+
+        const midX = (minX + maxX) / 2;
+        const midY = (minY + maxY) / 2;
+        const midZ = (minZ + maxZ) / 2;
+        const maxSpan = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 10);
+
+        const zoom = (width * 0.7) / maxSpan;
+        const rotX = 0.35;
+        const rotY = -0.65;
+
+        const project = (x, y, z) => {
+            const rx = x - midX;
+            const ry = y - midY;
+            const rz = z - midZ;
+
+            const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+            const x1 = rx * cosY - rz * sinY;
+            const z1 = rx * sinY + rz * cosY;
+
+            const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+            const y2 = ry * cosX - z1 * sinX;
+            const z2 = ry * sinX + z1 * cosX;
+
+            return {
+                x: (width / 2) + x1 * zoom,
+                y: (height / 2) - y2 * zoom,
+                z: z2
+            };
+        };
+
+        const texW = geo.texture_width || 64;
+        const texH = geo.texture_height || 64;
+
+        let img = null;
+        if (textureImgOrUrl) {
+            if (textureImgOrUrl instanceof Image || textureImgOrUrl instanceof HTMLCanvasElement) {
+                img = textureImgOrUrl;
+            }
+        }
+
+        const sx = (img && img.naturalWidth) ? (img.naturalWidth / texW) : 1;
+        const sy = (img && img.naturalHeight) ? (img.naturalHeight / texH) : 1;
+
+        const faces = [];
+        const palette = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'];
+
+        geo.bones.forEach((bone, bIdx) => {
+            if (!bone.cubes) return;
+            const color = palette[bIdx % palette.length];
+
+            for (const c of bone.cubes) {
+                const [ox, oy, oz] = c.origin;
+                const [dx, dy, dz] = c.size;
+
+                const v = [
+                    [ox, oy, oz],
+                    [ox + dx, oy, oz],
+                    [ox + dx, oy + dy, oz],
+                    [ox, oy + dy, oz],
+                    [ox, oy, oz + dz],
+                    [ox + dx, oy, oz + dz],
+                    [ox + dx, oy + dy, oz + dz],
+                    [ox, oy + dy, oz + dz]
+                ].map(([x, y, z]) => project(x, y, z));
+
+                const u0 = Array.isArray(c.uv) ? c.uv[0] : 0;
+                const v0 = Array.isArray(c.uv) ? c.uv[1] : 0;
+
+                const cubeFaces = [
+                    { verts: [1, 0, 3, 2], brightness: 0.85, uvs: [{ u: (u0 + dz) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + dz) * sx, v: (v0 + dz) * sy }] },
+                    { verts: [4, 5, 6, 7], brightness: 0.85, uvs: [{ u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + 2 * dz + 2 * dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + 2 * dz + 2 * dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz) * sy }] },
+                    { verts: [0, 4, 7, 3], brightness: 0.75, uvs: [{ u: u0 * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + dz) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + dz) * sx, v: (v0 + dz) * sy }, { u: u0 * sx, v: (v0 + dz) * sy }] },
+                    { verts: [5, 1, 2, 6], brightness: 0.75, uvs: [{ u: (u0 + dz + dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }] },
+                    { verts: [3, 2, 6, 7], brightness: 1.0,  uvs: [{ u: (u0 + dz) * sx, v: v0 * sy }, { u: (u0 + dz + dx) * sx, v: v0 * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + dz) * sx, v: (v0 + dz) * sy }] },
+                    { verts: [4, 5, 1, 0], brightness: 0.60, uvs: [{ u: (u0 + dz + dx) * sx, v: v0 * sy }, { u: (u0 + dz + 2 * dx) * sx, v: v0 * sy }, { u: (u0 + dz + 2 * dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }] }
+                ];
+
+                for (const f of cubeFaces) {
+                    const depth = (v[f.verts[0]].z + v[f.verts[1]].z + v[f.verts[2]].z + v[f.verts[3]].z) / 4;
+                    faces.push({
+                        pts: [v[f.verts[0]], v[f.verts[1]], v[f.verts[2]], v[f.verts[3]]],
+                        uvs: f.uvs,
+                        depth,
+                        color,
+                        brightness: f.brightness
+                    });
+                }
+            }
+        });
+
+        faces.sort((a, b) => a.depth - b.depth);
+
+        for (const face of faces) {
+            this.drawQuad(ctx, img, !!img, face, false);
+        }
+
+        return canvas.toDataURL('image/png');
     }
 }
 

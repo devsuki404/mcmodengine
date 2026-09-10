@@ -1,23 +1,22 @@
 /**
  * Application Controller
- * Handles UI interactions, file drag & drop, tab switching, entity conversion, and export.
+ * Handles UI interactions, file drag & drop, tab switching, entity conversion, 3D thumbnails, and multi-entity export.
  */
 
 let viewport = null;
 let currentMod = null;
 let selectedEntity = null;
+let currentNamespace = 'rpc';
+let selectedEntityIds = new Set();
+let namespaceUserModified = false;
 
 document.addEventListener('DOMContentLoaded', () => {
+    initNamespaceInput();
     initDropzone();
     initTabs();
+    initEntitiesToolbar();
     initModal();
     initCodeEditor();
-
-    // Check if demo mod is requested
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('demo') === 'true') {
-        loadDemoMod();
-    }
 });
 
 /**
@@ -29,6 +28,35 @@ function showToast(msg) {
     toast.textContent = msg;
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 3000);
+}
+
+/**
+ * Project Namespace Handling
+ */
+function initNamespaceInput() {
+    const nsInput = document.getElementById('projectNamespace');
+    if (!nsInput) return;
+
+    nsInput.value = currentNamespace;
+
+    nsInput.addEventListener('input', () => {
+        const raw = nsInput.value.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        currentNamespace = raw || 'custom';
+        namespaceUserModified = true;
+        updateEntityIdentifiers();
+    });
+}
+
+function updateEntityIdentifiers() {
+    if (!currentMod || !currentMod.entities) return;
+    currentMod.entities.forEach(ent => {
+        const el = document.getElementById(`ent-id-${ent.id}`);
+        if (el) el.textContent = `${currentNamespace}:${ent.id}`;
+    });
+    if (selectedEntity) {
+        const titleEl = document.getElementById('modalTitle');
+        if (titleEl) titleEl.textContent = `${selectedEntity.name} (${currentNamespace}:${selectedEntity.id}) - Bedrock Model & Behavior`;
+    }
 }
 
 /**
@@ -65,19 +93,10 @@ function initDropzone() {
             handleUploadedFiles(e.target.files);
         }
     });
-
-    // Demo Mod Button
-    const btnDemo = document.getElementById('btnLoadDemo');
-    if (btnDemo) {
-        btnDemo.addEventListener('click', e => {
-            e.stopPropagation();
-            loadDemoMod();
-        });
-    }
 }
 
 /**
- * Process Uploaded Files (JAR, ZIP, Java, Geo JSON)
+ * Process Uploaded Files (JAR, ZIP, Class, Java, Geo JSON)
  */
 async function handleUploadedFiles(fileList) {
     const file = fileList[0];
@@ -90,6 +109,13 @@ async function handleUploadedFiles(fileList) {
                 const desc = document.querySelector('.dropzone-desc');
                 if (desc) desc.textContent = status.message;
             });
+
+            if (!namespaceUserModified && currentMod.modId) {
+                currentNamespace = currentMod.modId.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                const nsInput = document.getElementById('projectNamespace');
+                if (nsInput) nsInput.value = currentNamespace;
+            }
+
             renderModData();
             showToast(`Loaded mod: ${currentMod.displayName}`);
         } catch (err) {
@@ -104,7 +130,7 @@ async function handleUploadedFiles(fileList) {
             openStandaloneEntity({
                 id: cleanName.toLowerCase(),
                 name: cleanName,
-                modid: 'custom',
+                modid: currentNamespace,
                 geometry: geo,
                 textureUrl: null,
                 textureData: null
@@ -120,7 +146,7 @@ async function handleUploadedFiles(fileList) {
         openStandaloneEntity({
             id: cleanName.toLowerCase(),
             name: cleanName,
-            modid: 'custom',
+            modid: currentNamespace,
             geometry: geo,
             textureUrl: null,
             textureData: null
@@ -133,7 +159,7 @@ async function handleUploadedFiles(fileList) {
             openStandaloneEntity({
                 id: cleanName.toLowerCase(),
                 name: cleanName,
-                modid: 'custom',
+                modid: currentNamespace,
                 geometry: geo,
                 textureUrl: null,
                 textureData: null
@@ -159,64 +185,208 @@ function renderModData() {
     document.getElementById('metaVersion').textContent = `v${currentMod.version || '1.0.0'}`;
     document.getElementById('metaEntityCount').textContent = `${currentMod.entities.length} Entities`;
 
-    // Render Entity Grid
+    // Render Entity Grid & select all by default
+    selectedEntityIds.clear();
+    currentMod.entities.forEach(e => selectedEntityIds.add(e.id));
+
     renderEntitiesTab();
-
-    // Render Textures Grid
     renderTexturesTab();
-
-    // Render Blocks / Items Tab
     renderBlocksTab();
-
-    // Render Raw Files Tab
     renderRawFilesTab();
 
-    // Switch to entities tab
     switchTab('entities');
 }
 
 /**
- * Render Entities Tab
+ * Multi-Select Toolbar & Batch Export Handlers
+ */
+function initEntitiesToolbar() {
+    const cbAll = document.getElementById('cbSelectAll');
+    if (cbAll) {
+        cbAll.addEventListener('change', () => {
+            if (!currentMod || !currentMod.entities) return;
+            if (cbAll.checked) {
+                currentMod.entities.forEach(e => selectedEntityIds.add(e.id));
+            } else {
+                selectedEntityIds.clear();
+            }
+            updateSelectionUI();
+        });
+    }
+
+    const btnAddon = document.getElementById('btnExportSelectedAddon');
+    if (btnAddon) btnAddon.addEventListener('click', () => exportSelectedAddon('mcaddon'));
+
+    const btnRP = document.getElementById('btnExportSelectedRP');
+    if (btnRP) btnRP.addEventListener('click', () => exportSelectedAddon('rp'));
+
+    const btnBP = document.getElementById('btnExportSelectedBP');
+    if (btnBP) btnBP.addEventListener('click', () => exportSelectedAddon('bp'));
+}
+
+function updateSelectionUI() {
+    const total = currentMod && currentMod.entities ? currentMod.entities.length : 0;
+    const count = selectedEntityIds.size;
+
+    const badge = document.getElementById('selectedCountBadge');
+    if (badge) badge.textContent = `${count} / ${total} Selected`;
+
+    const cbAll = document.getElementById('cbSelectAll');
+    if (cbAll) {
+        cbAll.checked = count === total && total > 0;
+        cbAll.indeterminate = count > 0 && count < total;
+    }
+
+    // Update individual cards
+    if (currentMod && currentMod.entities) {
+        currentMod.entities.forEach(e => {
+            const card = document.getElementById(`card-${e.id}`);
+            const cb = card ? card.querySelector('.entity-checkbox') : null;
+            const isSelected = selectedEntityIds.has(e.id);
+            if (card) card.classList.toggle('selected', isSelected);
+            if (cb) cb.checked = isSelected;
+        });
+    }
+}
+
+/**
+ * Render Entities Tab with 3D Isometric Thumbnails & Selection Checkboxes
  */
 function renderEntitiesTab() {
     const grid = document.getElementById('entityGrid');
+    const toolbar = document.getElementById('entitiesToolbar');
     grid.innerHTML = '';
 
     if (!currentMod.entities || currentMod.entities.length === 0) {
+        if (toolbar) toolbar.style.display = 'none';
         grid.innerHTML = '<div class="empty-state"><p>No entity textures or models detected in this archive.</p></div>';
         return;
     }
 
+    if (toolbar) toolbar.style.display = 'flex';
+    updateSelectionUI();
+
     currentMod.entities.forEach(ent => {
+        const isSelected = selectedEntityIds.has(ent.id);
         const card = document.createElement('div');
-        card.className = 'entity-card';
+        card.className = `entity-card ${isSelected ? 'selected' : ''}`;
+        card.id = `card-${ent.id}`;
+
+        // Initial 3D thumbnail render
+        let initialThumb = ent.thumbnailUrl;
+        if (!initialThumb && ent.geometry) {
+            initialThumb = Viewport3D.renderThumbnail(ent.geometry, ent.textureImg, 80, 80);
+            ent.thumbnailUrl = initialThumb;
+        }
+
+        // Asynchronously load texture for high-fidelity textured 3D thumbnail
+        if (!ent.textureImg && ent.textureUrl) {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => {
+                ent.textureImg = img;
+                const newThumb = Viewport3D.renderThumbnail(ent.geometry, img, 80, 80);
+                if (newThumb) {
+                    ent.thumbnailUrl = newThumb;
+                    const thumbImg = document.getElementById(`thumb-${ent.id}`);
+                    if (thumbImg) thumbImg.src = newThumb;
+                }
+            };
+            img.src = ent.textureUrl;
+        }
 
         card.innerHTML = `
+            <div class="entity-card-select">
+                <input type="checkbox" class="entity-checkbox" data-id="${ent.id}" ${isSelected ? 'checked' : ''}>
+            </div>
             <div class="entity-card-top">
-                <img class="entity-thumb" src="${ent.textureUrl || 'data:image/svg+xml;utf8,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"50\" height=\"50\" fill=\"%23cbd5e1\"><rect width=\"50\" height=\"50\"/></svg>'}" alt="${ent.name}">
+                <img class="entity-thumb" id="thumb-${ent.id}" src="${initialThumb || ent.textureUrl || 'data:image/svg+xml;utf8,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"50\" height=\"50\" fill=\"%23cbd5e1\"><rect width=\"50\" height=\"50\"/></svg>'}" alt="${ent.name}">
                 <div class="entity-info">
                     <div class="entity-title">${ent.name}</div>
-                    <div class="entity-id">${ent.modid}:${ent.id}</div>
+                    <div class="entity-id" id="ent-id-${ent.id}">${currentNamespace}:${ent.id}</div>
                     <span class="badge badge-version" style="margin-top: 4px;">${ent.modelSource}</span>
                 </div>
             </div>
             <div class="entity-card-footer">
                 <button class="btn btn-secondary btn-sm btn-inspect" style="flex: 1;">Inspect 3D</button>
-                <button class="btn btn-primary btn-sm btn-quick-convert" style="flex: 1;">Convert to Bedrock</button>
+                <button class="btn btn-primary btn-sm btn-quick-convert" style="flex: 1;">Export .mcaddon</button>
             </div>
         `;
 
-        card.querySelector('.btn-inspect').addEventListener('click', () => {
+        const cb = card.querySelector('.entity-checkbox');
+        cb.addEventListener('click', e => e.stopPropagation());
+        cb.addEventListener('change', () => {
+            if (cb.checked) selectedEntityIds.add(ent.id);
+            else selectedEntityIds.delete(ent.id);
+            updateSelectionUI();
+        });
+
+        // Click card to toggle checkbox (unless clicking inspect or convert)
+        card.addEventListener('click', e => {
+            if (e.target.closest('.btn') || e.target.closest('.entity-checkbox')) return;
+            cb.checked = !cb.checked;
+            if (cb.checked) selectedEntityIds.add(ent.id);
+            else selectedEntityIds.delete(ent.id);
+            updateSelectionUI();
+        });
+
+        card.querySelector('.btn-inspect').addEventListener('click', e => {
+            e.stopPropagation();
             openEntityModal(ent);
         });
 
-        card.querySelector('.btn-quick-convert').addEventListener('click', async () => {
+        card.querySelector('.btn-quick-convert').addEventListener('click', async e => {
+            e.stopPropagation();
             openEntityModal(ent);
             exportCurrentAddon('mcaddon');
         });
 
         grid.appendChild(card);
     });
+}
+
+/**
+ * Batch Export Selected Entities to .mcaddon or .mcpack
+ */
+async function exportSelectedAddon(type = 'mcaddon') {
+    if (!currentMod || !currentMod.entities) return;
+
+    const selectedList = currentMod.entities.filter(e => selectedEntityIds.has(e.id));
+    if (selectedList.length === 0) {
+        alert('Please select at least one entity using the checkboxes!');
+        return;
+    }
+
+    showToast(`Packaging ${selectedList.length} entities into unified Bedrock addon...`);
+
+    const options = {
+        namespace: currentNamespace,
+        packName: `${currentMod.displayName || currentNamespace} Addon`,
+        walkSpeed: 0.25,
+        health: 20
+    };
+
+    try {
+        const pkg = await BedrockGenerator.generateMultiAddonPackage(selectedList, options);
+
+        let blobToDownload, filename;
+        if (type === 'mcaddon') {
+            blobToDownload = pkg.mcaddonBlob;
+            filename = pkg.filenames.mcaddon;
+        } else if (type === 'rp') {
+            blobToDownload = pkg.rpBlob;
+            filename = pkg.filenames.rp;
+        } else {
+            blobToDownload = pkg.bpBlob;
+            filename = pkg.filenames.bp;
+        }
+
+        downloadBlob(blobToDownload, filename);
+        showToast(`Downloaded ${filename} (${selectedList.length} entities included)!`);
+    } catch (err) {
+        console.error(err);
+        alert(`Export error: ${err.message}`);
+    }
 }
 
 /**
@@ -261,16 +431,32 @@ function renderBlocksTab() {
     const container = document.getElementById('blocksContainer');
     container.innerHTML = '';
 
-    const list = [...currentMod.blockModels, ...currentMod.itemModels];
-    if (list.length === 0) {
-        container.innerHTML = '<div class="empty-state"><p>No block or item JSON models found.</p></div>';
+    const count = currentMod.blockModels.length + currentMod.itemModels.length;
+    if (count === 0) {
+        container.innerHTML = '<div class="empty-state"><p>No block or item models found in mod assets.</p></div>';
         return;
     }
 
-    const table = document.createElement('div');
-    table.className = 'code-box';
-    table.innerHTML = list.map(m => `<div>${m.path}</div>`).join('');
-    container.appendChild(table);
+    const list = document.createElement('div');
+    list.style.display = 'grid';
+    list.style.gridTemplateColumns = 'repeat(auto-fill, minmax(220px, 1fr))';
+    list.style.gap = '8px';
+
+    currentMod.blockModels.forEach(m => {
+        const div = document.createElement('div');
+        div.className = 'texture-item';
+        div.innerHTML = `<span style="font-weight: 500;">${m.name}</span><span class="badge badge-loader" style="font-size: 9px;">Block Model</span>`;
+        list.appendChild(div);
+    });
+
+    currentMod.itemModels.forEach(m => {
+        const div = document.createElement('div');
+        div.className = 'texture-item';
+        div.innerHTML = `<span style="font-weight: 500;">${m.name}</span><span class="badge badge-version" style="font-size: 9px;">Item Model</span>`;
+        list.appendChild(div);
+    });
+
+    container.appendChild(list);
 }
 
 /**
@@ -280,13 +466,22 @@ function renderRawFilesTab() {
     const container = document.getElementById('rawFilesContainer');
     container.innerHTML = '';
 
-    if (!currentMod.rawFiles || currentMod.rawFiles.length === 0) {
-        container.innerHTML = '<div class="empty-state"><p>No files indexed.</p></div>';
+    const count = currentMod.rawFiles.length;
+    if (count === 0) {
+        container.innerHTML = '<div class="empty-state"><p>No file tree available.</p></div>';
         return;
     }
 
     const box = document.createElement('div');
-    box.className = 'code-box';
+    box.style.background = 'var(--bg-main)';
+    box.style.border = '1px solid var(--border-color)';
+    box.style.borderRadius = 'var(--radius-md)';
+    box.style.padding = '16px';
+    box.style.fontFamily = 'var(--font-mono)';
+    box.style.fontSize = '12px';
+    box.style.maxHeight = '500px';
+    box.style.overflowY = 'auto';
+
     box.innerHTML = currentMod.rawFiles.slice(0, 500).map(f => `<div>${f.path} <span style="color: var(--text-muted);">(${Math.round(f.size / 1024)} KB)</span></div>`).join('');
     container.appendChild(box);
 }
@@ -341,6 +536,16 @@ function initModal() {
         }
     });
 
+    const btnToggleTex = document.getElementById('btnToggleTexture');
+    if (btnToggleTex) {
+        btnToggleTex.addEventListener('click', function() {
+            if (viewport) {
+                const on = viewport.toggleTexture();
+                this.textContent = on ? 'Textures: ON' : 'Textures: OFF';
+            }
+        });
+    }
+
     document.getElementById('btnToggleWire').addEventListener('click', function() {
         if (viewport) {
             viewport.wireframeOnly = !viewport.wireframeOnly;
@@ -364,7 +569,7 @@ function initModal() {
 
 function openEntityModal(ent) {
     selectedEntity = ent;
-    document.getElementById('modalTitle').textContent = `${ent.name} (${ent.id}) - Bedrock Model & Behavior`;
+    document.getElementById('modalTitle').textContent = `${ent.name} (${currentNamespace}:${ent.id}) - Bedrock Model & Behavior`;
     document.getElementById('inputSpeed').value = '0.25';
     document.getElementById('inputHealth').value = '20';
     document.getElementById('inputCollisionW').value = ent.geometry.collision_width || '0.7';
@@ -376,7 +581,7 @@ function openEntityModal(ent) {
     setTimeout(() => {
         if (viewport) {
             viewport.resize();
-            viewport.setModel(ent.geometry, ent.textureUrl);
+            viewport.setModel(ent.geometry, ent.textureImg || ent.textureUrl);
         }
     }, 50);
 }
@@ -387,13 +592,14 @@ function openStandaloneEntity(ent) {
 }
 
 /**
- * Export Bedrock Addon / Resource Pack / Behavior Pack
+ * Export Bedrock Addon / Resource Pack / Behavior Pack (Single Entity)
  */
 async function exportCurrentAddon(type = 'mcaddon') {
     if (!selectedEntity) return;
 
     showToast('Packaging Bedrock Add-on in memory...');
     const options = {
+        namespace: currentNamespace,
         walkSpeed: parseFloat(document.getElementById('inputSpeed').value) || 0.25,
         health: parseInt(document.getElementById('inputHealth').value) || 20,
         collisionWidth: parseFloat(document.getElementById('inputCollisionW').value) || 0.7,
@@ -450,177 +656,50 @@ function downloadBlob(blob, filename) {
  * Standalone Manual Code Converter Tab
  */
 function initCodeEditor() {
-    const inputArea = document.getElementById('codeEditorInput');
-    const outputArea = document.getElementById('codeEditorOutput');
-    const btnConvert = document.getElementById('btnRunCodeConvert');
+    const inputArea = document.getElementById('codeInput');
+    const outputArea = document.getElementById('codeOutput');
+    const btnConvert = document.getElementById('btnRunConvert');
+    const btnCopy = document.getElementById('btnCopyCode');
+    const btnDownload = document.getElementById('btnDownloadCode');
 
     if (!btnConvert) return;
 
     btnConvert.addEventListener('click', () => {
-        const code = inputArea.value.trim();
-        if (!code) return;
+        const src = inputArea.value.trim();
+        if (!src) {
+            showToast('Please paste Java or Bedrock model code first');
+            return;
+        }
 
         try {
-            if (code.startsWith('{')) {
-                // Bedrock JSON -> Java 1.17+
-                const geo = ModelConverter.parseBedrockOrGecko(code);
-                outputArea.value = ModelConverter.exportJava117(geo);
-                showToast('Converted Bedrock JSON to Java EntityModel!');
+            if (src.startsWith('{')) {
+                // Bedrock to Java
+                const geo = ModelConverter.parseBedrockOrGecko(src);
+                outputArea.value = ModelConverter.exportJava(geo);
+                showToast('Converted Bedrock Geometry to Java Class!');
             } else {
-                // Java -> Bedrock JSON
-                const geo = ModelConverter.parseJava(code);
+                // Java to Bedrock
+                const geo = ModelConverter.parseJava(src, 'converted_model');
                 outputArea.value = ModelConverter.exportBedrock(geo);
-                showToast('Converted Java EntityModel to Bedrock Geometry!');
+                showToast('Converted Java Model to Bedrock Geometry JSON!');
             }
-        } catch (e) {
-            outputArea.value = `// Conversion error:\n${e.message}`;
+        } catch (err) {
+            console.error(err);
+            outputArea.value = `Conversion Error:\n${err.message}`;
         }
     });
-}
 
-/**
- * Load Demo NeoForge Mod (Realistic Animals with Models and Textures)
- */
-function loadDemoMod() {
-    currentMod = {
-        displayName: 'More Animals (NeoForge Demo)',
-        modId: 'moreanimals',
-        version: '1.21.1-1.0.0',
-        loader: 'NeoForge',
-        filesCount: 42,
-        translations: {
-            'entity.moreanimals.lion': 'African Lion',
-            'entity.moreanimals.grizzly_bear': 'Grizzly Bear',
-            'entity.moreanimals.toucan': 'Toco Toucan'
-        },
-        rawFiles: [
-            { path: 'META-INF/neoforge.mods.toml', size: 1240 },
-            { path: 'assets/moreanimals/lang/en_us.json', size: 2840 },
-            { path: 'assets/moreanimals/textures/entity/lion.png', size: 8420 },
-            { path: 'assets/moreanimals/textures/entity/grizzly_bear.png', size: 9120 },
-            { path: 'assets/moreanimals/textures/entity/toucan.png', size: 6240 }
-        ],
-        entityTextures: [
-            { name: 'lion.png', path: 'assets/moreanimals/textures/entity/lion.png', url: createProceduralTexture('#d97706') },
-            { name: 'grizzly_bear.png', path: 'assets/moreanimals/textures/entity/grizzly_bear.png', url: createProceduralTexture('#78350f') },
-            { name: 'toucan.png', path: 'assets/moreanimals/textures/entity/toucan.png', url: createProceduralTexture('#1e293b') }
-        ],
-        blockTextures: [
-            { name: 'hay_bale.png', path: 'assets/moreanimals/textures/block/hay_bale.png', url: createProceduralTexture('#eab308') }
-        ],
-        itemTextures: [
-            { name: 'meat.png', path: 'assets/moreanimals/textures/item/meat.png', url: createProceduralTexture('#ef4444') }
-        ],
-        blockModels: [],
-        itemModels: [],
-        geoModels: [],
-        javaModels: [],
-        entities: []
-    };
+    btnCopy.addEventListener('click', () => {
+        if (!outputArea.value) return;
+        navigator.clipboard.writeText(outputArea.value);
+        showToast('Copied to clipboard!');
+    });
 
-    // Synthesize demo entities with realistic animal skeletons
-    currentMod.entities = [
-        {
-            id: 'lion',
-            name: 'African Lion',
-            modid: 'moreanimals',
-            textureName: 'lion.png',
-            textureUrl: currentMod.entityTextures[0].url,
-            textureData: null,
-            modelSource: 'NeoForge Java Model',
-            geometry: ModParser.createProportionalAnimalModel('lion')
-        },
-        {
-            id: 'grizzly_bear',
-            name: 'Grizzly Bear',
-            modid: 'moreanimals',
-            textureName: 'grizzly_bear.png',
-            textureUrl: currentMod.entityTextures[1].url,
-            textureData: null,
-            modelSource: 'NeoForge Java Model',
-            geometry: ModParser.createProportionalAnimalModel('grizzly_bear')
-        },
-        {
-            id: 'toucan',
-            name: 'Toco Toucan',
-            modid: 'moreanimals',
-            textureName: 'toucan.png',
-            textureUrl: currentMod.entityTextures[2].url,
-            textureData: null,
-            modelSource: 'GeckoLib (.geo.json)',
-            geometry: {
-                identifier: 'geometry.toucan',
-                texture_width: 64,
-                texture_height: 64,
-                visible_bounds_width: 2,
-                visible_bounds_height: 2,
-                visible_bounds_offset: [0, 1, 0],
-                collision_width: 0.4,
-                collision_height: 0.5,
-                bones: [
-                    {
-                        name: 'body',
-                        pivot: [0, 6, 0],
-                        rotation: [0, 0, 0],
-                        cubes: [{ origin: [-2, 4, -3], size: [4, 5, 6], uv: [0, 0] }]
-                    },
-                    {
-                        name: 'head',
-                        parent: 'body',
-                        pivot: [0, 9, -2],
-                        rotation: [0, 0, 0],
-                        cubes: [
-                            { origin: [-1.5, 8, -4], size: [3, 4, 3], uv: [20, 0] },
-                            { origin: [-1, 9, -8], size: [2, 3, 4], uv: [32, 0] } // beak
-                        ]
-                    },
-                    {
-                        name: 'wing_left',
-                        parent: 'body',
-                        pivot: [2, 8, -1],
-                        rotation: [0, 0, 0],
-                        cubes: [{ origin: [2, 5, -2], size: [1, 4, 5], uv: [0, 12] }]
-                    },
-                    {
-                        name: 'wing_right',
-                        parent: 'body',
-                        pivot: [-2, 8, -1],
-                        rotation: [0, 0, 0],
-                        cubes: [{ origin: [-3, 5, -2], size: [1, 4, 5], uv: [12, 12] }]
-                    },
-                    {
-                        name: 'leg_left',
-                        pivot: [1, 4, 0],
-                        rotation: [0, 0, 0],
-                        cubes: [{ origin: [0.5, 0, -0.5], size: [1, 4, 1], uv: [24, 12] }]
-                    },
-                    {
-                        name: 'leg_right',
-                        pivot: [-1, 4, 0],
-                        rotation: [0, 0, 0],
-                        cubes: [{ origin: [-1.5, 0, -0.5], size: [1, 4, 1], uv: [28, 12] }]
-                    }
-                ]
-            }
-        }
-    ];
-
-    renderModData();
-    showToast('Loaded More Animals Demo Mod!');
-}
-
-function createProceduralTexture(hexColor) {
-    const c = document.createElement('canvas');
-    c.width = 64; c.height = 64;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = hexColor;
-    ctx.fillRect(0, 0, 64, 64);
-    // Subtle pixel noise
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
-    for (let x = 0; x < 64; x += 4) {
-        for (let y = 0; y < 64; y += 4) {
-            if ((x + y) % 8 === 0) ctx.fillRect(x, y, 4, 4);
-        }
-    }
-    return c.toDataURL('image/png');
+    btnDownload.addEventListener('click', () => {
+        if (!outputArea.value) return;
+        const isJson = outputArea.value.trim().startsWith('{');
+        const filename = isJson ? 'model.geo.json' : 'ConvertedModel.java';
+        const blob = new Blob([outputArea.value], { type: isJson ? 'application/json' : 'text/plain' });
+        downloadBlob(blob, filename);
+    });
 }

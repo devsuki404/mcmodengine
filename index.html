@@ -19,7 +19,10 @@
             </div>
         </div>
         <div class="header-actions">
-            <button class="btn btn-secondary btn-sm" id="btnLoadDemo">Load Demo Mod</button>
+            <div class="namespace-header-box">
+                <span class="namespace-label">Namespace:</span>
+                <input type="text" id="projectNamespace" class="namespace-input" value="rpc" placeholder="e.g. rpc">
+            </div>
             <a href="https://github.com/JannisX11/blockbench" target="_blank" class="btn btn-secondary btn-sm">Blockbench</a>
             <a href="https://github.com/bridge-core/bridge." target="_blank" class="btn btn-secondary btn-sm">Bridge</a>
         </div>
@@ -71,6 +74,25 @@
 
         <!-- Tab 1: Entities -->
         <div class="tab-pane active" id="tab-entities">
+            <!-- Multi-Select & Batch Export Toolbar -->
+            <div class="entities-toolbar" id="entitiesToolbar" style="display: none;">
+                <div class="entities-toolbar-left">
+                    <label class="select-all-label">
+                        <input type="checkbox" id="cbSelectAll" checked>
+                        <span>Select All</span>
+                    </label>
+                    <span class="badge badge-count" id="selectedCountBadge">0 / 0 Selected</span>
+                </div>
+                <div class="entities-toolbar-right">
+                    <button class="btn btn-success btn-sm" id="btnExportSelectedAddon">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                        Export Selected (.mcaddon)
+                    </button>
+                    <button class="btn btn-secondary btn-sm" id="btnExportSelectedRP">Resource Pack</button>
+                    <button class="btn btn-secondary btn-sm" id="btnExportSelectedBP">Behavior Pack</button>
+                </div>
+            </div>
+
             <div class="entity-grid" id="entityGrid">
                 <div class="empty-state">
                     <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -139,6 +161,7 @@
                 <div class="viewport-canvas-container">
                     <canvas id="viewportCanvas"></canvas>
                     <div class="viewport-controls-overlay">
+                        <button class="btn btn-secondary btn-sm" id="btnToggleTexture">Textures: ON</button>
                         <button class="btn btn-secondary btn-sm" id="btnResetCam">Reset View</button>
                         <button class="btn btn-secondary btn-sm" id="btnToggleWire">Wireframe</button>
                         <button class="btn btn-secondary btn-sm" id="btnToggleAnim">Pause Anim</button>
