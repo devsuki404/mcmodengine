@@ -8,6 +8,9 @@ obj/
 # Temporary / Output files
 *.tmp
 *.log
+*.jar
+*.mcaddon
+*.mcpack
 output_verify.*
 test_converted.*
 
