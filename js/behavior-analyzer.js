@@ -1290,6 +1290,26 @@
                 goals.push(...customGoals);
             }
 
+            // Extract attributes from createAttributes() in Java source (Forge & Fabric)
+            const attributes = {};
+            const attrRegex = /(?:Attributes|EntityAttributes)\.(MOVEMENT_SPEED|MAX_HEALTH|ATTACK_DAMAGE|FOLLOW_RANGE|ATTACK_KNOCKBACK|KNOCKBACK_RESISTANCE|ARMOR|FLYING_SPEED|GENERIC_MOVEMENT_SPEED|GENERIC_MAX_HEALTH|GENERIC_ATTACK_DAMAGE|GENERIC_FOLLOW_RANGE|GENERIC_KNOCKBACK_RESISTANCE|GENERIC_ATTACK_KNOCKBACK|GENERIC_ARMOR|GENERIC_FLYING_SPEED)\s*,\s*([0-9.]+)[fFdD]?/gi;
+            let am;
+            while ((am = attrRegex.exec(cleanCode)) !== null) {
+                const rawName = am[1].toLowerCase();
+                const val = parseFloat(am[2]);
+                if (!isNaN(val)) {
+                    if (rawName.includes('speed') && !rawName.includes('flying')) attributes.speed = val;
+                    else if (rawName.includes('flying')) attributes.flyingSpeed = val;
+                    else if (rawName.includes('health')) attributes.health = val;
+                    else if (rawName.includes('damage')) attributes.attack = val;
+                    else if (rawName.includes('follow')) attributes.followRange = val;
+                    else if (rawName.includes('knockback_res')) attributes.knockbackResistance = val;
+                    else if (rawName.includes('knockback')) attributes.knockback = val;
+                    else if (rawName.includes('armor')) attributes.armor = val;
+                }
+            }
+            goals.attributes = attributes;
+
             return goals;
         }
 
@@ -1558,6 +1578,16 @@
                 return { className: cName, name: mName, desc: mDesc };
             };
 
+            const resolveField = fIdx => {
+                const arr = cp[fIdx];
+                if (!arr || !Array.isArray(arr)) return { className: '', name: '', desc: '' };
+                const cName = resolveClassName(arr[0]);
+                const nat = cp[arr[1]];
+                const fName = nat ? (cp[nat[0]] || '') : '';
+                const fDesc = nat ? (cp[nat[1]] || '') : '';
+                return { className: cName, name: fName, desc: fDesc };
+            };
+
             const accessFlags = view.getUint16(offset); offset += 2;
             const thisClassIdx = view.getUint16(offset); offset += 2;
             const superClassIdx = view.getUint16(offset); offset += 2;
@@ -1565,7 +1595,11 @@
             const superClass = resolveClassName(superClassIdx);
 
             const interfacesCount = view.getUint16(offset); offset += 2;
-            offset += interfacesCount * 2;
+            const interfaces = [];
+            for (let i = 0; i < interfacesCount; i++) {
+                const ifaceIdx = view.getUint16(offset); offset += 2;
+                interfaces.push(resolveClassName(ifaceIdx));
+            }
 
             const skipAttributes = () => {
                 const attrCount = view.getUint16(offset); offset += 2;
@@ -1584,6 +1618,10 @@
 
             const methodsCount = view.getUint16(offset); offset += 2;
             const goals = [];
+            const attributes = {};
+            let dimensions = null;
+            let hasFlyingNav = false;
+            let hasWaterNav = false;
 
             for (let m = 0; m < methodsCount; m++) {
                 offset += 2; // access
@@ -1607,7 +1645,82 @@
                         offset += exCount * 8;
                         skipAttributes();
 
-                        // Scan methods that initialize goals: registerGoals, initGoals, m_8099_, func_184651_r
+                        // 1. Scan methods that initialize entity attributes: createAttributes, createMobAttributes, m_217036_
+                        if (mName === 'createAttributes' || mName === 'createMobAttributes' ||
+                            mName === 'createLivingAttributes' || mName.startsWith('m_217036') ||
+                            mDesc.includes('AttributeSupplier') || mDesc.includes('DefaultAttributeContainer')) {
+                            let currentAttr = '';
+                            for (let pc = 0; pc < code.length; pc++) {
+                                const op = code[pc];
+                                if (op === 0xb2) { // getstatic
+                                    const fIdx = (code[++pc] << 8) | code[++pc];
+                                    const fld = resolveField(fIdx);
+                                    currentAttr = fld.name || '';
+                                } else if (op === 0x14 || op === 0x13) { // ldc2_w or ldc_w
+                                    const cIdx = (code[++pc] << 8) | code[++pc];
+                                    const val = resolveConstantValue(cIdx);
+                                    if (typeof val === 'number') {
+                                        applyAttribute(currentAttr, val);
+                                    }
+                                } else if (op === 0x12) { // ldc
+                                    const cIdx = code[++pc];
+                                    const val = resolveConstantValue(cIdx);
+                                    if (typeof val === 'number') {
+                                        applyAttribute(currentAttr, val);
+                                    }
+                                } else if (op === 0x0e) { // dconst_0
+                                    applyAttribute(currentAttr, 0.0);
+                                } else if (op === 0x0f) { // dconst_1
+                                    applyAttribute(currentAttr, 1.0);
+                                }
+                            }
+                        }
+
+                        // 2. Scan methods for EntityType.Builder.sized(w, h) / m_20699_(FF) or EntityDimensions and Navigation
+                        if (codeLen > 10) {
+                            const numStack = [];
+                            for (let pc = 0; pc < code.length; pc++) {
+                                const op = code[pc];
+                                if (op === 0xbb) { // new
+                                    const cIdx = (code[++pc] << 8) | code[++pc];
+                                    const cName = resolveClassName(cIdx).toLowerCase();
+                                    if (cName.includes('flyingpathnavigation') || cName.includes('flyingmovecontrol')) hasFlyingNav = true;
+                                    else if (cName.includes('waterboundpathnavigation') || cName.includes('waterpathnavigation') || cName.includes('smoothswimmingmovecontrol')) hasWaterNav = true;
+                                } else if (op === 0x12) {
+                                    const cIdx = code[++pc];
+                                    const val = resolveConstantValue(cIdx);
+                                    if (typeof val === 'number') numStack.push(val);
+                                } else if (op === 0x13 || op === 0x14) {
+                                    const cIdx = (code[++pc] << 8) | code[++pc];
+                                    const val = resolveConstantValue(cIdx);
+                                    if (typeof val === 'number') numStack.push(val);
+                                } else if (op === 0xb6 || op === 0xb8 || op === 0xb7) {
+                                    const mIdx = (code[++pc] << 8) | code[++pc];
+                                    const invoked = resolveMethod(mIdx);
+                                    if (invoked) {
+                                        const cLow = (invoked.className || '').toLowerCase();
+                                        if (cLow.includes('flyingpathnavigation') || cLow.includes('flyingmovecontrol')) hasFlyingNav = true;
+                                        else if (cLow.includes('waterboundpathnavigation') || cLow.includes('smoothswimmingmovecontrol')) hasWaterNav = true;
+
+                                        if (invoked.name === 'm_20699_' || invoked.name === 'sized' ||
+                                            (invoked.className.includes('EntityDimensions') && invoked.name === 'fixed')) {
+                                            if (numStack.length >= 2) {
+                                                const h = numStack.pop();
+                                                const w = numStack.pop();
+                                                if (typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0 && w < 20 && h < 20) {
+                                                    dimensions = {
+                                                        width: Math.round(w * 100) / 100,
+                                                        height: Math.round(h * 100) / 100
+                                                    };
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. Scan methods that initialize goals: registerGoals, initGoals, m_8099_, func_184651_r
                         if (mName === 'registerGoals' || mName === 'initGoals' ||
                             mName.startsWith('m_8099') || mName.startsWith('func_184651') ||
                             mDesc.includes('GoalSelector') || codeLen > 20) {
@@ -1620,8 +1733,35 @@
                 }
             }
 
+            function applyAttribute(attrName, numVal) {
+                if (!attrName || typeof numVal !== 'number' || isNaN(numVal)) return;
+                const rounded = Math.round(numVal * 1000) / 1000;
+                if (attrName.includes('f_22276_') || /max_health/i.test(attrName)) {
+                    attributes.health = rounded;
+                } else if (attrName.includes('f_22279_') || /movement_speed/i.test(attrName)) {
+                    attributes.speed = rounded;
+                } else if (attrName.includes('f_22281_') || /attack_damage/i.test(attrName)) {
+                    attributes.attack = rounded;
+                } else if (attrName.includes('f_22277_') || /follow_range/i.test(attrName)) {
+                    attributes.followRange = rounded;
+                } else if (attrName.includes('f_22282_') || /attack_knockback/i.test(attrName)) {
+                    attributes.knockback = rounded;
+                } else if (attrName.includes('f_22278_') || /knockback_resistance/i.test(attrName)) {
+                    attributes.knockbackResistance = rounded;
+                } else if (attrName.includes('f_22280_') || /flying_speed/i.test(attrName)) {
+                    attributes.flyingSpeed = rounded;
+                } else if (attrName.includes('f_22284_') || /armor/i.test(attrName)) {
+                    attributes.armor = rounded;
+                }
+            }
+
             goals.thisClass = thisClass;
             goals.superClass = superClass;
+            goals.interfaces = interfaces;
+            goals.hasFlyingNavigation = hasFlyingNav;
+            goals.hasWaterNavigation = hasWaterNav;
+            goals.attributes = attributes;
+            if (dimensions) goals.dimensions = dimensions;
             return goals;
         }
 
@@ -1788,8 +1928,9 @@
         static getVanillaMobGoals(superClassName) {
             if (!superClassName) return null;
             const simple = superClassName.split('/').pop().split('$').pop().toLowerCase();
+            const simpleClean = simple.replace(/[^a-z0-9]/g, '');
 
-            if (simple.includes('polarbear') || simple.includes('bear')) {
+            if (simple === 'polarbear' || simple === 'polar_bear' || simpleClean === 'polarbear') {
                 return {
                     'minecraft:behavior.float': { priority: 0 },
                     'minecraft:behavior.hurt_by_target': { priority: 1 },
@@ -1806,7 +1947,80 @@
                     }
                 };
             }
-            if (simple.includes('rabbit') || simple.includes('hare')) {
+            if (simple === 'cow' || simple === 'mooshroom') {
+                return {
+                    'minecraft:behavior.float': { priority: 0 },
+                    'minecraft:behavior.panic': { priority: 1, speed_multiplier: 1.25 },
+                    'minecraft:behavior.breed': { priority: 2, speed_multiplier: 1.0 },
+                    'minecraft:behavior.tempt': { priority: 3, speed_multiplier: 1.25, items: ['wheat'] },
+                    'minecraft:behavior.follow_parent': { priority: 4, speed_multiplier: 1.25 },
+                    'minecraft:behavior.random_stroll': { priority: 5, speed_multiplier: 1.0 },
+                    'minecraft:behavior.look_at_player': { priority: 6, target_distance: 6.0 },
+                    'minecraft:behavior.random_look_around': { priority: 7 }
+                };
+            }
+            if (simple === 'sheep') {
+                return {
+                    'minecraft:behavior.float': { priority: 0 },
+                    'minecraft:behavior.panic': { priority: 1, speed_multiplier: 1.25 },
+                    'minecraft:behavior.breed': { priority: 2, speed_multiplier: 1.0 },
+                    'minecraft:behavior.tempt': { priority: 3, speed_multiplier: 1.1, items: ['wheat'] },
+                    'minecraft:behavior.follow_parent': { priority: 4, speed_multiplier: 1.1 },
+                    'minecraft:behavior.eat_block': { priority: 5 },
+                    'minecraft:behavior.random_stroll': { priority: 6, speed_multiplier: 1.0 },
+                    'minecraft:behavior.look_at_player': { priority: 7, target_distance: 6.0 },
+                    'minecraft:behavior.random_look_around': { priority: 8 }
+                };
+            }
+            if (simple === 'pig') {
+                return {
+                    'minecraft:behavior.float': { priority: 0 },
+                    'minecraft:behavior.panic': { priority: 1, speed_multiplier: 1.25 },
+                    'minecraft:behavior.breed': { priority: 2, speed_multiplier: 1.0 },
+                    'minecraft:behavior.tempt': { priority: 3, speed_multiplier: 1.2, items: ['carrot', 'potato', 'beetroot'] },
+                    'minecraft:behavior.follow_parent': { priority: 4, speed_multiplier: 1.1 },
+                    'minecraft:behavior.random_stroll': { priority: 5, speed_multiplier: 1.0 },
+                    'minecraft:behavior.look_at_player': { priority: 6, target_distance: 6.0 },
+                    'minecraft:behavior.random_look_around': { priority: 7 }
+                };
+            }
+            if (simple === 'chicken') {
+                return {
+                    'minecraft:behavior.float': { priority: 0 },
+                    'minecraft:behavior.panic': { priority: 1, speed_multiplier: 1.4 },
+                    'minecraft:behavior.breed': { priority: 2, speed_multiplier: 1.0 },
+                    'minecraft:behavior.tempt': { priority: 3, speed_multiplier: 1.0, items: ['wheat_seeds', 'beetroot_seeds', 'melon_seeds', 'pumpkin_seeds'] },
+                    'minecraft:behavior.follow_parent': { priority: 4, speed_multiplier: 1.1 },
+                    'minecraft:behavior.random_stroll': { priority: 5, speed_multiplier: 1.0 },
+                    'minecraft:behavior.look_at_player': { priority: 6, target_distance: 6.0 },
+                    'minecraft:behavior.random_look_around': { priority: 7 }
+                };
+            }
+            if (simple === 'horse' || simple === 'donkey' || simple === 'mule' || simple === 'camel') {
+                return {
+                    'minecraft:behavior.float': { priority: 0 },
+                    'minecraft:behavior.panic': { priority: 1, speed_multiplier: 1.2 },
+                    'minecraft:behavior.breed': { priority: 2, speed_multiplier: 1.0 },
+                    'minecraft:behavior.tempt': { priority: 3, speed_multiplier: 1.2, items: ['golden_apple', 'enchanted_golden_apple', 'golden_carrot'] },
+                    'minecraft:behavior.follow_parent': { priority: 4, speed_multiplier: 1.0 },
+                    'minecraft:behavior.random_stroll': { priority: 6, speed_multiplier: 0.7 },
+                    'minecraft:behavior.look_at_player': { priority: 7, target_distance: 6.0 },
+                    'minecraft:behavior.random_look_around': { priority: 8 }
+                };
+            }
+            if (simple === 'llama') {
+                return {
+                    'minecraft:behavior.float': { priority: 0 },
+                    'minecraft:behavior.panic': { priority: 1, speed_multiplier: 1.2 },
+                    'minecraft:behavior.breed': { priority: 2, speed_multiplier: 1.0 },
+                    'minecraft:behavior.tempt': { priority: 3, speed_multiplier: 1.25, items: ['hay_block'] },
+                    'minecraft:behavior.follow_parent': { priority: 4, speed_multiplier: 1.0 },
+                    'minecraft:behavior.random_stroll': { priority: 6, speed_multiplier: 0.7 },
+                    'minecraft:behavior.look_at_player': { priority: 7, target_distance: 6.0 },
+                    'minecraft:behavior.random_look_around': { priority: 8 }
+                };
+            }
+            if (simple === 'rabbit') {
                 return {
                     'minecraft:behavior.float': { priority: 0 },
                     'minecraft:behavior.panic': { priority: 1, speed_multiplier: 1.4 },
@@ -1828,7 +2042,7 @@
                     'minecraft:behavior.look_at_player': { priority: 7, target_distance: 8.0 }
                 };
             }
-            if (simple.includes('goat')) {
+            if (simple === 'goat') {
                 return {
                     'minecraft:behavior.float': { priority: 0 },
                     'minecraft:behavior.ram_attack': { priority: 1, ram_speed: 1.5 },
@@ -1841,7 +2055,7 @@
                     'minecraft:behavior.random_look_around': { priority: 8 }
                 };
             }
-            if (simple.includes('ocelot') || simple.includes('lynx')) {
+            if (simple === 'ocelot') {
                 return {
                     'minecraft:behavior.float': { priority: 0 },
                     'minecraft:behavior.avoid_mob_type': {
@@ -1857,7 +2071,7 @@
                     'minecraft:behavior.look_at_player': { priority: 6, target_distance: 10.0 }
                 };
             }
-            if (simple.includes('dolphin')) {
+            if (simple === 'dolphin') {
                 return {
                     'minecraft:behavior.random_swim': { priority: 0, speed_multiplier: 1.0, interval: 40 },
                     'minecraft:behavior.follow_mob': { priority: 1, speed_multiplier: 1.2, stop_distance: 3.0, search_range: 16.0 },
@@ -1865,7 +2079,7 @@
                     'minecraft:behavior.panic': { priority: 1, speed_multiplier: 1.4 }
                 };
             }
-            if (simple.includes('fish') || simple.includes('salmon') || simple.includes('cod')) {
+            if (simple === 'abstractfish' || simple === 'abstractschoolingfish' || simple === 'wateranimal' || simple === 'watermob') {
                 return {
                     'minecraft:behavior.random_swim': { priority: 1, speed_multiplier: 1.0, interval: 40 },
                     'minecraft:behavior.avoid_mob_type': {
@@ -1936,6 +2150,49 @@
                     'minecraft:behavior.follow_parent': { priority: 5, speed_multiplier: 1.2 },
                     'minecraft:behavior.random_stroll': { priority: 6, speed_multiplier: 1.0 },
                     'minecraft:behavior.look_at_player': { priority: 7, target_distance: 8.0 }
+                };
+            }
+            if (simple === 'animal' || simple === 'ageablemob' || simple === 'pathfindermob') {
+                return {
+                    'minecraft:behavior.float': { priority: 0 },
+                    'minecraft:behavior.panic': { priority: 1, speed_multiplier: 1.25 },
+                    'minecraft:behavior.breed': { priority: 2, speed_multiplier: 1.0 },
+                    'minecraft:behavior.tempt': { priority: 3, speed_multiplier: 1.1, items: ['wheat', 'carrot', 'seeds', 'apple'] },
+                    'minecraft:behavior.follow_parent': { priority: 4, speed_multiplier: 1.1 },
+                    'minecraft:behavior.random_stroll': { priority: 5, speed_multiplier: 1.0 },
+                    'minecraft:behavior.look_at_player': { priority: 6, target_distance: 8.0 },
+                    'minecraft:behavior.random_look_around': { priority: 7 }
+                };
+            }
+            if (simple.includes('flying') || simple.includes('bird')) {
+                return {
+                    'minecraft:behavior.random_hover': { priority: 3, speed_multiplier: 1.0 },
+                    'minecraft:behavior.look_at_player': { priority: 5, target_distance: 8.0 },
+                    'minecraft:behavior.random_look_around': { priority: 6 },
+                    'minecraft:behavior.hurt_by_target': { priority: 1 }
+                };
+            }
+            if (simple.includes('wateranimal')) {
+                return {
+                    'minecraft:behavior.random_swim': { priority: 1, speed_multiplier: 1.0, interval: 40 },
+                    'minecraft:behavior.panic': { priority: 2, speed_multiplier: 1.2 },
+                    'minecraft:behavior.look_at_player': { priority: 5, target_distance: 6.0 },
+                    'minecraft:behavior.random_look_around': { priority: 6 }
+                };
+            }
+            if (simple === 'monster' || simple.includes('hostile')) {
+                return {
+                    'minecraft:behavior.float': { priority: 0 },
+                    'minecraft:behavior.hurt_by_target': { priority: 1 },
+                    'minecraft:behavior.melee_attack': { priority: 2, speed_multiplier: 1.2, track_target: true },
+                    'minecraft:behavior.random_stroll': { priority: 5, speed_multiplier: 1.0 },
+                    'minecraft:behavior.look_at_player': { priority: 6, target_distance: 8.0 },
+                    'minecraft:behavior.random_look_around': { priority: 7 },
+                    'minecraft:behavior.nearest_attackable_target': {
+                        priority: 2,
+                        entity_types: [{ filters: { test: 'is_family', subject: 'other', value: 'player' } }],
+                        must_see: true
+                    }
                 };
             }
             return null;
@@ -2058,5 +2315,9 @@
     // Export to global scope
     global.BehaviorAnalyzer = BehaviorAnalyzer;
     global.GoalRegistry = GoalRegistry;
+
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = BehaviorAnalyzer;
+    }
 
 })(typeof window !== 'undefined' ? window : this);

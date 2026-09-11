@@ -311,6 +311,7 @@ class ModelConverter {
      * Calculates visible bounds and estimated mob dimensions from cubes.
      */
     static calculateBounds(geo) {
+        if (!geo) return;
         let minX = Infinity, maxX = -Infinity;
         let minY = Infinity, maxY = -Infinity;
         let minZ = Infinity, maxZ = -Infinity;
@@ -398,6 +399,7 @@ class ModelConverter {
      * Exports internal geometry object to standard Minecraft Bedrock geometry JSON (1.12.0 format).
      */
     static exportBedrock(geo) {
+        if (!geo) return '{}';
         this.calculateBounds(geo);
         const model = {
             format_version: '1.12.0',
@@ -414,21 +416,29 @@ class ModelConverter {
                     bones: (geo.bones || []).map(b => {
                         const bo = {
                             name: b.name,
-                            pivot: b.pivot.map(n => ModelConverter.roundVal(n))
+                            pivot: (Array.isArray(b.pivot) ? b.pivot : [0, 0, 0]).map(n => ModelConverter.roundVal(n))
                         };
                         if (b.parent) bo.parent = b.parent;
+                        if (b.binding) bo.binding = b.binding;
                         if (b.rotation && (b.rotation[0] || b.rotation[1] || b.rotation[2])) {
-                            bo.rotation = b.rotation.map(n => ModelConverter.roundVal(n));
+                            bo.rotation = (Array.isArray(b.rotation) ? b.rotation : [0, 0, 0]).map(n => ModelConverter.roundVal(n));
                         }
                         if (b.cubes && b.cubes.length) {
                             bo.cubes = b.cubes.map(c => {
                                 const cube = {
-                                    origin: c.origin.map(n => ModelConverter.roundVal(n)),
-                                    size: c.size.map(n => ModelConverter.roundVal(n)),
-                                    uv: c.uv.map(n => ModelConverter.roundVal(n))
+                                    origin: (Array.isArray(c.origin) ? c.origin : [0, 0, 0]).map(n => ModelConverter.roundVal(n)),
+                                    size: (Array.isArray(c.size) ? c.size : [1, 1, 1]).map(n => ModelConverter.roundVal(n))
                                 };
+                                if (Array.isArray(c.uv)) {
+                                    cube.uv = c.uv.map(n => ModelConverter.roundVal(n));
+                                } else if (c.uv && typeof c.uv === 'object') {
+                                    cube.uv = c.uv;
+                                } else {
+                                    cube.uv = [0, 0];
+                                }
                                 if (c.inflate) cube.inflate = ModelConverter.roundVal(c.inflate);
                                 if (c.mirror) cube.mirror = true;
+                                if (c.material_instance) cube.material_instance = c.material_instance;
                                 return cube;
                             });
                         }
@@ -438,6 +448,13 @@ class ModelConverter {
             ]
         };
         return JSON.stringify(model, null, 2);
+    }
+
+    /**
+     * Compatibility alias for exportJava117.
+     */
+    static exportJava(geo, classNameFallback = 'CustomModel') {
+        return this.exportJava117(geo, classNameFallback);
     }
 
     /**
@@ -501,7 +518,8 @@ class ModelConverter {
                 const cx = this.roundVal(c.origin[0] - b.pivot[0]);
                 const cy = this.roundVal(b.pivot[1] - c.origin[1] - c.size[1]);
                 const cz = this.roundVal(c.origin[2] - b.pivot[2]);
-                code += `\n\t\t\t.texOffs(${c.uv[0]}, ${c.uv[1]})`;
+                const uvArr = Array.isArray(c.uv) ? c.uv : [0, 0];
+                code += `\n\t\t\t.texOffs(${uvArr[0]}, ${uvArr[1]})`;
                 if (c.mirror) code += `.mirror()`;
                 code += `.addBox(${cx}F, ${cy}F, ${cz}F, ${c.size[0]}F, ${c.size[1]}F, ${c.size[2]}F, new CubeDeformation(${c.inflate || 0}F))`;
                 if (c.mirror) code += `.mirror(false)`;
@@ -805,7 +823,7 @@ class ModelConverter {
                         const nat = cp[arr[1]];
                         fName = nat ? (cp[nat[0]] || '') : '';
                     }
-                    if (fName === 'NONE' || fName === 'ZERO' || fName === 'field_27734') {
+                    if (fName === 'NONE' || fName === 'ZERO' || fName === 'field_27734' || fName === 'f_171404_' || cName.includes('PartPose')) {
                         stack.push({ pivot: [0, 0, 0], rotation: [0, 0, 0] });
                     } else {
                         stack.push({ type: 'STATIC_FIELD', class: cName, field: fName });
@@ -864,21 +882,27 @@ class ModelConverter {
                         const v = toInt(stack.pop());
                         const u = toInt(stack.pop());
                         const builder = stack.pop();
-                        if (builder) {
+                        if (builder && typeof builder === 'object') {
                             builder.uv = [u, v];
+                            stack.push(builder);
+                        } else {
                             stack.push(builder);
                         }
                     } else if (name === 'm_171480_' || ((name === 'mirror' || name === 'mirrored' || name === 'method_32086') && !m.desc.includes('Z'))) {
                         const builder = stack.pop();
-                        if (builder) {
+                        if (builder && typeof builder === 'object') {
                             builder.mirror = true;
+                            stack.push(builder);
+                        } else {
                             stack.push(builder);
                         }
                     } else if (name === 'm_171555_' || ((name === 'mirror' || name === 'mirrored' || name === 'method_32086') && m.desc.includes('Z'))) {
                         const val = toInt(stack.pop());
                         const builder = stack.pop();
-                        if (builder) {
+                        if (builder && typeof builder === 'object') {
                             builder.mirror = val !== 0;
+                            stack.push(builder);
+                        } else {
                             stack.push(builder);
                         }
                     } else if (name === '<init>' && (m.className.includes('CubeDeformation') || m.className.includes('Dilation') || m.className.includes('class_5605'))) {
@@ -890,7 +914,7 @@ class ModelConverter {
                     } else if (name === '<init>' && (m.className.includes('MeshDefinition') || m.className.includes('ModelData') || m.className.includes('class_5609'))) {
                         stack.pop(); // pop uninitialized MeshDefinition/ModelData
                         stack.push({ type: 'MeshDefinition' });
-                    } else if (name === 'm_171488_' || name === 'addBox' || name === 'cuboid' || name === 'method_32088' || name === 'method_32089') {
+                    } else if (name === 'm_171488_' || name === 'm_171481_' || name.startsWith('m_17148') || name.startsWith('m_171512') || name.startsWith('m_171504') || name === 'addBox' || name === 'cuboid' || name === 'method_32088' || name === 'method_32089') {
                         if (m.desc.includes('FF)L')) {
                             stack.pop(); // vScale
                             stack.pop(); // uScale
@@ -921,9 +945,9 @@ class ModelConverter {
                             builder.cubes.push({
                                 origin: [x, y, z],
                                 size: [dx, dy, dz],
-                                uv: [builder.uv[0], builder.uv[1]],
+                                uv: (builder.uv && builder.uv.length >= 2) ? [builder.uv[0], builder.uv[1]] : [0, 0],
                                 inflate: inflate,
-                                mirror: mirrorOverride !== null ? mirrorOverride : builder.mirror
+                                mirror: mirrorOverride !== null ? mirrorOverride : (builder.mirror || false)
                             });
                             stack.push(builder);
                         }
@@ -946,7 +970,9 @@ class ModelConverter {
                         const rx = toFloat(stack.pop());
                         stack.push({ pivot: [0, 0, 0], rotation: [rx, ry, rz] });
                     } else if (name === 'm_171599_' || name === 'addOrReplaceChild' || name === 'addChild' || name === 'method_32098' || name === 'method_32099') {
-                        const pose = stack.pop() || { pivot: [0, 0, 0], rotation: [0, 0, 0] };
+                        const rawPose = stack.pop();
+                        const pose = (rawPose && Array.isArray(rawPose.pivot)) ? rawPose : { pivot: [0, 0, 0], rotation: [0, 0, 0] };
+                        if (!Array.isArray(pose.rotation)) pose.rotation = [0, 0, 0];
                         const builder = stack.pop() || { cubes: [] };
                         const childName = stack.pop() || 'part';
                         const parentDef = stack.pop();
@@ -1274,6 +1300,166 @@ class ModelConverter {
         }
 
         return null;
+    }
+
+    /**
+     * Parses a Minecraft Java Edition 3D block or item JSON model containing "elements".
+     * Converts to Bedrock 1.12.0 format geometry with per-face UV, bone rotations, and texture mapping.
+     */
+    static parseMinecraftJsonModel(jsonInput, fallbackName = 'item') {
+        let jsonObj = jsonInput;
+        if (typeof jsonInput === 'string') {
+            try {
+                jsonObj = JSON.parse(jsonInput);
+            } catch (e) {
+                return null;
+            }
+        }
+
+        if (!jsonObj || typeof jsonObj !== 'object') return null;
+
+        const cleanId = fallbackName.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const elements = jsonObj.elements;
+        if (!Array.isArray(elements) || elements.length === 0) {
+            return null;
+        }
+
+        // Texture width / height
+        let texWidth = 16;
+        let texHeight = 16;
+        if (jsonObj.texture_size && Array.isArray(jsonObj.texture_size)) {
+            texWidth = jsonObj.texture_size[0] || 16;
+            texHeight = jsonObj.texture_size[1] || 16;
+        }
+
+        const geo = {
+            format_version: '1.12.0',
+            identifier: 'geometry.' + cleanId,
+            texture_width: texWidth,
+            texture_height: texHeight,
+            visible_bounds_width: 2,
+            visible_bounds_height: 2,
+            visible_bounds_offset: [0, 0.5, 0],
+            textures: jsonObj.textures || {},
+            bones: []
+        };
+
+        const rootBone = {
+            name: 'root',
+            pivot: [0, 0, 0],
+            cubes: []
+        };
+        geo.bones.push(rootBone);
+
+        elements.forEach((elem, idx) => {
+            if (!elem.from || !elem.to) return;
+
+            // Java block coordinate bounds: [0..16] centered at 8
+            // Bedrock attachable / item coordinate bounds: centered at 0
+            const fromX = Number(elem.from[0]) || 0;
+            const fromY = Number(elem.from[1]) || 0;
+            const fromZ = Number(elem.from[2]) || 0;
+
+            const toX = Number(elem.to[0]) || 0;
+            const toY = Number(elem.to[1]) || 0;
+            const toZ = Number(elem.to[2]) || 0;
+
+            const minX = Math.min(fromX, toX);
+            const minY = Math.min(fromY, toY);
+            const minZ = Math.min(fromZ, toZ);
+
+            const sizeX = Math.abs(toX - fromX);
+            const sizeY = Math.abs(toY - fromY);
+            const sizeZ = Math.abs(toZ - fromZ);
+
+            // Bedrock center shift: [-8, 0, -8]
+            const origin = [
+                this.roundVal(minX - 8),
+                this.roundVal(minY),
+                this.roundVal(minZ - 8)
+            ];
+            const size = [
+                this.roundVal(sizeX),
+                this.roundVal(sizeY),
+                this.roundVal(sizeZ)
+            ];
+
+            // Build per-face UV
+            let uvObj = null;
+            if (elem.faces && typeof elem.faces === 'object') {
+                uvObj = {};
+                const faceNames = ['north', 'south', 'east', 'west', 'up', 'down'];
+                for (const face of faceNames) {
+                    const fData = elem.faces[face];
+                    if (fData && Array.isArray(fData.uv) && fData.uv.length >= 4) {
+                        const u1 = Number(fData.uv[0]);
+                        const v1 = Number(fData.uv[1]);
+                        const u2 = Number(fData.uv[2]);
+                        const v2 = Number(fData.uv[3]);
+                        uvObj[face] = {
+                            uv: [this.roundVal(u1), this.roundVal(v1)],
+                            uv_size: [this.roundVal(u2 - u1), this.roundVal(v2 - v1)]
+                        };
+                        if (fData.texture) {
+                            uvObj[face].texture = fData.texture;
+                        }
+                    } else {
+                        // Default fallback UV
+                        uvObj[face] = {
+                            uv: [0, 0],
+                            uv_size: [this.roundVal(sizeX), this.roundVal(sizeY)]
+                        };
+                    }
+                }
+            }
+
+            const cube = {
+                origin,
+                size
+            };
+            if (uvObj) {
+                cube.uv = uvObj;
+            } else {
+                cube.uv = [0, 0];
+            }
+
+            // Handle element rotation
+            if (elem.rotation && elem.rotation.axis && typeof elem.rotation.angle === 'number' && elem.rotation.angle !== 0) {
+                const rot = elem.rotation;
+                const ox = (Array.isArray(rot.origin) ? Number(rot.origin[0]) : 8) - 8;
+                const oy = Array.isArray(rot.origin) ? Number(rot.origin[1]) : 8;
+                const oz = (Array.isArray(rot.origin) ? Number(rot.origin[2]) : 8) - 8;
+                const angle = Number(rot.angle) || 0;
+
+                const axis = String(rot.axis).toLowerCase();
+                const boneRot = [
+                    axis === 'x' ? -angle : 0,
+                    axis === 'y' ? -angle : 0,
+                    axis === 'z' ? angle : 0
+                ];
+
+                const rotBone = {
+                    name: `element_${idx}`,
+                    parent: 'root',
+                    pivot: [this.roundVal(ox), this.roundVal(oy), this.roundVal(oz)],
+                    rotation: boneRot,
+                    cubes: [cube]
+                };
+                geo.bones.push(rotBone);
+            } else {
+                rootBone.cubes.push(cube);
+            }
+        });
+
+        // Clean up empty root bone ONLY if children don't reference it as parent
+        if (rootBone.cubes.length === 0 && geo.bones.length > 1) {
+            const hasChildrenReferencingRoot = geo.bones.some(b => b.parent === 'root');
+            if (!hasChildrenReferencingRoot) {
+                geo.bones.shift();
+            }
+        }
+
+        return geo;
     }
 }
 

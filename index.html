@@ -58,6 +58,8 @@
                         <span class="badge badge-loader" id="metaLoader">Fabric</span>
                         <span class="badge badge-version" id="metaVersion">v1.0.0</span>
                         <span class="badge badge-count" id="metaEntityCount">0 Entities</span>
+                        <span class="badge badge-loader" id="metaItemCount" style="display: none;">0 Items</span>
+                        <span class="badge badge-version" id="metaBlockCount" style="display: none;">0 Blocks</span>
                     </div>
                 </div>
             </div>
@@ -67,7 +69,7 @@
         <div class="tabs-nav">
             <button class="tab-btn active" data-tab="entities">Entities</button>
             <button class="tab-btn" data-tab="textures">Textures</button>
-            <button class="tab-btn" data-tab="blocks">Blocks & Items</button>
+            <button class="tab-btn" data-tab="blocks">Items & Blocks</button>
             <button class="tab-btn" data-tab="raw">Raw Files</button>
             <button class="tab-btn" data-tab="code">Raw Code Converter</button>
         </div>
@@ -114,12 +116,102 @@
             </div>
         </div>
 
-        <!-- Tab 3: Blocks & Items -->
+        <!-- Tab 3: Items & Blocks -->
         <div class="tab-pane" id="tab-blocks">
-            <div id="blocksContainer">
-                <div class="empty-state">
-                    <p>No block or item models loaded yet.</p>
+            <!-- Section 1: Items -->
+            <div style="margin-bottom: 24px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                    <h3 style="font-size: 15px; font-weight: 600; margin: 0; color: var(--text-main); display: flex; align-items: center; gap: 8px;">
+                        <span>Converted Items</span>
+                        <span class="badge badge-loader" id="itemsSectionBadge" style="display: none;">0 Items</span>
+                    </h3>
                 </div>
+
+                <!-- Items Toolbar -->
+                <div class="entities-toolbar" id="itemsToolbar" style="display: none; margin-bottom: 16px;">
+                    <div class="entities-toolbar-left">
+                        <label class="select-all-label">
+                            <input type="checkbox" id="cbSelectAllItems" checked>
+                            <span>Select All Items</span>
+                        </label>
+                        <span class="badge badge-count" id="selectedItemsCountBadge">0 / 0 Selected</span>
+                    </div>
+                    <div class="entities-toolbar-right" style="gap: 8px; flex-wrap: wrap;">
+                        <input type="text" id="itemSearchInput" class="form-input" placeholder="Search items..." style="width: 160px; padding: 4px 10px; font-size: 12px;">
+                        <select id="itemCategoryFilter" class="form-input" style="width: auto; padding: 4px 10px; font-size: 12px;">
+                            <option value="all">All Types</option>
+                            <option value="Food">Food</option>
+                            <option value="Weapon">Weapons</option>
+                            <option value="Tool">Tools</option>
+                            <option value="Armor">Armor</option>
+                            <option value="Egg">Eggs (Throwable)</option>
+                            <option value="Drink">Drinks</option>
+                            <option value="Bucket">Buckets</option>
+                            <option value="3D Item">3D Items</option>
+                            <option value="Spawn Egg">Spawn Eggs</option>
+                            <option value="Item">Other Items</option>
+                        </select>
+                        <button class="btn btn-success btn-sm" id="btnExportSelectedItemsAddon">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                            Export Items (.mcaddon)
+                        </button>
+                        <button class="btn btn-secondary btn-sm" id="btnExportSelectedItemsRP">Resource Pack</button>
+                        <button class="btn btn-secondary btn-sm" id="btnExportSelectedItemsBP">Behavior Pack</button>
+                    </div>
+                </div>
+
+                <div class="entity-grid" id="itemsGrid">
+                    <div class="empty-state">
+                        <p>No converted items loaded yet. Drop a mod archive above.</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 2: Blocks -->
+            <div id="blocksSection" style="margin-top: 32px; display: none;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                    <h3 style="font-size: 15px; font-weight: 600; margin: 0; color: var(--text-main); display: flex; align-items: center; gap: 8px;">
+                        <span>Converted Blocks</span>
+                        <span class="badge badge-version" id="blocksSectionBadge">0 Blocks</span>
+                    </h3>
+                </div>
+
+                <!-- Blocks Toolbar -->
+                <div class="entities-toolbar" id="blocksToolbar" style="margin-bottom: 16px;">
+                    <div class="entities-toolbar-left">
+                        <label class="select-all-label">
+                            <input type="checkbox" id="cbSelectAllBlocks" checked>
+                            <span>Select All Blocks</span>
+                        </label>
+                        <span class="badge badge-count" id="selectedBlocksCountBadge">0 / 0 Selected</span>
+                    </div>
+                    <div class="entities-toolbar-right" style="gap: 8px; flex-wrap: wrap;">
+                        <input type="text" id="blockSearchInput" class="form-input" placeholder="Search blocks..." style="width: 160px; padding: 4px 10px; font-size: 12px;">
+                        <select id="blockTypeFilter" class="form-input" style="width: auto; padding: 4px 10px; font-size: 12px;">
+                            <option value="all">All Blocks</option>
+                            <option value="3D">3D Models Only</option>
+                            <option value="cube">Standard Blocks</option>
+                        </select>
+                        <button class="btn btn-success btn-sm" id="btnExportSelectedBlocksAddon">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                            Export Blocks (.mcaddon)
+                        </button>
+                        <button class="btn btn-secondary btn-sm" id="btnExportSelectedBlocksRP">Resource Pack</button>
+                        <button class="btn btn-secondary btn-sm" id="btnExportSelectedBlocksBP">Behavior Pack</button>
+                    </div>
+                </div>
+
+                <div class="entity-grid" id="blocksGrid">
+                    <div class="empty-state">
+                        <p>No blocks loaded yet.</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Block Models & Recipes Collapsible Section -->
+            <div id="blockModelsSection" style="margin-top: 28px; display: none;">
+                <h3 style="font-size: 15px; font-weight: 600; margin-bottom: 10px; color: var(--text-main);">Raw Block Models & Recipes</h3>
+                <div id="blocksContainer"></div>
             </div>
         </div>
 

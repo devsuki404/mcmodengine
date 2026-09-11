@@ -4,6 +4,17 @@
  * Unpacks assets, textures, block models, lang strings, and entity definitions.
  */
 
+let _MC = typeof ModelConverter !== 'undefined' ? ModelConverter : null;
+let _BA = typeof BehaviorAnalyzer !== 'undefined' ? BehaviorAnalyzer : null;
+if (typeof require !== 'undefined') {
+    try { if (!_MC) _MC = require('./model-converter.js'); } catch (e) {}
+    try { if (!_BA) _BA = require('./behavior-analyzer.js'); } catch (e) {}
+}
+if (typeof global !== 'undefined') {
+    if (_MC && typeof global.ModelConverter === 'undefined') global.ModelConverter = _MC;
+    if (_BA && typeof global.BehaviorAnalyzer === 'undefined') global.BehaviorAnalyzer = _BA;
+}
+
 class ModParser {
     /**
      * Parses simple TOML format (neoforge.mods.toml / mods.toml).
@@ -24,6 +35,8 @@ class ModParser {
                 if (currentSection === 'mods') {
                     currentMod = {};
                     result.mods.push(currentMod);
+                } else {
+                    currentMod = null;
                 }
                 continue;
             }
@@ -81,6 +94,11 @@ class ModParser {
             recipes: [],
             titles: {},
             blocksAndItems: [],
+            items: [],
+            itemClasses: [],
+            blocks: [],
+            blockClasses: [],
+            blockStates: [],
             customIcon: null,
             iconUrl: null,
             rawFiles: []
@@ -89,10 +107,21 @@ class ModParser {
         const fileNames = Object.keys(zip.files);
         modInfo.filesCount = fileNames.length;
 
-        // 1. Detect Loader & Mod Metadata
-        let metaToml = zip.file('META-INF/neoforge.mods.toml') || zip.file('META-INF/mods.toml');
+        // 1. Detect Loader & Mod Metadata (supports compiled .jar, source .jar, and GitHub source repo zips)
+        const findZipEntry = (pattern) => {
+            for (const fn of fileNames) {
+                if (pattern.test(fn)) return zip.file(fn);
+            }
+            return null;
+        };
+
+        let metaNeoToml = zip.file('META-INF/neoforge.mods.toml') || findZipEntry(/(?:^|\/)META-INF\/neoforge\.mods\.toml$/i);
+        let metaToml = metaNeoToml || zip.file('META-INF/mods.toml') || findZipEntry(/(?:^|\/)META-INF\/mods\.toml$/i);
+        let metaFabric = zip.file('fabric.mod.json') || findZipEntry(/(?:^|\/)fabric\.mod\.json$/i);
+        let metaQuilt = zip.file('quilt.mod.json') || findZipEntry(/(?:^|\/)quilt\.mod\.json$/i);
+
         if (metaToml) {
-            modInfo.loader = zip.file('META-INF/neoforge.mods.toml') ? 'NeoForge' : 'Forge';
+            modInfo.loader = metaNeoToml ? 'NeoForge' : 'Forge';
             const tomlText = await metaToml.async('text');
             const parsed = this.parseToml(tomlText);
             if (parsed.mods.length > 0) {
@@ -103,10 +132,10 @@ class ModParser {
                 if (m0.description) modInfo.description = m0.description;
                 if (m0.authors) modInfo.authors = m0.authors;
             }
-        } else if (zip.file('fabric.mod.json')) {
+        } else if (metaFabric) {
             modInfo.loader = 'Fabric';
             try {
-                const fJson = JSON.parse(await zip.file('fabric.mod.json').async('text'));
+                const fJson = JSON.parse(await metaFabric.async('text'));
                 if (fJson.id) modInfo.modId = fJson.id;
                 if (fJson.name) modInfo.displayName = fJson.name;
                 if (fJson.version) modInfo.version = fJson.version;
@@ -124,18 +153,19 @@ class ModParser {
                 // Custom Icon from Fabric
                 if (fJson.icon) {
                     let iconPath = typeof fJson.icon === 'string' ? fJson.icon : (fJson.icon['128'] || fJson.icon['64'] || Object.values(fJson.icon)[0]);
-                    if (iconPath && zip.file(iconPath)) {
-                        const iconData = await zip.file(iconPath).async('arraybuffer');
+                    const iconFile = iconPath && (zip.file(iconPath) || findZipEntry(new RegExp(`${iconPath.replace(/[^a-z0-9_.]/gi, '')}$`, 'i')));
+                    if (iconFile) {
+                        const iconData = await iconFile.async('arraybuffer');
                         modInfo.customIcon = new Uint8Array(iconData);
                     }
                 }
             } catch (e) {
                 console.warn('Failed to parse fabric.mod.json:', e);
             }
-        } else if (zip.file('quilt.mod.json')) {
+        } else if (metaQuilt) {
             modInfo.loader = 'Quilt';
             try {
-                const qJson = JSON.parse(await zip.file('quilt.mod.json').async('text'));
+                const qJson = JSON.parse(await metaQuilt.async('text'));
                 const meta = (qJson.quilt_loader && qJson.quilt_loader.metadata) || {};
                 if (qJson.quilt_loader && qJson.quilt_loader.id) modInfo.modId = qJson.quilt_loader.id;
                 if (meta.name) modInfo.displayName = meta.name;
@@ -191,13 +221,35 @@ class ModParser {
             });
         }
 
-        // 2. Parse Translations (assets/<modid>/lang/en_us.json)
+        // 2. Parse Translations (sort so en_us / en_gb are applied last to take precedence)
         onProgress({ phase: 'lang', message: 'Scanning localizations...' });
-        for (const path of fileNames) {
-            if (/assets\/([^/]+)\/lang\/en_us\.json$/i.test(path)) {
+        const langPaths = fileNames.filter(p => /assets\/[^/]+\/lang\/.*\.(json|lang)$/i.test(p));
+        langPaths.sort((a, b) => {
+            const aIsEn = /en_us|en_gb/i.test(a);
+            const bIsEn = /en_us|en_gb/i.test(b);
+            if (aIsEn && !bIsEn) return 1;
+            if (!aIsEn && bIsEn) return -1;
+            return 0;
+        });
+
+        for (const path of langPaths) {
+            if (/\.json$/i.test(path)) {
                 try {
                     const langJson = JSON.parse(await zip.file(path).async('text'));
                     Object.assign(modInfo.translations, langJson);
+                } catch (e) {}
+            } else if (/\.lang$/i.test(path)) {
+                try {
+                    const langText = await zip.file(path).async('text');
+                    langText.split('\n').forEach(line => {
+                        line = line.trim();
+                        if (line && !line.startsWith('#') && line.includes('=')) {
+                            const eqIdx = line.indexOf('=');
+                            const k = line.substring(0, eqIdx).trim();
+                            const v = line.substring(eqIdx + 1).trim();
+                            if (k && v) modInfo.translations[k] = v;
+                        }
+                    });
                 } catch (e) {}
             }
         }
@@ -241,16 +293,30 @@ class ModParser {
                 }
             }
             // Block Textures
-            else if (/assets\/[^/]+\/textures\/block\/.*\.png$/i.test(lower)) {
+            else if (/assets\/[^/]+\/textures\/(?:block|blocks)\/.*\.png$/i.test(lower)) {
                 const blob = await entry.async('blob');
+                const arrayBuffer = await entry.async('arraybuffer');
                 const url = URL.createObjectURL(blob);
-                modInfo.blockTextures.push({ path, name: basename, url });
+                modInfo.blockTextures.push({
+                    path,
+                    name: basename,
+                    url,
+                    data: new Uint8Array(arrayBuffer),
+                    blob
+                });
             }
             // Item Textures
-            else if (/assets\/[^/]+\/textures\/item\/.*\.png$/i.test(lower)) {
+            else if (/assets\/[^/]+\/textures\/(?:item|items)\/.*\.png$/i.test(lower)) {
                 const blob = await entry.async('blob');
+                const arrayBuffer = await entry.async('arraybuffer');
                 const url = URL.createObjectURL(blob);
-                modInfo.itemTextures.push({ path, name: basename, url });
+                modInfo.itemTextures.push({
+                    path,
+                    name: basename,
+                    url,
+                    data: new Uint8Array(arrayBuffer),
+                    blob
+                });
             }
             // Standalone Textures (e.g. icon.png, banners, logos, ui)
             else if (/\.(png|jpg|jpeg)$/i.test(lower)) {
@@ -296,11 +362,17 @@ class ModParser {
                     modInfo.entityBehaviorSources.push({ path, name: basename, content: text });
                 }
             }
-            // Java class models (*.class) & entity behavior classes
+            // Java class models (*.class) & entity/item/block behavior classes
             else if (/\.class$/i.test(lower)) {
-                if (lower.includes('model') || lower.includes('entity') || lower.includes('render') || lower.includes('mob') || lower.includes('goal')) {
-                    try {
-                        const data = await entry.async('uint8array');
+                try {
+                    const data = await entry.async('uint8array');
+                    if (lower.includes('item') || lower.includes('food') || lower.includes('armor') || lower.includes('weapon') || lower.includes('tool')) {
+                        modInfo.itemClasses.push({ path, name: basename, data });
+                    }
+                    if (lower.includes('block')) {
+                        modInfo.blockClasses.push({ path, name: basename, data });
+                    }
+                    if (lower.includes('model') || lower.includes('entity') || lower.includes('render') || lower.includes('mob') || lower.includes('goal')) {
                         const isNonBehavior = /[\/\\](?:animations?|render(?:ers?|ing)?|client|mixin|items?|models?)[\/\\]/i.test(lower);
                         if (!isNonBehavior && (lower.includes('entity') || lower.includes('mob') || lower.includes('goal') || lower.includes('animal'))) {
                             modInfo.entityBehaviorClasses.push({ path, name: basename, data });
@@ -314,15 +386,37 @@ class ModParser {
                                 geometry: parsedGeo
                             });
                         }
-                    } catch (e) {}
+                    }
+                } catch (e) {}
+            }
+            // Block States (assets/<namespace>/blockstates/*.json)
+            else if (/assets\/[^/]+\/blockstates\/.*\.json$/i.test(lower)) {
+                try {
+                    const text = await entry.async('text');
+                    const json = JSON.parse(text);
+                    modInfo.blockStates.push({ path, name: basename, json, content: text });
+                } catch (e) {
+                    modInfo.blockStates.push({ path, name: basename });
                 }
             }
             // Block / Item models
             else if (/assets\/[^/]+\/models\/block\/.*\.json$/i.test(lower)) {
-                modInfo.blockModels.push({ path, name: basename });
+                try {
+                    const text = await entry.async('text');
+                    const json = JSON.parse(text);
+                    modInfo.blockModels.push({ path, name: basename, json, content: text });
+                } catch (e) {
+                    modInfo.blockModels.push({ path, name: basename });
+                }
             }
             else if (/assets\/[^/]+\/models\/item\/.*\.json$/i.test(lower)) {
-                modInfo.itemModels.push({ path, name: basename });
+                try {
+                    const text = await entry.async('text');
+                    const json = JSON.parse(text);
+                    modInfo.itemModels.push({ path, name: basename, json, content: text });
+                } catch (e) {
+                    modInfo.itemModels.push({ path, name: basename });
+                }
             }
             // Mod Icon
             else if (lower.endsWith('icon.png') || lower.includes('/icon.png')) {
@@ -753,42 +847,69 @@ class ModParser {
 
                 let matchedGoals = [];
                 let detectedSuperClass = null;
+                let detectedAttributes = null;
+                let detectedDimensions = null;
+                let detectedNavigation = null;
+                let detectedInterfaces = [];
 
                 // 1. Check matching Java source files
                 for (const src of modInfo.entityBehaviorSources) {
                     const sName = src.name.toLowerCase().replace(/\.java$/i, '');
                     const sClean = sName.replace(/[^a-z0-9]/g, '');
+                    const sStrip = sClean.replace(/entity$/i, '');
                     if (sClean.includes(idAlpha) || idAlpha.includes(sClean) ||
-                        (targetAlpha && (sClean.includes(targetAlpha) || targetAlpha.includes(sClean))) ||
-                        (entName && (sClean.includes(entName) || entName.includes(sClean)))) {
+                        idAlpha.startsWith(sStrip) || (sStrip.length >= 4 && idAlpha.includes(sStrip)) ||
+                        (targetAlpha && (sClean.includes(targetAlpha) || targetAlpha.includes(sClean) || targetAlpha.startsWith(sStrip))) ||
+                        (entName && (sClean.includes(entName) || entName.includes(sClean) || entName.startsWith(sStrip)))) {
                         const parsed = BehaviorAnalyzer.parseJavaSource(src.content);
                         if (parsed && parsed.length > 0) {
                             matchedGoals.push(...parsed);
+                            if (parsed.attributes && Object.keys(parsed.attributes).length > 0) {
+                                detectedAttributes = Object.assign({}, parsed.attributes);
+                            }
                             break;
                         }
                     }
                 }
 
-                // 2. Check matching compiled Java class files (.class)
-                if (matchedGoals.length === 0) {
+                // 2. Check matching Java bytecode classes (.class)
+                if (matchedGoals.length === 0 || !detectedAttributes || !detectedSuperClass) {
                     for (const cls of modInfo.entityBehaviorClasses) {
                         const cName = cls.name.toLowerCase().replace(/\.class$/i, '');
                         const cClean = cName.replace(/[^a-z0-9]/g, '');
-                        const isExactEntityCls = cClean === `${idAlpha}entity` || cClean === `${targetAlpha}entity` || cClean === idAlpha;
+                        const cStrip = cClean.replace(/entity$/i, '');
+                        const isExactEntityCls = cClean === `${idAlpha}entity` || cClean === idAlpha;
+
                         const matches = isExactEntityCls || cClean.includes(idAlpha) || idAlpha.includes(cClean) ||
-                            (targetAlpha && (cClean.includes(targetAlpha) || targetAlpha.includes(cClean))) ||
-                            (entName && (cClean.includes(entName) || entName.includes(cClean)));
+                            idAlpha.startsWith(cStrip) || (cStrip.length >= 4 && idAlpha.includes(cStrip)) ||
+                            (targetAlpha && (cClean.includes(targetAlpha) || targetAlpha.includes(cClean) || targetAlpha.startsWith(cStrip))) ||
+                            (entName && (cClean.includes(entName) || entName.includes(cClean) || entName.startsWith(cStrip)));
 
                         if (matches) {
                             try {
-                                const parsed = BehaviorAnalyzer.parseClassBytecode(cls.data);
+                                const BA = typeof BehaviorAnalyzer !== 'undefined' ? (BehaviorAnalyzer.BehaviorAnalyzer || BehaviorAnalyzer) : null;
+                                const parsed = BA && BA.parseClassBytecode ? BA.parseClassBytecode(cls.data) : null;
                                 if (parsed) {
                                     if (parsed.superClass && (!detectedSuperClass || isExactEntityCls)) {
                                         detectedSuperClass = parsed.superClass;
                                     }
-                                    if (parsed.length > 0) {
+                                    if (parsed.interfaces && Array.isArray(parsed.interfaces)) {
+                                        detectedInterfaces.push(...parsed.interfaces);
+                                    }
+                                    if (parsed.hasFlyingNavigation) {
+                                        detectedNavigation = 'flying';
+                                    } else if (parsed.hasWaterNavigation && !detectedNavigation) {
+                                        detectedNavigation = 'aquatic';
+                                    }
+                                    if (parsed.attributes && Object.keys(parsed.attributes).length > 0) {
+                                        if (!detectedAttributes) detectedAttributes = {};
+                                        Object.assign(detectedAttributes, parsed.attributes);
+                                    }
+                                    if (parsed.dimensions) {
+                                        detectedDimensions = parsed.dimensions;
+                                    }
+                                    if (matchedGoals.length === 0 && parsed.length > 0) {
                                         matchedGoals.push(...parsed);
-                                        break;
                                     }
                                     if (isExactEntityCls && detectedSuperClass) {
                                         break;
@@ -808,11 +929,28 @@ class ModParser {
                     });
                     if (modSuperCls) {
                         try {
-                            const superGoals = BehaviorAnalyzer.parseClassBytecode(modSuperCls.data);
-                            if (superGoals && superGoals.length > 0) {
-                                for (const sg of superGoals) {
-                                    if (!matchedGoals.some(g => g.goalClass === sg.goalClass || (g.bedrockComponent && g.bedrockComponent === sg.bedrockComponent))) {
-                                        matchedGoals.push(sg);
+                            const BA = typeof BehaviorAnalyzer !== 'undefined' ? (BehaviorAnalyzer.BehaviorAnalyzer || BehaviorAnalyzer) : null;
+                            const superGoals = BA && BA.parseClassBytecode ? BA.parseClassBytecode(modSuperCls.data) : null;
+                            if (superGoals) {
+                                if (superGoals.hasFlyingNavigation) detectedNavigation = 'flying';
+                                else if (superGoals.hasWaterNavigation && !detectedNavigation) detectedNavigation = 'aquatic';
+                                if (superGoals.interfaces && Array.isArray(superGoals.interfaces)) {
+                                    detectedInterfaces.push(...superGoals.interfaces);
+                                }
+                                if (superGoals.attributes) {
+                                    if (!detectedAttributes) detectedAttributes = {};
+                                    for (const [k, v] of Object.entries(superGoals.attributes)) {
+                                        if (detectedAttributes[k] === undefined) detectedAttributes[k] = v;
+                                    }
+                                }
+                                if (superGoals.dimensions && !detectedDimensions) {
+                                    detectedDimensions = superGoals.dimensions;
+                                }
+                                if (superGoals.length > 0) {
+                                    for (const sg of superGoals) {
+                                        if (!matchedGoals.some(g => g.goalClass === sg.goalClass || (g.bedrockComponent && g.bedrockComponent === sg.bedrockComponent))) {
+                                            matchedGoals.push(sg);
+                                        }
                                     }
                                 }
                             }
@@ -822,40 +960,116 @@ class ModParser {
 
                 // 4. Inherit vanilla mob behaviors if entity extends a vanilla mob
                 let finalComponents = {};
-                if (detectedSuperClass) {
-                    const vanillaGoals = BehaviorAnalyzer.getVanillaMobGoals(detectedSuperClass);
+                const BA = typeof BehaviorAnalyzer !== 'undefined' ? (BehaviorAnalyzer.BehaviorAnalyzer || BehaviorAnalyzer) : null;
+                if (detectedSuperClass && BA && BA.getVanillaMobGoals) {
+                    const vanillaGoals = BA.getVanillaMobGoals(detectedSuperClass);
                     if (vanillaGoals) Object.assign(finalComponents, vanillaGoals);
                 }
-                if (Object.keys(finalComponents).length === 0 && ent.vanillaMob) {
-                    const vanillaGoals = BehaviorAnalyzer.getVanillaMobGoals(ent.vanillaMob);
+                if (Object.keys(finalComponents).length === 0 && ent.vanillaMob && BA && BA.getVanillaMobGoals) {
+                    const vanillaGoals = BA.getVanillaMobGoals(ent.vanillaMob);
                     if (vanillaGoals) Object.assign(finalComponents, vanillaGoals);
                 }
 
                 // If entity defined custom goals in its own class, merge them on top of the inherited goals
-                if (matchedGoals.length > 0) {
-                    const customComps = BehaviorAnalyzer.convertGoalsToBedrockComponents(matchedGoals);
+                if (matchedGoals.length > 0 && BA && BA.convertGoalsToBedrockComponents) {
+                    const customComps = BA.convertGoalsToBedrockComponents(matchedGoals);
                     Object.assign(finalComponents, customComps);
+                }
+
+                // 5. Apply extracted attributes (speed, health, attack, followRange, knockback) to entity
+                if (detectedAttributes) {
+                    ent.attributes = detectedAttributes;
+                    if (detectedAttributes.speed !== undefined) ent.walkSpeed = detectedAttributes.speed;
+                    if (detectedAttributes.health !== undefined) ent.health = detectedAttributes.health;
+                    if (detectedAttributes.attack !== undefined) ent.attackDamage = detectedAttributes.attack;
+                    if (detectedAttributes.followRange !== undefined) ent.followRange = detectedAttributes.followRange;
+                    if (detectedAttributes.knockback !== undefined) ent.knockback = detectedAttributes.knockback;
+                }
+                if (detectedDimensions) {
+                    ent.collision_width = detectedDimensions.width;
+                    ent.collision_height = detectedDimensions.height;
                 }
 
                 if (Object.keys(finalComponents).length > 0) {
                     ent.forgeGoals = matchedGoals;
+                    ent.aiGoals = matchedGoals;
                     ent.behaviorComponents = finalComponents;
+                }
 
-                    // Refine archetype if indicated by behaviors
-                    if (finalComponents['minecraft:behavior.nearest_attackable_target'] ||
-                        finalComponents['minecraft:behavior.melee_attack']) {
-                        ent.archetype = 'hostile';
-                    } else if (finalComponents['minecraft:behavior.random_swim']) {
-                        ent.archetype = 'aquatic';
-                    } else if (finalComponents['minecraft:behavior.random_hover'] || finalComponents['minecraft:behavior.circle_around_anchor'] || finalComponents['minecraft:behavior.swoop_attack']) {
-                        ent.archetype = 'flying';
+                // Modular bytecode-driven archetype determination for ALL mods:
+                let arch = null;
+
+                // Priority 1: Direct navigation or move controller from Java bytecode
+                if (detectedNavigation === 'flying') arch = 'flying';
+                else if (detectedNavigation === 'aquatic') arch = 'aquatic';
+
+                // Priority 2: Flight or swim behavior components
+                if (!arch) {
+                    if (finalComponents['minecraft:behavior.random_hover'] || finalComponents['minecraft:behavior.circle_around_anchor'] || finalComponents['minecraft:behavior.swoop_attack']) {
+                        arch = 'flying';
+                    } else if (finalComponents['minecraft:behavior.random_swim'] || finalComponents['minecraft:behavior.swim_idle']) {
+                        arch = 'aquatic';
                     }
+                }
+
+                // Priority 3: Minecraft Java superclass hierarchy
+                if (!arch && detectedSuperClass) {
+                    const sc = detectedSuperClass.toLowerCase();
+                    if (sc.includes('wateranimal') || sc.includes('watermob') || sc.includes('abstractfish') || sc.includes('schoolingfish') || sc.includes('dolphin') || sc.includes('squid')) {
+                        arch = 'aquatic';
+                    } else if (sc.includes('flyingmob') || sc.includes('flyinganimal')) {
+                        arch = 'flying';
+                    } else if (sc.includes('monster') || sc.includes('enemy')) {
+                        arch = 'hostile';
+                    }
+                }
+
+                // Priority 4: Java interfaces (NeutralMob, FlyingAnimal, Enemy)
+                if (!arch && detectedInterfaces.length > 0) {
+                    for (const iface of detectedInterfaces) {
+                        const il = iface.toLowerCase();
+                        if (il.includes('neutralmob')) { arch = 'neutral'; break; }
+                        if (il.includes('flyinganimal')) { arch = 'flying'; break; }
+                        if (il.includes('enemy')) { arch = 'hostile'; break; }
+                    }
+                }
+
+                // Priority 5: Flying attributes
+                if (!arch && (ent.flyingSpeed || (detectedAttributes && detectedAttributes.flyingSpeed))) {
+                    arch = 'flying';
+                }
+
+                // Priority 6: Combat / Defensive behavior profile
+                if (!arch) {
+                    const hasAttack = !!(finalComponents['minecraft:behavior.melee_attack'] || finalComponents['minecraft:behavior.ranged_attack'] || (detectedAttributes && detectedAttributes.attack > 0));
+                    const hasTarget = !!finalComponents['minecraft:behavior.nearest_attackable_target'];
+                    const hasPanic = !!finalComponents['minecraft:behavior.panic'];
+                    const isAnimal = detectedSuperClass && /animal/i.test(detectedSuperClass);
+
+                    if (hasAttack && hasTarget) {
+                        arch = (hasPanic || isAnimal) ? 'neutral' : 'hostile';
+                    } else if (hasAttack && (finalComponents['minecraft:behavior.hurt_by_target'] || isAnimal)) {
+                        arch = 'neutral';
+                    }
+                }
+
+                if (arch) {
+                    ent.archetype = arch;
                 }
             }
         }
 
         modInfo.entities = Object.values(entityRegistry);
-        onProgress({ phase: 'complete', message: `Found ${modInfo.entities.length} entities, ${modInfo.blocksAndItems.length} blocks/items, and ${modInfo.entityTextures.length} textures!` });
+
+        // Pass 6: Extract and convert all Forge, Fabric, and NeoForge Items
+        onProgress({ phase: 'items', message: 'Analyzing & converting mod items and food properties...' });
+        modInfo.items = this.parseItems(modInfo, zip);
+
+        // Pass 7: Extract and convert all custom Blocks (generic, modular)
+        onProgress({ phase: 'blocks', message: 'Analyzing & converting mod blocks...' });
+        modInfo.blocks = this.parseBlocks(modInfo, zip);
+
+        onProgress({ phase: 'complete', message: `Found ${modInfo.entities.length} entities, ${modInfo.items.length} items, ${modInfo.blocks.length} blocks, and ${modInfo.entityTextures.length} textures!` });
         return modInfo;
     }
 
@@ -2046,6 +2260,886 @@ class ModParser {
                 }
             ]
         };
+    }
+
+    /**
+     * Inspects compiled JVM .class bytecode for FoodProperties, Tools, Weapons, and Item stats.
+     */
+    static extractBytecodeItemStats(classBytes, foodDefs, itemStats) {
+        if (!classBytes || classBytes.byteLength < 10) return;
+        const u8 = classBytes instanceof Uint8Array ? classBytes : new Uint8Array(classBytes);
+        const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+        if (view.getUint32(0) !== 0xCAFEBABE) return;
+
+        const cpCount = view.getUint16(8);
+        const cp = new Array(cpCount);
+        const cpTags = new Uint8Array(cpCount);
+        let offset = 10;
+        const textDecoder = new TextDecoder('utf-8');
+
+        for (let i = 1; i < cpCount; i++) {
+            const tag = view.getUint8(offset++);
+            cpTags[i] = tag;
+            if (tag === 1) { // Utf8
+                const len = view.getUint16(offset);
+                offset += 2;
+                cp[i] = textDecoder.decode(new Uint8Array(u8.buffer, u8.byteOffset + offset, len));
+                offset += len;
+            } else if (tag === 3) { // Integer
+                cp[i] = view.getInt32(offset);
+                offset += 4;
+            } else if (tag === 4) { // Float
+                cp[i] = view.getFloat32(offset);
+                offset += 4;
+            } else if (tag === 5) { // Long
+                const hi = view.getInt32(offset);
+                const lo = view.getUint32(offset + 4);
+                cp[i] = (hi * 4294967296) + lo;
+                offset += 8;
+                i++;
+            } else if (tag === 6) { // Double
+                cp[i] = view.getFloat64(offset);
+                offset += 8;
+                i++;
+            } else if (tag === 7 || tag === 8) { // Class / String
+                cp[i] = view.getUint16(offset);
+                offset += 2;
+            } else if (tag >= 9 && tag <= 12) { // Fieldref, Methodref, InterfaceMethodref, NameAndType
+                cp[i] = [view.getUint16(offset), view.getUint16(offset + 2)];
+                offset += 4;
+            } else if (tag === 15) {
+                offset += 3;
+            } else if (tag === 16 || tag === 19 || tag === 20) {
+                offset += 2;
+            } else if (tag === 17 || tag === 18) {
+                offset += 4;
+            }
+        }
+
+        const resolveString = idx => {
+            if (idx > 0 && idx < cpCount) {
+                const sIdx = cpTags[idx] === 8 ? cp[idx] : idx;
+                return typeof cp[sIdx] === 'string' ? cp[sIdx] : '';
+            }
+            return '';
+        };
+
+        const resolveMethod = mIdx => {
+            if (mIdx > 0 && mIdx < cpCount && Array.isArray(cp[mIdx])) {
+                const natIdx = cp[mIdx][1];
+                if (natIdx > 0 && natIdx < cpCount && Array.isArray(cp[natIdx])) {
+                    const name = cp[cp[natIdx][0]];
+                    const desc = cp[cp[natIdx][1]];
+                    return { name: name || '', desc: desc || '' };
+                }
+            }
+            return null;
+        };
+
+        const resolveField = fIdx => {
+            if (fIdx > 0 && fIdx < cpCount && Array.isArray(cp[fIdx])) {
+                const natIdx = cp[fIdx][1];
+                if (natIdx > 0 && natIdx < cpCount && Array.isArray(cp[natIdx])) {
+                    const name = cp[cp[natIdx][0]];
+                    return name || '';
+                }
+            }
+            return '';
+        };
+
+        // Skip interfaces and fields
+        offset += 6;
+        const ic = view.getUint16(offset);
+        offset += 2 + (ic * 2);
+
+        const skipAttrs = off => {
+            const ac = view.getUint16(off);
+            off += 2;
+            for (let a = 0; a < ac; a++) {
+                off += 2;
+                const len = view.getUint32(off);
+                off += 4 + len;
+            }
+            return off;
+        };
+
+        const fc = view.getUint16(offset);
+        offset += 2;
+        for (let f = 0; f < fc; f++) {
+            offset += 6;
+            offset = skipAttrs(offset);
+        }
+
+        // Methods
+        const mc = view.getUint16(offset);
+        offset += 2;
+        for (let m = 0; m < mc; m++) {
+            offset += 2;
+            const mNameIdx = view.getUint16(offset); offset += 2;
+            const mDescIdx = view.getUint16(offset); offset += 2;
+            const mName = cp[mNameIdx];
+            const ac = view.getUint16(offset); offset += 2;
+            for (let a = 0; a < ac; a++) {
+                const aNameIdx = view.getUint16(offset); offset += 2;
+                const aLen = view.getUint32(offset); offset += 4;
+                const aName = cp[aNameIdx];
+                if (aName === 'Code') {
+                    const codeStart = offset + 8;
+                    const codeLen = view.getUint32(offset + 4);
+                    let pc = codeStart;
+                    const end = codeStart + codeLen;
+
+                    let lastInt = 0;
+                    let lastFloat = 0.0;
+                    let lastStr = '';
+
+                    // Active food builder tracking
+                    let curNut = 0;
+                    let curSat = 0.0;
+                    let curMeat = false;
+                    let curAlwaysEat = false;
+                    let curFast = false;
+                    let hasFoodProps = false;
+
+                    while (pc < end) {
+                        const op = u8[pc++];
+                        if (op >= 0x02 && op <= 0x08) {
+                            lastInt = op - 3;
+                        } else if (op === 0x10) { // bipush
+                            lastInt = view.getInt8(pc++);
+                        } else if (op === 0x11) { // sipush
+                            lastInt = view.getInt16(pc); pc += 2;
+                        } else if (op === 0x12) { // ldc
+                            const idx = u8[pc++];
+                            const val = cp[idx];
+                            if (typeof val === 'number') {
+                                if (cpTags[idx] === 3) lastInt = val;
+                                else lastFloat = val;
+                            } else if (cpTags[idx] === 8) {
+                                lastStr = resolveString(idx);
+                            }
+                        } else if (op === 0x13 || op === 0x14) { // ldc_w / ldc2_w
+                            const idx = view.getUint16(pc); pc += 2;
+                            const val = cp[idx];
+                            if (typeof val === 'number') {
+                                if (cpTags[idx] === 3) lastInt = val;
+                                else lastFloat = val;
+                            } else if (cpTags[idx] === 8) {
+                                lastStr = resolveString(idx);
+                            }
+                        } else if (op === 0xb6 || op === 0xb7 || op === 0xb8) { // invokevirtual / invokespecial / invokestatic
+                            const mIdx = view.getUint16(pc); pc += 2;
+                            const meth = resolveMethod(mIdx);
+                            if (meth) {
+                                const mn = meth.name;
+                                // Food builder methods
+                                if (mn === 'm_38760_' || mn === 'nutrition' || mn === 'hunger') {
+                                    curNut = lastInt;
+                                    hasFoodProps = true;
+                                } else if (mn === 'm_38758_' || mn === 'saturationMod' || mn === 'saturationModifier') {
+                                    curSat = Number(lastFloat.toFixed(3));
+                                    hasFoodProps = true;
+                                } else if (mn === 'm_38757_' || mn === 'meat') {
+                                    curMeat = true;
+                                    hasFoodProps = true;
+                                } else if (mn === 'm_38765_' || mn === 'alwaysEat' || mn === 'alwaysEdible') {
+                                    curAlwaysEat = true;
+                                    hasFoodProps = true;
+                                } else if (mn === 'm_38766_' || mn === 'fast' || mn === 'snack') {
+                                    curFast = true;
+                                    hasFoodProps = true;
+                                }
+                                // Item property methods
+                                else if (mn === 'm_41487_' || mn === 'stacksTo' || mn === 'maxCount') {
+                                    if (lastStr) {
+                                        if (!itemStats[lastStr]) itemStats[lastStr] = {};
+                                        itemStats[lastStr].maxStackSize = lastInt;
+                                    }
+                                } else if (mn === 'm_41495_' || mn === 'durability' || mn === 'maxDamage') {
+                                    if (lastStr) {
+                                        if (!itemStats[lastStr]) itemStats[lastStr] = {};
+                                        itemStats[lastStr].durability = lastInt;
+                                    }
+                                }
+                            }
+                        } else if (op === 0xb3) { // putstatic
+                            const fIdx = view.getUint16(pc); pc += 2;
+                            const fName = resolveField(fIdx);
+                            if (fName && hasFoodProps) {
+                                const cleanKey = fName.toLowerCase();
+                                const foodObj = {
+                                    nutrition: curNut || 4,
+                                    saturation_modifier: curSat || 0.6,
+                                    isMeat: curMeat,
+                                    canAlwaysEat: curAlwaysEat,
+                                    fast: curFast
+                                };
+                                foodDefs[cleanKey] = foodObj;
+                                foodDefs[cleanKey.replace(/_/g, '')] = foodObj;
+
+                                curNut = 0;
+                                curSat = 0.0;
+                                curMeat = false;
+                                curAlwaysEat = false;
+                                curFast = false;
+                                hasFoodProps = false;
+                            }
+                        }
+                    }
+                }
+                offset += aLen;
+            }
+        }
+    }
+
+    /**
+     * Generates a 16x16 PNG binary buffer for a Minecraft Spawn Egg using base and spot hex colors.
+     */
+    static generateSpawnEggPng(baseHex = '#4f46e5', spotHex = '#10b981') {
+        const EGG_MAP = [
+            "....XXXXXXXX....",
+            "...X11111111X...",
+            "..X1122111111X..",
+            ".X112222112211X.",
+            ".X112222122221X.",
+            "X11112211222211X",
+            "X12211111122111X",
+            "X22221111111111X",
+            "X22221122111221X",
+            "X12211222212222X",
+            "X11111222212222X",
+            ".X111112211122X.",
+            ".X111111111111X.",
+            "..X1111111111X..",
+            "...X11111111X...",
+            "....XXXXXXXX...."
+        ];
+
+        const hexToRgb = hex => {
+            hex = (hex || '#4f46e5').replace('#', '');
+            if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
+            const num = parseInt(hex, 16) || 0;
+            return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+        };
+
+        const base = hexToRgb(baseHex);
+        const spot = hexToRgb(spotHex);
+        const border = [Math.max(0, base[0] - 65), Math.max(0, base[1] - 65), Math.max(0, base[2] - 65)];
+
+        const rawData = new Uint8Array(16 * 65);
+        let offset = 0;
+        for (let y = 0; y < 16; y++) {
+            rawData[offset++] = 0; // Filter: None
+            for (let x = 0; x < 16; x++) {
+                const char = EGG_MAP[y][x];
+                let c = [0, 0, 0, 0];
+                if (char === 'X') c = [border[0], border[1], border[2], 255];
+                else if (char === '2') c = [spot[0], spot[1], spot[2], 255];
+                else if (char === '1') c = [base[0], base[1], base[2], 255];
+                rawData[offset++] = c[0];
+                rawData[offset++] = c[1];
+                rawData[offset++] = c[2];
+                rawData[offset++] = c[3];
+            }
+        }
+
+        const crcTable = new Uint32Array(256);
+        for (let n = 0; n < 256; n++) {
+            let c = n;
+            for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+            crcTable[n] = c;
+        }
+        const crc32 = (buf, start, len) => {
+            let c = 0xFFFFFFFF;
+            for (let i = start; i < start + len; i++) c = crcTable[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+            return (c ^ 0xFFFFFFFF) >>> 0;
+        };
+
+        let s1 = 1, s2 = 0;
+        for (let i = 0; i < rawData.length; i++) {
+            s1 = (s1 + rawData[i]) % 65521;
+            s2 = (s2 + s1) % 65521;
+        }
+        const adler = ((s2 << 16) | s1) >>> 0;
+
+        const len = rawData.length;
+        const nlen = (~len) & 0xFFFF;
+        const zlibLen = 2 + 5 + len + 4;
+        const zlibData = new Uint8Array(zlibLen);
+        zlibData[0] = 0x78; zlibData[1] = 0x01; zlibData[2] = 0x01;
+        zlibData[3] = len & 0xFF; zlibData[4] = (len >> 8) & 0xFF;
+        zlibData[5] = nlen & 0xFF; zlibData[6] = (nlen >> 8) & 0xFF;
+        zlibData.set(rawData, 7);
+        zlibData[7 + len] = (adler >> 24) & 0xFF;
+        zlibData[8 + len] = (adler >> 16) & 0xFF;
+        zlibData[9 + len] = (adler >> 8) & 0xFF;
+        zlibData[10 + len] = adler & 0xFF;
+
+        const png = new Uint8Array(8 + 25 + (12 + zlibLen) + 12);
+        let p = 0;
+        png.set([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], p); p += 8;
+
+        // IHDR
+        png.set([0, 0, 0, 13], p); p += 4;
+        const ihdrType = p;
+        png.set([0x49, 0x44, 0x48, 0x52, 0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0], p); p += 17;
+        const ihdrCrc = crc32(png, ihdrType, 17);
+        png[p++] = (ihdrCrc >> 24) & 0xFF; png[p++] = (ihdrCrc >> 16) & 0xFF;
+        png[p++] = (ihdrCrc >> 8) & 0xFF; png[p++] = ihdrCrc & 0xFF;
+
+        // IDAT
+        png.set([(zlibLen >> 24) & 0xFF, (zlibLen >> 16) & 0xFF, (zlibLen >> 8) & 0xFF, zlibLen & 0xFF], p); p += 4;
+        const idatType = p;
+        png.set([0x49, 0x44, 0x48, 0x54], p); p += 4;
+        png.set(zlibData, p); p += zlibLen;
+        const idatCrc = crc32(png, idatType, 4 + zlibLen);
+        png[p++] = (idatCrc >> 24) & 0xFF; png[p++] = (idatCrc >> 16) & 0xFF;
+        png[p++] = (idatCrc >> 8) & 0xFF; png[p++] = idatCrc & 0xFF;
+
+        // IEND
+        png.set([0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82], p);
+
+        return png;
+    }
+
+    /**
+     * Parses and converts all mod items across Forge, Fabric, and NeoForge.
+     * Extracts food properties, tool/weapon stats, armor, stack sizes, and 3D geometries.
+     */
+    static parseItems(modInfo, zip) {
+        const items = [];
+        const itemMap = {};
+
+        // 1. Extract Food Properties & Item Stats from JVM Bytecode
+        const foodDefinitions = {};
+        const itemBytecodeStats = {};
+
+        const classesToScan = (modInfo.itemClasses || []).concat(modInfo.entityBehaviorClasses || []);
+        for (const cls of classesToScan) {
+            try {
+                this.extractBytecodeItemStats(cls.data, foodDefinitions, itemBytecodeStats);
+            } catch (e) {}
+        }
+
+        // Pre-build egg color lookup from parsed entities
+        const entityEggColors = {};
+        for (const ent of modInfo.entities || []) {
+            const cleanId = (ent.id || '').toLowerCase();
+            entityEggColors[cleanId] = {
+                base: ent.eggBaseColor || '#4f46e5',
+                spot: ent.eggOverlayColor || '#10b981'
+            };
+        }
+
+        // Texture lookup helper
+        const findItemTexture = (texName, itemId) => {
+            const cleanTex = (texName || '').split('/').pop().replace(/\.png$/i, '').toLowerCase();
+            const cleanId = (itemId || '').toLowerCase();
+            const cleanNoBlock = cleanId.replace(/_block$|_item$/, '');
+
+            // Check itemTextures first
+            for (const t of modInfo.itemTextures || []) {
+                const bName = t.name.replace(/\.png$/i, '').toLowerCase();
+                if (bName === cleanTex || bName === cleanId || bName === cleanNoBlock || bName.endsWith(`_${cleanTex}`) || bName.endsWith(`_${cleanId}`)) {
+                    return t;
+                }
+            }
+            // Check blockTextures second
+            for (const t of modInfo.blockTextures || []) {
+                const bName = t.name.replace(/\.png$/i, '').toLowerCase();
+                if (bName === cleanTex || bName === cleanId || bName === cleanNoBlock || bName.endsWith(`_${cleanTex}`) || bName.endsWith(`_${cleanId}`)) {
+                    return t;
+                }
+            }
+            // Check standalone textures
+            for (const t of modInfo.standaloneTextures || []) {
+                const bName = t.name.replace(/\.png$/i, '').toLowerCase();
+                if (bName === cleanTex || bName === cleanId || bName === cleanNoBlock) {
+                    return t;
+                }
+            }
+            return null;
+        };
+
+        // Class model lookup helper (for 3D items like LargeAntlersModel -> large_antlers)
+        const find3DClassModel = (itemId) => {
+            if (/spawn_egg|bucket|cooked|raw|meat|egg$/i.test(itemId)) return null;
+            const cleanIdAlpha = itemId.toLowerCase().replace(/[^a-z0-9]/g, '');
+            for (const cm of modInfo.classModels || []) {
+                const cAlpha = cm.className.toLowerCase().replace(/model$/i, '').replace(/[^a-z0-9]/g, '');
+                if (cAlpha === cleanIdAlpha || cAlpha === `${cleanIdAlpha}block` || `${cAlpha}block` === cleanIdAlpha) {
+                    return cm.geometry;
+                }
+            }
+            return null;
+        };
+
+        // Geo model lookup helper
+        const findGeoModel = (itemId) => {
+            if (/spawn_egg|bucket|cooked|raw|meat|egg$/i.test(itemId)) return null;
+            const cleanIdAlpha = itemId.toLowerCase().replace(/[^a-z0-9]/g, '');
+            for (const gm of modInfo.geoModels || []) {
+                const gAlpha = gm.name.toLowerCase().replace(/(\.geo)?\.json$/i, '').replace(/[^a-z0-9]/g, '');
+                if (gAlpha === cleanIdAlpha) {
+                    try {
+                        return ModelConverter.parseBedrockOrGecko(gm.content);
+                    } catch (e) {}
+                }
+            }
+            return null;
+        };
+
+        // 2. Process all Item Models (assets/<modid>/models/item/*.json)
+        for (const im of modInfo.itemModels || []) {
+            const cleanId = im.name.replace(/\.json$/i, '').toLowerCase();
+            const json = im.json || {};
+            let is3D = false;
+            let geometry = null;
+            let textureName = '';
+
+            // Check if model contains 3D elements
+            if (Array.isArray(json.elements) && json.elements.length > 0) {
+                is3D = true;
+                geometry = ModelConverter.parseMinecraftJsonModel(json, cleanId);
+            } else if (json.parent) {
+                const parentPath = json.parent.replace(/^[^:]+:/, '');
+                const parentModel = (modInfo.blockModels || []).find(b => b.path.toLowerCase().includes(parentPath.toLowerCase()) || b.name.replace(/\.json$/i, '').toLowerCase() === parentPath.split('/').pop().toLowerCase());
+                if (parentModel && parentModel.json && Array.isArray(parentModel.json.elements) && parentModel.json.elements.length > 0) {
+                    is3D = true;
+                    geometry = ModelConverter.parseMinecraftJsonModel(parentModel.json, cleanId);
+                }
+            }
+
+            // Check if there is a 3D Java class model or Geo model matching this item
+            if (!geometry) {
+                geometry = find3DClassModel(cleanId) || findGeoModel(cleanId);
+                if (geometry) is3D = true;
+            }
+
+            // Extract texture name
+            if (json.textures) {
+                textureName = json.textures.layer0 || json.textures.texture || json.textures.all || json.textures.particle || Object.values(json.textures)[0] || '';
+            }
+
+            let matchedTex = findItemTexture(textureName, cleanId);
+
+            // Procedural texture generation for spawn eggs missing dedicated textures
+            const isSpawnEgg = cleanId.includes('spawn_egg');
+            if (isSpawnEgg && !matchedTex) {
+                const entId = cleanId.replace(/_spawn_egg$/, '');
+                const colors = entityEggColors[entId] || { base: '#4f46e5', spot: '#10b981' };
+                const eggBytes = this.generateSpawnEggPng(colors.base, colors.spot);
+                let url = null;
+                if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
+                    try {
+                        url = URL.createObjectURL(new Blob([eggBytes], { type: 'image/png' }));
+                    } catch(e) {}
+                }
+                matchedTex = {
+                    path: `textures/items/${cleanId}.png`,
+                    name: `${cleanId}.png`,
+                    url: url,
+                    data: eggBytes
+                };
+            }
+
+            // Display name from lang
+            const langKey1 = `item.${modInfo.modId}.${cleanId}`;
+            const langKey2 = `item.${modInfo.modId}.${cleanId}.name`;
+            const langKey3 = `block.${modInfo.modId}.${cleanId}`;
+            const langKey4 = `block.${modInfo.modId}.${cleanId}.name`;
+            const displayName = modInfo.translations[langKey1] ||
+                                modInfo.translations[langKey2] ||
+                                modInfo.translations[langKey3] ||
+                                modInfo.translations[langKey4] ||
+                                cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+
+            // Food properties matching
+            let food = foodDefinitions[cleanId] ||
+                       foodDefinitions[cleanId.replace(/^(raw|cooked)_/, '')] ||
+                       foodDefinitions[cleanId.replace(/_/g, '')];
+
+            if (!food) {
+                const stripFoodId = cleanId.replace(/^raw_/, '').replace(/^cooked_/, '');
+                if (foodDefinitions[stripFoodId]) {
+                    const baseFood = foodDefinitions[stripFoodId];
+                    if (cleanId.startsWith('cooked_')) {
+                        food = {
+                            nutrition: Math.min(20, (baseFood.nutrition || 2) + 4),
+                            saturation_modifier: Math.min(1.0, (baseFood.saturation_modifier || 0.3) + 0.3),
+                            isMeat: baseFood.isMeat,
+                            canAlwaysEat: baseFood.canAlwaysEat,
+                            fast: baseFood.fast
+                        };
+                    } else {
+                        food = Object.assign({}, baseFood);
+                    }
+                }
+            }
+
+            // 3. Universal Minecraft naming conventions for cooked / raw foods
+            if (!food) {
+                const isCooked = cleanId.startsWith('cooked_');
+                const isRaw = cleanId.startsWith('raw_');
+                const isOreOrBlock = /(?:^|_)(ore|block|ingot|nugget|dust|gear|plate|chunk|crystal|gem|metal)(?:$|_)/i.test(cleanId);
+
+                if (!isOreOrBlock) {
+                    if (isCooked) {
+                        food = { nutrition: 6, saturation_modifier: 0.8, isMeat: true, canAlwaysEat: false, fast: false };
+                    } else if (isRaw) {
+                        food = { nutrition: 2, saturation_modifier: 0.3, isMeat: true, canAlwaysEat: false, fast: false };
+                    }
+                }
+            }
+
+            // Bytecode stats (durability, attackDamage, armor)
+            const stats = itemBytecodeStats[cleanId] || {};
+
+            // Strict tool/weapon checks to prevent false positives (e.g. swordfish, raw_swordfish, cooked_swordfish)
+            const isNonWeapon = isSpawnEgg || cleanId.endsWith('_bucket') || cleanId.startsWith('raw_') || cleanId.startsWith('cooked_') || cleanId.includes('carpet');
+            const isWeaponName = !isNonWeapon && /(?:^|_)(sword|spear|dagger|knife|blade|katana|mace|halberd|warhammer|scythe)(?:$|_)/i.test(cleanId);
+            const isToolName = !isNonWeapon && (
+                /(?:^|_)(pickaxe|shovel|spade|hoe|axe|shears|fishing_rod|wrench)(?:$|_)/i.test(cleanId) ||
+                (stats.durability && !isWeaponName && !stats.armor)
+            );
+            const isEgg = !isSpawnEgg && (/(?:^|_)(egg)(?:$|_)/i.test(cleanId) || cleanId.endsWith('_egg'));
+            const isBucket = cleanId.endsWith('_bucket');
+            const isDrink = /(?:^|_)(flask|bottle|potion|drink|beverage|brew|wine|mead|beer|cider|juice|milk)(?:$|_)/i.test(cleanId) ||
+                            cleanId.endsWith('_flask') || cleanId.endsWith('_bottle') || cleanId.endsWith('_drink');
+            const isCarpet = /(?:^|_)(carpet)(?:$|_)/i.test(cleanId) || cleanId.endsWith('_carpet');
+
+            // Category determination
+            let category = 'Item';
+            if (isSpawnEgg) category = 'Spawn Egg';
+            else if (food) category = 'Food';
+            else if ((stats.damage && !isNonWeapon) || isWeaponName) category = 'Weapon';
+            else if (isToolName) category = 'Tool';
+            else if (stats.armor || /helmet|chestplate|leggings|boots|armor/i.test(cleanId) || isCarpet) category = 'Armor';
+            else if (isEgg) category = 'Egg';
+            else if (isBucket) category = 'Bucket';
+            else if (isDrink) category = 'Drink';
+            else if (is3D) category = '3D Item';
+
+            const itemObj = {
+                id: cleanId,
+                name: cleanId,
+                displayName: displayName,
+                modid: modInfo.modId,
+                is3D: is3D,
+                geometry: geometry,
+                textureUrl: matchedTex ? matchedTex.url : null,
+                textureData: matchedTex ? matchedTex.data : null,
+                textureName: matchedTex ? matchedTex.name.replace(/\.png$/i, '') : cleanId,
+                category: category,
+                isFood: !!food,
+                food: food,
+                tool: ((stats.damage && !isNonWeapon) || isWeaponName || isToolName) ? {
+                    damage: stats.damage || (isWeaponName ? 6 : cleanId.includes('axe') ? 7 : 3),
+                    durability: stats.durability || 250
+                } : null,
+                armor: stats.armor ? stats.armor : (isCarpet ? { slot: 'slot.armor.chest', protection: 1 } : null),
+                maxStackSize: stats.maxStackSize || (
+                    isBucket || category === 'Tool' || category === 'Weapon' || (category === 'Armor' && !isCarpet) || isDrink ? 1 :
+                    isEgg || isSpawnEgg ? 16 : 64
+                ),
+                rawModel: json
+            };
+
+            items.push(itemObj);
+            itemMap[cleanId] = itemObj;
+        }
+
+        // 3. Discover Block Items with 3D Models not already in items
+        for (const bm of modInfo.blockModels || []) {
+            const cleanId = bm.name.replace(/\.json$/i, '').toLowerCase();
+            if (!itemMap[cleanId]) {
+                let is3D = false;
+                let geometry = null;
+                if (bm.json && Array.isArray(bm.json.elements) && bm.json.elements.length > 0) {
+                    is3D = true;
+                    geometry = ModelConverter.parseMinecraftJsonModel(bm.json, cleanId);
+                } else {
+                    geometry = find3DClassModel(cleanId) || findGeoModel(cleanId);
+                    if (geometry) is3D = true;
+                }
+
+                if (is3D && geometry) {
+                    const matchedTex = findItemTexture(cleanId, cleanId);
+                    const langKey = `block.${modInfo.modId}.${cleanId}`;
+                    const displayName = modInfo.translations[langKey] || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+
+                    const blockItem = {
+                        id: cleanId,
+                        name: cleanId,
+                        displayName: displayName,
+                        modid: modInfo.modId,
+                        is3D: true,
+                        geometry: geometry,
+                        textureUrl: matchedTex ? matchedTex.url : null,
+                        textureData: matchedTex ? matchedTex.data : null,
+                        textureName: matchedTex ? matchedTex.name.replace(/\.png$/i, '') : cleanId,
+                        category: '3D Block Item',
+                        isFood: false,
+                        food: null,
+                        tool: null,
+                        armor: null,
+                        maxStackSize: 64,
+                        rawModel: bm.json
+                    };
+                    items.push(blockItem);
+                    itemMap[cleanId] = blockItem;
+                }
+            }
+        }
+
+        return items;
+    }
+
+    /**
+     * Parses and converts all custom blocks from any Forge, Fabric, NeoForge, or Quilt mod.
+     * Produces a generic block descriptor list consumed by BedrockGenerator.buildBlockBehaviorPack
+     * and BedrockGenerator.buildBlockResourcePack.
+     *
+     * Extracted per block:
+     *   - id, displayName
+     *   - geometry (3D class model or JSON model elements, or null for full_block)
+     *   - textures (block texture PNG data)
+     *   - lootTable (items dropped on breaking)
+     *   - recipe (crafting recipe JSON, if any)
+     *   - soundType (stone/wood/sand/glass/cloth/metal/grass/gravel/etc.)
+     *   - hardness (seconds to destroy, float)
+     *   - resistance (explosion resistance, float)
+     *   - lightEmission (0-15)
+     *   - isTransparent (alpha-test render)
+     */
+    static parseBlocks(modInfo, zip) {
+        const blocks = [];
+        const blockMap = {};
+
+        // ---- helpers ----
+        // fuzzy token-sorted texture match: "antlers_large.png" <-> "large_antlers"
+        const sortTokens = str => str.toLowerCase().replace(/[^a-z0-9]/g, '_').split('_').filter(Boolean).sort().join('_');
+
+        const findBlockTexture = (blockId) => {
+            const target = sortTokens(blockId);
+            const cleanId = blockId.toLowerCase();
+            const cleanNoBlock = cleanId.replace(/_block$/, '');
+
+            // Priority 1: exact name match in blockTextures
+            for (const t of modInfo.blockTextures || []) {
+                const bName = t.name.replace(/\.png$/i, '').toLowerCase();
+                if (bName === cleanId || bName === cleanNoBlock) return t;
+            }
+            // Priority 2: token-sorted fuzzy match in blockTextures
+            for (const t of modInfo.blockTextures || []) {
+                const bTokens = sortTokens(t.name.replace(/\.png$/i, ''));
+                if (bTokens === target) return t;
+            }
+            // Priority 3: suffix match (e.g. antlers/antlers_large.png for large_antlers)
+            for (const t of modInfo.blockTextures || []) {
+                const bName = t.name.replace(/\.png$/i, '').toLowerCase();
+                if (bName.endsWith(cleanId) || bName.endsWith(cleanNoBlock) ||
+                    cleanId.endsWith(bName) || cleanNoBlock.endsWith(bName)) return t;
+            }
+            // Priority 4: any texture whose path includes the block id tokens
+            const tokens = cleanId.split('_').filter(w => w.length > 2);
+            if (tokens.length > 0) {
+                for (const t of modInfo.blockTextures || []) {
+                    const bPath = t.path ? t.path.toLowerCase() : t.name.toLowerCase();
+                    if (tokens.every(tok => bPath.includes(tok))) return t;
+                }
+            }
+            return null;
+        };
+
+        // 3D class model lookup (same logic as in parseItems)
+        const find3DClassModel = (blockId) => {
+            const cleanIdAlpha = blockId.toLowerCase().replace(/[^a-z0-9]/g, '');
+            for (const cm of modInfo.classModels || []) {
+                const cAlpha = cm.className.toLowerCase().replace(/model$/i, '').replace(/[^a-z0-9]/g, '');
+                if (cAlpha === cleanIdAlpha ||
+                    cAlpha === `${cleanIdAlpha}block` ||
+                    `${cAlpha}block` === cleanIdAlpha ||
+                    cAlpha === cleanIdAlpha.replace(/block$/, '')) {
+                    return cm.geometry;
+                }
+            }
+            return null;
+        };
+
+        // Sound type inference from block class names / ids
+        const inferSoundType = (blockId) => {
+            const id = blockId.toLowerCase();
+            if (/bone|antler|horn|skull|skeleton/.test(id)) return 'bone_block';
+            if (/coral|clam|mussel|oyster|shell/.test(id)) return 'coral';
+            if (/glass|crystal|ice/.test(id)) return 'glass';
+            if (/wood|plank|log|beam|fence/.test(id)) return 'wood';
+            if (/sand|gravel|soul/.test(id)) return 'sand';
+            if (/wool|cloth|carpet/.test(id)) return 'cloth';
+            if (/metal|iron|gold|copper|steel|anvil/.test(id)) return 'metal';
+            if (/grass|leaf|leaves/.test(id)) return 'grass';
+            if (/snow/.test(id)) return 'snow';
+            if (/dirt|mud|clay/.test(id)) return 'gravel';
+            return 'stone';
+        };
+
+        // ---- process each block model ----
+        for (const bm of modInfo.blockModels || []) {
+            const cleanId = bm.name.replace(/\.json$/i, '').toLowerCase();
+            if (blockMap[cleanId]) continue;
+
+            let geometry = null;
+            let is3D = false;
+
+            // Try JSON block model elements first
+            if (bm.json && Array.isArray(bm.json.elements) && bm.json.elements.length > 0) {
+                try {
+                    geometry = ModelConverter.parseMinecraftJsonModel(bm.json, cleanId);
+                    if (geometry) is3D = true;
+                } catch (e) {}
+            } else if (bm.json && bm.json.parent) {
+                const parentPath = bm.json.parent.replace(/^[^:]+:/, '');
+                const parentModel = (modInfo.blockModels || []).find(b => b.path.toLowerCase().includes(parentPath.toLowerCase()) || b.name.replace(/\.json$/i, '').toLowerCase() === parentPath.split('/').pop().toLowerCase());
+                if (parentModel && parentModel.json && Array.isArray(parentModel.json.elements) && parentModel.json.elements.length > 0) {
+                    try {
+                        geometry = ModelConverter.parseMinecraftJsonModel(parentModel.json, cleanId);
+                        if (geometry) is3D = true;
+                    } catch (e) {}
+                }
+            }
+
+            // Try Java class model
+            if (!geometry) {
+                geometry = find3DClassModel(cleanId);
+                if (geometry) is3D = true;
+            }
+
+            // Find the best matching texture
+            let explicitTex = null;
+            if (bm.json && bm.json.textures) {
+                const rawTex = bm.json.textures.all || bm.json.textures.texture || bm.json.textures.top || Object.values(bm.json.textures)[0];
+                if (rawTex && typeof rawTex === 'string') {
+                    explicitTex = rawTex.split(':').pop().split('/').pop();
+                }
+            }
+            const matchedTex = (explicitTex ? findBlockTexture(explicitTex) : null) || findBlockTexture(cleanId);
+
+            // Display name from translations
+            const langKey1 = `block.${modInfo.modId}.${cleanId}`;
+            const langKey2 = `block.${modInfo.modId}.${cleanId}.name`;
+            const displayName = modInfo.translations[langKey1] ||
+                                modInfo.translations[langKey2] ||
+                                cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+
+            // Loot table
+            const loot = (modInfo.blockLootTables || []).find(lt => {
+                const ltId = lt.name.replace(/\.json$/i, '').toLowerCase();
+                return ltId === cleanId;
+            });
+
+            // Recipe
+            const recipe = (modInfo.recipes || []).find(r => {
+                const rId = r.name.replace(/\.json$/i, '').toLowerCase();
+                return rId === cleanId || (r.json && r.json.result && (r.json.result.id || '').split(':').pop().toLowerCase() === cleanId);
+            });
+
+            const block = {
+                id: cleanId,
+                name: cleanId,
+                displayName,
+                modid: modInfo.modId,
+                type: 'block',
+                isBlock: true,
+                is3D,
+                geometry,
+                textureUrl: matchedTex ? matchedTex.url : null,
+                textureData: matchedTex ? matchedTex.data : null,
+                textureName: matchedTex ? matchedTex.name.replace(/\.png$/i, '') : cleanId,
+                lootTable: loot ? loot.json : null,
+                recipe: recipe ? recipe.json : null,
+                soundType: inferSoundType(cleanId),
+                hardness: 1.5,
+                resistance: 6.0,
+                lightEmission: 0,
+                isTransparent: false,
+                rawModel: bm.json || null
+            };
+
+            blocks.push(block);
+            blockMap[cleanId] = block;
+        }
+
+        // Also pick up any block states that don't have an associated block model
+        for (const bs of modInfo.blockStates || []) {
+            const cleanId = bs.name.replace(/\.json$/i, '').toLowerCase();
+            if (blockMap[cleanId]) continue;
+
+            const displayName = (modInfo.translations[`block.${modInfo.modId}.${cleanId}`]) ||
+                                (modInfo.translations[`block.${modInfo.modId}.${cleanId}.name`]) ||
+                                cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+            const matchedTex = findBlockTexture(cleanId);
+            const geo = find3DClassModel(cleanId);
+
+            const block = {
+                id: cleanId,
+                name: cleanId,
+                displayName,
+                modid: modInfo.modId,
+                type: 'block',
+                isBlock: true,
+                is3D: !!geo,
+                geometry: geo,
+                textureUrl: matchedTex ? matchedTex.url : null,
+                textureData: matchedTex ? matchedTex.data : null,
+                textureName: matchedTex ? matchedTex.name.replace(/\.png$/i, '') : cleanId,
+                lootTable: null,
+                recipe: null,
+                soundType: inferSoundType(cleanId),
+                hardness: 1.5,
+                resistance: 6.0,
+                lightEmission: 0,
+                isTransparent: false,
+                rawModel: null
+            };
+            blocks.push(block);
+            blockMap[cleanId] = block;
+        }
+
+        // Also pick up any block loot tables that don't have an associated block model (data-only blocks)
+        for (const lt of modInfo.blockLootTables || []) {
+            const cleanId = lt.name.replace(/\.json$/i, '').toLowerCase();
+            if (blockMap[cleanId]) continue;
+
+            const displayName = (modInfo.translations[`block.${modInfo.modId}.${cleanId}`]) ||
+                                cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+            const matchedTex = findBlockTexture(cleanId);
+
+            const block = {
+                id: cleanId,
+                name: cleanId,
+                displayName,
+                modid: modInfo.modId,
+                type: 'block',
+                isBlock: true,
+                is3D: false,
+                geometry: null,
+                textureUrl: matchedTex ? matchedTex.url : null,
+                textureData: matchedTex ? matchedTex.data : null,
+                textureName: matchedTex ? matchedTex.name.replace(/\.png$/i, '') : cleanId,
+                lootTable: lt.json || null,
+                recipe: null,
+                soundType: inferSoundType(cleanId),
+                hardness: 1.5,
+                resistance: 6.0,
+                lightEmission: 0,
+                isTransparent: false,
+                rawModel: null
+            };
+            blocks.push(block);
+            blockMap[cleanId] = block;
+        }
+
+        return blocks;
     }
 }
 

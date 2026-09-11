@@ -8,6 +8,8 @@ let currentMod = null;
 let selectedEntity = null;
 let currentNamespace = 'rpc';
 let selectedEntityIds = new Set();
+let selectedItemIds = new Set();
+let selectedBlockIds = new Set();
 let namespaceUserModified = false;
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -15,6 +17,8 @@ document.addEventListener('DOMContentLoaded', () => {
     initDropzone();
     initTabs();
     initEntitiesToolbar();
+    initItemsToolbar();
+    initBlocksToolbar();
     initModal();
     initCodeEditor();
 });
@@ -55,7 +59,12 @@ function updateEntityIdentifiers() {
     });
     if (selectedEntity) {
         const titleEl = document.getElementById('modalTitle');
-        if (titleEl) titleEl.textContent = `${selectedEntity.name} (${currentNamespace}:${selectedEntity.id}) - Bedrock Model & Behavior`;
+        if (titleEl) {
+            const isBlock = selectedEntity.isBlock || selectedEntity.type === 'block';
+            const isItem = selectedEntity.isItem || selectedEntity.type === 'item';
+            const suffix = isBlock ? 'Bedrock 3D Block' : isItem ? 'Bedrock 3D Item' : 'Bedrock Model & Behavior';
+            titleEl.textContent = `${selectedEntity.displayName || selectedEntity.name || selectedEntity.id} (${currentNamespace}:${selectedEntity.id}) - ${suffix}`;
+        }
     }
 }
 
@@ -195,9 +204,41 @@ function renderModData() {
     document.getElementById('metaVersion').textContent = `v${currentMod.version || '1.0.0'}`;
     document.getElementById('metaEntityCount').textContent = `${currentMod.entities.length} Entities`;
 
+    const itemBadge = document.getElementById('metaItemCount');
+    if (itemBadge) {
+        if (currentMod.items && currentMod.items.length > 0) {
+            itemBadge.textContent = `${currentMod.items.length} Items`;
+            itemBadge.style.display = 'inline-block';
+        } else {
+            itemBadge.style.display = 'none';
+        }
+    }
+
+    const blockBadge = document.getElementById('metaBlockCount');
+    if (blockBadge) {
+        if (currentMod.blocks && currentMod.blocks.length > 0) {
+            blockBadge.textContent = `${currentMod.blocks.length} Blocks`;
+            blockBadge.style.display = 'inline-block';
+        } else {
+            blockBadge.style.display = 'none';
+        }
+    }
+
     // Render Entity Grid & select all by default
     selectedEntityIds.clear();
     currentMod.entities.forEach(e => selectedEntityIds.add(e.id));
+
+    // Select all items by default
+    selectedItemIds.clear();
+    if (currentMod.items) {
+        currentMod.items.forEach(i => selectedItemIds.add(i.id));
+    }
+
+    // Select all blocks by default
+    selectedBlockIds.clear();
+    if (currentMod.blocks) {
+        currentMod.blocks.forEach(b => selectedBlockIds.add(b.id));
+    }
 
     renderEntitiesTab();
     renderTexturesTab();
@@ -364,28 +405,37 @@ function renderEntitiesTab() {
 }
 
 /**
- * Batch Export Selected Entities to .mcaddon or .mcpack
+ * Batch Export Selected Entities, Items, and Blocks to .mcaddon or .mcpack
  */
 async function exportSelectedAddon(type = 'mcaddon') {
-    if (!currentMod || !currentMod.entities) return;
+    if (!currentMod) return;
 
-    const selectedList = currentMod.entities.filter(e => selectedEntityIds.has(e.id));
-    if (selectedList.length === 0) {
-        alert('Please select at least one entity using the checkboxes!');
+    const selectedEntities = (currentMod.entities || []).filter(e => selectedEntityIds.has(e.id));
+    const selectedItems = (currentMod.items || []).filter(i => selectedItemIds.has(i.id));
+    const selectedBlocks = (currentMod.blocks || []).filter(b => selectedBlockIds.has(b.id));
+
+    if (selectedEntities.length === 0 && selectedItems.length === 0 && selectedBlocks.length === 0) {
+        alert('Please select at least one entity, item, or block using the checkboxes!');
         return;
     }
 
-    showToast(`Packaging ${selectedList.length} entities into unified Bedrock addon...`);
+    const countParts = [];
+    if (selectedEntities.length > 0) countParts.push(`${selectedEntities.length} entities`);
+    if (selectedItems.length > 0) countParts.push(`${selectedItems.length} items`);
+    if (selectedBlocks.length > 0) countParts.push(`${selectedBlocks.length} blocks`);
+    const countDesc = countParts.join(', ');
+
+    showToast(`Packaging ${countDesc} into unified Bedrock addon...`);
 
     const options = {
         namespace: currentNamespace,
         packName: `${currentMod.displayName || currentNamespace} Addon`,
-        walkSpeed: 0.25,
-        health: 20
+        items: selectedItems,
+        blocks: selectedBlocks
     };
 
     try {
-        const pkg = await BedrockGenerator.generateMultiAddonPackage(selectedList, options);
+        const pkg = await BedrockGenerator.generateMultiAddonPackage(selectedEntities, options);
 
         let blobToDownload, filename;
         if (type === 'mcaddon') {
@@ -400,7 +450,7 @@ async function exportSelectedAddon(type = 'mcaddon') {
         }
 
         downloadBlob(blobToDownload, filename);
-        showToast(`Downloaded ${filename} (${selectedList.length} entities included)!`);
+        showToast(`Downloaded ${filename} (${countDesc} included)! Ready for Bedrock.`);
     } catch (err) {
         console.error(err);
         alert(`Export error: ${err.message}`);
@@ -444,63 +494,634 @@ function renderTexturesTab() {
 }
 
 /**
- * Render Blocks & Items Tab
+ * Items Toolbar & Selection Handling
  */
-function renderBlocksTab() {
-    const container = document.getElementById('blocksContainer');
-    container.innerHTML = '';
+function initItemsToolbar() {
+    const cbAll = document.getElementById('cbSelectAllItems');
+    if (cbAll) {
+        cbAll.addEventListener('change', () => {
+            if (!currentMod || !currentMod.items) return;
+            if (cbAll.checked) {
+                currentMod.items.forEach(i => selectedItemIds.add(i.id));
+            } else {
+                selectedItemIds.clear();
+            }
+            updateItemsSelectionUI();
+        });
+    }
 
-    const blocksAndItems = currentMod.blocksAndItems || [];
-    const count = blocksAndItems.length + currentMod.blockModels.length + currentMod.itemModels.length;
-    if (count === 0) {
-        container.innerHTML = '<div class="empty-state"><p>No blocks, items, or recipes found in mod assets.</p></div>';
+    const searchInput = document.getElementById('itemSearchInput');
+    if (searchInput) {
+        searchInput.addEventListener('input', () => renderFilteredItems());
+    }
+
+    const catFilter = document.getElementById('itemCategoryFilter');
+    if (catFilter) {
+        catFilter.addEventListener('change', () => renderFilteredItems());
+    }
+
+    const btnItemsAddon = document.getElementById('btnExportSelectedItemsAddon');
+    if (btnItemsAddon) btnItemsAddon.addEventListener('click', () => exportSelectedItems('mcaddon'));
+
+    const btnItemsRP = document.getElementById('btnExportSelectedItemsRP');
+    if (btnItemsRP) btnItemsRP.addEventListener('click', () => exportSelectedItems('rp'));
+
+    const btnItemsBP = document.getElementById('btnExportSelectedItemsBP');
+    if (btnItemsBP) btnItemsBP.addEventListener('click', () => exportSelectedItems('bp'));
+}
+
+async function exportSelectedItems(type = 'mcaddon') {
+    if (!currentMod || !currentMod.items) return;
+    const selectedItems = currentMod.items.filter(i => selectedItemIds.has(i.id));
+    if (selectedItems.length === 0) {
+        alert('Please select at least one item using the checkboxes!');
         return;
     }
 
-    const list = document.createElement('div');
-    list.style.display = 'grid';
-    list.style.gridTemplateColumns = 'repeat(auto-fill, minmax(240px, 1fr))';
-    list.style.gap = '12px';
+    showToast(`Packaging ${selectedItems.length} items into Bedrock Add-on...`);
 
-    blocksAndItems.forEach(b => {
-        const div = document.createElement('div');
-        div.className = 'texture-item';
-        div.style.flexDirection = 'column';
-        div.style.alignItems = 'flex-start';
-        div.style.padding = '12px';
-        div.style.background = 'var(--bg-card)';
-        div.style.border = '1px solid var(--border-color)';
-        div.style.borderRadius = 'var(--radius-md)';
-        div.innerHTML = `
-            <div style="display: flex; justify-content: space-between; width: 100%; align-items: center; margin-bottom: 6px;">
-                <span style="font-weight: 600; font-size: 14px; color: var(--text-main);">${b.name}</span>
-                <span class="badge badge-loader" style="font-size: 9px;">${b.type}</span>
+    const options = {
+        namespace: currentNamespace,
+        packName: `${currentMod.displayName || currentNamespace} Items`,
+        items: selectedItems
+    };
+
+    try {
+        const pkg = await BedrockGenerator.generateMultiItemPackage(selectedItems, options);
+
+        let blobToDownload, filename;
+        if (type === 'mcaddon') {
+            blobToDownload = pkg.mcaddonBlob;
+            filename = pkg.filenames.mcaddon;
+        } else if (type === 'rp') {
+            blobToDownload = pkg.rpBlob;
+            filename = pkg.filenames.rp;
+        } else {
+            blobToDownload = pkg.bpBlob;
+            filename = pkg.filenames.bp;
+        }
+
+        downloadBlob(blobToDownload, filename);
+        showToast(`Downloaded ${filename} (${selectedItems.length} items)! Ready for Bedrock.`);
+    } catch (err) {
+        console.error(err);
+        alert(`Item export error: ${err.message}`);
+    }
+}
+
+function updateItemsSelectionUI() {
+    const total = currentMod && currentMod.items ? currentMod.items.length : 0;
+    const count = selectedItemIds.size;
+
+    const badge = document.getElementById('selectedItemsCountBadge');
+    if (badge) badge.textContent = `${count} / ${total} Selected`;
+
+    const cbAll = document.getElementById('cbSelectAllItems');
+    if (cbAll) {
+        cbAll.checked = count === total && total > 0;
+        cbAll.indeterminate = count > 0 && count < total;
+    }
+
+    // Update individual cards
+    if (currentMod && currentMod.items) {
+        currentMod.items.forEach(item => {
+            const card = document.getElementById(`item-card-${item.id}`);
+            const cb = card ? card.querySelector('.item-checkbox') : null;
+            const isSelected = selectedItemIds.has(item.id);
+            if (card) card.classList.toggle('selected', isSelected);
+            if (cb) cb.checked = isSelected;
+        });
+    }
+}
+
+/**
+ * Render Blocks & Items Tab
+ */
+function renderBlocksTab() {
+    const itemsGrid = document.getElementById('itemsGrid');
+    const itemsToolbar = document.getElementById('itemsToolbar');
+    const itemsBadge = document.getElementById('itemsSectionBadge');
+
+    const blocksSection = document.getElementById('blocksSection');
+    const blocksToolbar = document.getElementById('blocksToolbar');
+    const blocksGrid = document.getElementById('blocksGrid');
+    const blocksBadge = document.getElementById('blocksSectionBadge');
+
+    const blockSection = document.getElementById('blockModelsSection');
+    const blocksContainer = document.getElementById('blocksContainer');
+
+    // 1. Items Section
+    const items = currentMod ? (currentMod.items || []) : [];
+    if (itemsBadge) {
+        itemsBadge.textContent = `${items.length} Items`;
+        itemsBadge.style.display = items.length > 0 ? 'inline-block' : 'none';
+    }
+
+    if (itemsGrid) {
+        if (items.length === 0) {
+            if (itemsToolbar) itemsToolbar.style.display = 'none';
+            itemsGrid.innerHTML = '<div class="empty-state"><p>No converted items loaded yet. Drop a mod archive above.</p></div>';
+        } else {
+            if (itemsToolbar) itemsToolbar.style.display = 'flex';
+            updateItemsSelectionUI();
+            renderFilteredItems();
+        }
+    }
+
+    // 2. Blocks Section
+    const blocks = currentMod ? (currentMod.blocks || []) : [];
+    if (blocksBadge) blocksBadge.textContent = `${blocks.length} Blocks`;
+
+    if (blocksSection) {
+        if (blocks.length === 0) {
+            blocksSection.style.display = 'none';
+            if (blocksToolbar) blocksToolbar.style.display = 'none';
+            if (blocksGrid) blocksGrid.innerHTML = '<div class="empty-state"><p>No converted blocks found in this mod.</p></div>';
+        } else {
+            blocksSection.style.display = 'block';
+            if (blocksToolbar) blocksToolbar.style.display = 'flex';
+            updateBlocksSelectionUI();
+            renderFilteredBlocks();
+        }
+    }
+
+    // 3. Raw Block Models & Recipes Collapsible Section
+    if (blockSection && blocksContainer) {
+        blocksContainer.innerHTML = '';
+        const blocksAndItems = currentMod ? (currentMod.blocksAndItems || []) : [];
+        const extraBlocks = blocksAndItems.concat(currentMod ? (currentMod.blockModels || []) : []);
+        if (extraBlocks.length > 0) {
+            blockSection.style.display = 'block';
+            const list = document.createElement('div');
+            list.style.display = 'grid';
+            list.style.gridTemplateColumns = 'repeat(auto-fill, minmax(240px, 1fr))';
+            list.style.gap = '12px';
+
+            blocksAndItems.forEach(b => {
+                const div = document.createElement('div');
+                div.className = 'texture-item';
+                div.style.flexDirection = 'column';
+                div.style.alignItems = 'flex-start';
+                div.style.padding = '12px';
+                div.style.background = 'var(--bg-card)';
+                div.style.border = '1px solid var(--border-color)';
+                div.style.borderRadius = 'var(--radius-md)';
+                div.innerHTML = `
+                    <div style="display: flex; justify-content: space-between; width: 100%; align-items: center; margin-bottom: 6px;">
+                        <span style="font-weight: 600; font-size: 14px; color: var(--text-main);">${b.name}</span>
+                        <span class="badge badge-loader" style="font-size: 9px;">${b.type}</span>
+                    </div>
+                    ${b.recipe ? `<div style="font-size: 11px; color: var(--text-muted); margin-bottom: 4px;"><strong>Recipe:</strong> ${b.recipe}</div>` : ''}
+                    ${b.lootTable ? `<div style="font-size: 11px; color: var(--text-muted);"><strong>Loot:</strong> ${b.lootTable.split('/').pop()}</div>` : ''}
+                `;
+                list.appendChild(div);
+            });
+
+            blocksContainer.appendChild(list);
+        } else {
+            blockSection.style.display = 'none';
+        }
+    }
+}
+
+/**
+ * Filter and Render Item Cards
+ */
+function renderFilteredItems() {
+    const grid = document.getElementById('itemsGrid');
+    if (!grid || !currentMod || !currentMod.items) return;
+    grid.innerHTML = '';
+
+    const query = (document.getElementById('itemSearchInput')?.value || '').toLowerCase().trim();
+    const cat = document.getElementById('itemCategoryFilter')?.value || 'all';
+
+    const filtered = currentMod.items.filter(item => {
+        if (query && !item.name.toLowerCase().includes(query) && !item.displayName.toLowerCase().includes(query) && !item.id.toLowerCase().includes(query)) {
+            return false;
+        }
+        if (cat !== 'all') {
+            if (cat === '3D Item' && !item.is3D) return false;
+            if (cat === 'Food' && !item.isFood) return false;
+            if (cat === 'Weapon' && item.category !== 'Weapon') return false;
+            if (cat === 'Tool' && item.category !== 'Tool') return false;
+            if (cat === 'Armor' && item.category !== 'Armor') return false;
+            if (cat === 'Egg' && item.category !== 'Egg') return false;
+            if (cat === 'Drink' && item.category !== 'Drink') return false;
+            if (cat === 'Bucket' && item.category !== 'Bucket') return false;
+            if (cat === 'Spawn Egg' && item.category !== 'Spawn Egg') return false;
+            if (cat === 'Item' && item.category !== 'Item') return false;
+        }
+        return true;
+    });
+
+    if (filtered.length === 0) {
+        grid.innerHTML = '<div class="empty-state" style="grid-column: 1 / -1;"><p>No items match the current filter.</p></div>';
+        return;
+    }
+
+    filtered.forEach(item => {
+        const isSelected = selectedItemIds.has(item.id);
+        const card = document.createElement('div');
+        card.className = `entity-card ${isSelected ? 'selected' : ''}`;
+        card.id = `item-card-${item.id}`;
+
+        // Generate isometric 3D thumbnail if 3D item with geometry
+        let thumbContent = '';
+        if (item.is3D && item.geometry && typeof Viewport3D !== 'undefined') {
+            const thumbUrl = Viewport3D.renderThumbnail(item.geometry, null, 64, 64);
+            thumbContent = `<img class="entity-thumb" src="${thumbUrl}" alt="${item.displayName}" style="object-fit: contain;">`;
+        } else if (item.textureUrl) {
+            thumbContent = `<img class="entity-thumb" src="${item.textureUrl}" alt="${item.displayName}">`;
+        } else {
+            thumbContent = `<div class="entity-thumb" style="display: flex; align-items: center; justify-content: center; font-size: 24px;">📦</div>`;
+        }
+
+        // Build feature badges
+        const badges = [];
+        if (item.is3D) {
+            badges.push('<span class="badge badge-loader" style="font-size: 10px; background: rgba(59, 130, 246, 0.15); color: #3b82f6;">📦 3D Model</span>');
+        }
+        if (item.isFood && item.food) {
+            const satPct = Math.round((item.food.saturation_modifier || 0.6) * 100);
+            badges.push(`<span class="badge badge-success" style="font-size: 10px; background: rgba(16, 185, 129, 0.15); color: #10b981;">🍽️ +${item.food.nutrition || 4} (${satPct}% Sat)</span>`);
+            if (item.food.isMeat) {
+                badges.push('<span class="badge" style="font-size: 10px; background: rgba(239, 68, 68, 0.12); color: #ef4444;">🥩 Meat</span>');
+            }
+        }
+        if (item.tool) {
+            badges.push(`<span class="badge" style="font-size: 10px; background: rgba(245, 158, 11, 0.15); color: #f59e0b;">⚔️ +${item.tool.damage || 4} Dmg (Dur: ${item.tool.durability || 250})</span>`);
+        }
+        if (item.category === 'Egg') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(234, 179, 8, 0.15); color: #eab308;">🥚 Throwable Egg</span>');
+        }
+        if (item.category === 'Drink') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(14, 165, 233, 0.15); color: #0ea5e9;">🍶 Drink</span>');
+        }
+        if (item.category === 'Bucket') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(100, 116, 139, 0.15); color: #94a3b8;">🪣 Bucket</span>');
+        }
+        if (item.category === 'Armor' || item.armor) {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(168, 85, 247, 0.15); color: #a855f7;">🛡️ Wearable</span>');
+        }
+        if (item.category === 'Spawn Egg') {
+            badges.push('<span class="badge badge-version" style="font-size: 10px;">🥚 Spawn Egg</span>');
+        }
+
+        card.innerHTML = `
+            <div class="entity-card-select">
+                <input type="checkbox" class="item-checkbox" data-id="${item.id}" ${isSelected ? 'checked' : ''} aria-label="Select ${item.displayName}">
             </div>
-            ${b.recipe ? `<div style="font-size: 11px; color: var(--text-muted); margin-bottom: 4px;"><strong>Recipe:</strong> ${b.recipe}</div>` : ''}
-            ${b.lootTable ? `<div style="font-size: 11px; color: var(--text-muted);"><strong>Loot:</strong> ${b.lootTable.split('/').pop()}</div>` : ''}
+            <div class="entity-card-top">
+                ${thumbContent}
+                <div class="entity-info">
+                    <div class="entity-title" title="${item.displayName}">${item.displayName}</div>
+                    <div class="entity-id" style="margin-top: 2px;">${currentNamespace}:${item.id}</div>
+                    <div style="display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px;">
+                        ${badges.join('')}
+                    </div>
+                </div>
+            </div>
+            <div class="entity-card-footer">
+                ${item.is3D && item.geometry ? `<button class="btn btn-secondary btn-sm btn-preview-item-3d" data-id="${item.id}">Inspect 3D</button>` : ''}
+                <button class="btn btn-secondary btn-sm btn-view-item-json" data-id="${item.id}">View BP JSON</button>
+                <button class="btn btn-success btn-sm btn-export-single-item" data-id="${item.id}" title="Export 1-Click .mcaddon">Export</button>
+            </div>
         `;
-        list.appendChild(div);
+
+        // Checkbox click
+        const cb = card.querySelector('.item-checkbox');
+        cb.addEventListener('change', e => {
+            e.stopPropagation();
+            if (cb.checked) selectedItemIds.add(item.id);
+            else selectedItemIds.delete(item.id);
+            card.classList.toggle('selected', cb.checked);
+            updateItemsSelectionUI();
+        });
+
+        // 3D Preview click
+        const btn3d = card.querySelector('.btn-preview-item-3d');
+        if (btn3d) {
+            btn3d.addEventListener('click', e => {
+                e.stopPropagation();
+                openStandaloneEntity({
+                    id: item.id,
+                    name: item.displayName,
+                    modid: currentNamespace,
+                    type: 'item',
+                    isItem: true,
+                    geometry: item.geometry,
+                    textureUrl: item.textureUrl,
+                    textureData: item.textureData
+                });
+            });
+        }
+
+        // View JSON click
+        const btnJson = card.querySelector('.btn-view-item-json');
+        if (btnJson) {
+            btnJson.addEventListener('click', e => {
+                e.stopPropagation();
+                const bpFiles = BedrockGenerator.buildItemBehaviorPack(item, { namespace: currentNamespace });
+                const jsonText = bpFiles[`items/${item.id}.json`] || JSON.stringify(bpFiles, null, 2);
+                
+                // Show in code converter tab or modal
+                const codeTabBtn = document.querySelector('[data-tab="code"]');
+                const outputEl = document.getElementById('codeEditorOutput');
+                if (codeTabBtn && outputEl) {
+                    outputEl.value = jsonText;
+                    codeTabBtn.click();
+                    showToast(`Loaded ${item.displayName} Bedrock BP JSON in Code Converter!`);
+                } else {
+                    alert(jsonText);
+                }
+            });
+        }
+
+        // Export single item click
+        const btnExportItem = card.querySelector('.btn-export-single-item');
+        if (btnExportItem) {
+            btnExportItem.addEventListener('click', async e => {
+                e.stopPropagation();
+                showToast(`Packaging ${item.displayName} item addon...`);
+                try {
+                    const pkg = await BedrockGenerator.generateItemPackage(item, {
+                        namespace: currentNamespace,
+                        packName: `${currentNamespace.toUpperCase()} ${item.displayName}`
+                    });
+                    downloadBlob(pkg.mcaddonBlob, `${currentNamespace}_${item.id}.mcaddon`);
+                    showToast(`Downloaded ${currentNamespace}_${item.id}.mcaddon! Ready for Bedrock.`);
+                } catch (err) {
+                    console.error(err);
+                    alert(`Item export error: ${err.message}`);
+                }
+            });
+        }
+
+        grid.appendChild(card);
+    });
+}
+
+/**
+ * Blocks Toolbar & Selection Handling
+ */
+function initBlocksToolbar() {
+    const cbAll = document.getElementById('cbSelectAllBlocks');
+    if (cbAll) {
+        cbAll.addEventListener('change', () => {
+            if (!currentMod || !currentMod.blocks) return;
+            if (cbAll.checked) {
+                currentMod.blocks.forEach(b => selectedBlockIds.add(b.id));
+            } else {
+                selectedBlockIds.clear();
+            }
+            updateBlocksSelectionUI();
+        });
+    }
+
+    const searchInput = document.getElementById('blockSearchInput');
+    if (searchInput) {
+        searchInput.addEventListener('input', () => renderFilteredBlocks());
+    }
+
+    const typeFilter = document.getElementById('blockTypeFilter');
+    if (typeFilter) {
+        typeFilter.addEventListener('change', () => renderFilteredBlocks());
+    }
+
+    const btnBlocksAddon = document.getElementById('btnExportSelectedBlocksAddon');
+    if (btnBlocksAddon) btnBlocksAddon.addEventListener('click', () => exportSelectedBlocks('mcaddon'));
+
+    const btnBlocksRP = document.getElementById('btnExportSelectedBlocksRP');
+    if (btnBlocksRP) btnBlocksRP.addEventListener('click', () => exportSelectedBlocks('rp'));
+
+    const btnBlocksBP = document.getElementById('btnExportSelectedBlocksBP');
+    if (btnBlocksBP) btnBlocksBP.addEventListener('click', () => exportSelectedBlocks('bp'));
+}
+
+function updateBlocksSelectionUI() {
+    const total = currentMod && currentMod.blocks ? currentMod.blocks.length : 0;
+    const count = selectedBlockIds.size;
+
+    const badge = document.getElementById('selectedBlocksCountBadge');
+    if (badge) badge.textContent = `${count} / ${total} Selected`;
+
+    const cbAll = document.getElementById('cbSelectAllBlocks');
+    if (cbAll) {
+        cbAll.checked = count === total && total > 0;
+        cbAll.indeterminate = count > 0 && count < total;
+    }
+
+    // Update individual cards
+    if (currentMod && currentMod.blocks) {
+        currentMod.blocks.forEach(block => {
+            const card = document.getElementById(`block-card-${block.id}`);
+            const cb = card ? card.querySelector('.block-checkbox') : null;
+            const isSelected = selectedBlockIds.has(block.id);
+            if (card) card.classList.toggle('selected', isSelected);
+            if (cb) cb.checked = isSelected;
+        });
+    }
+}
+
+async function exportSelectedBlocks(type = 'mcaddon') {
+    if (!currentMod || !currentMod.blocks) return;
+    const selectedBlocks = currentMod.blocks.filter(b => selectedBlockIds.has(b.id));
+    if (selectedBlocks.length === 0) {
+        alert('Please select at least one block using the checkboxes!');
+        return;
+    }
+
+    showToast(`Packaging ${selectedBlocks.length} blocks into Bedrock Add-on...`);
+
+    const options = {
+        namespace: currentNamespace,
+        packName: `${currentMod.displayName || currentNamespace} Blocks`,
+        blocks: selectedBlocks
+    };
+
+    try {
+        const pkg = await BedrockGenerator.generateMultiBlockPackage(selectedBlocks, options);
+
+        let blobToDownload, filename;
+        if (type === 'mcaddon') {
+            blobToDownload = pkg.mcaddonBlob;
+            filename = pkg.filenames.mcaddon;
+        } else if (type === 'rp') {
+            blobToDownload = pkg.rpBlob;
+            filename = pkg.filenames.rp;
+        } else {
+            blobToDownload = pkg.bpBlob;
+            filename = pkg.filenames.bp;
+        }
+
+        downloadBlob(blobToDownload, filename);
+        showToast(`Downloaded ${filename} (${selectedBlocks.length} blocks)! Ready for Bedrock.`);
+    } catch (err) {
+        console.error(err);
+        alert(`Block export error: ${err.message}`);
+    }
+}
+
+/**
+ * Filter and Render Block Cards
+ */
+function renderFilteredBlocks() {
+    const grid = document.getElementById('blocksGrid');
+    if (!grid || !currentMod || !currentMod.blocks) return;
+    grid.innerHTML = '';
+
+    const query = (document.getElementById('blockSearchInput')?.value || '').toLowerCase().trim();
+    const typeFilter = document.getElementById('blockTypeFilter')?.value || 'all';
+
+    const filtered = currentMod.blocks.filter(block => {
+        if (query && !block.name.toLowerCase().includes(query) && !block.displayName.toLowerCase().includes(query) && !block.id.toLowerCase().includes(query)) {
+            return false;
+        }
+        if (typeFilter === '3D' && !block.is3D) return false;
+        if (typeFilter === 'cube' && block.is3D) return false;
+        return true;
     });
 
-    currentMod.blockModels.forEach(m => {
-        const cleanId = m.name.replace(/\.json$/i, '').toLowerCase();
-        if (blocksAndItems.some(b => b.id === cleanId)) return;
-        const div = document.createElement('div');
-        div.className = 'texture-item';
-        div.innerHTML = `<span style="font-weight: 500;">${m.name}</span><span class="badge badge-loader" style="font-size: 9px;">Block Model</span>`;
-        list.appendChild(div);
-    });
+    if (filtered.length === 0) {
+        grid.innerHTML = '<div class="empty-state" style="grid-column: 1 / -1;"><p>No blocks match the current filter.</p></div>';
+        return;
+    }
 
-    currentMod.itemModels.forEach(m => {
-        const cleanId = m.name.replace(/\.json$/i, '').toLowerCase();
-        if (blocksAndItems.some(b => b.id === cleanId)) return;
-        const div = document.createElement('div');
-        div.className = 'texture-item';
-        div.innerHTML = `<span style="font-weight: 500;">${m.name}</span><span class="badge badge-version" style="font-size: 9px;">Item Model</span>`;
-        list.appendChild(div);
-    });
+    filtered.forEach(block => {
+        const isSelected = selectedBlockIds.has(block.id);
+        const card = document.createElement('div');
+        card.className = `entity-card ${isSelected ? 'selected' : ''}`;
+        card.id = `block-card-${block.id}`;
 
-    container.appendChild(list);
+        // 3D or 2D thumbnail
+        let thumbContent = '';
+        if (block.is3D && block.geometry && typeof Viewport3D !== 'undefined') {
+            const thumbUrl = Viewport3D.renderThumbnail(block.geometry, null, 64, 64);
+            thumbContent = `<img class="entity-thumb" src="${thumbUrl}" alt="${block.displayName}" style="object-fit: contain;">`;
+        } else if (block.textureUrl) {
+            thumbContent = `<img class="entity-thumb" src="${block.textureUrl}" alt="${block.displayName}">`;
+        } else {
+            thumbContent = `<div class="entity-thumb" style="display: flex; align-items: center; justify-content: center; font-size: 24px;">🧱</div>`;
+        }
+
+        // Badges
+        const badges = [];
+        if (block.is3D) {
+            badges.push('<span class="badge badge-loader" style="font-size: 10px; background: rgba(59, 130, 246, 0.15); color: #3b82f6;">📦 3D Model</span>');
+        } else {
+            badges.push('<span class="badge badge-version" style="font-size: 10px;">Cube Block</span>');
+        }
+        if (block.soundType) {
+            badges.push(`<span class="badge badge-loader" style="font-size: 10px;">🔊 ${block.soundType}</span>`);
+        }
+        if (block.hardness != null) {
+            badges.push(`<span class="badge badge-count" style="font-size: 10px;">⛏️ ${block.hardness}s</span>`);
+        }
+        if (block.resistance != null) {
+            badges.push(`<span class="badge badge-count" style="font-size: 10px;">💥 ${block.resistance}</span>`);
+        }
+        if (block.lightEmission > 0) {
+            badges.push(`<span class="badge badge-loader" style="font-size: 10px; background: rgba(234, 179, 8, 0.15); color: #eab308;">💡 ${block.lightEmission}</span>`);
+        }
+
+        card.innerHTML = `
+            <div class="entity-card-select">
+                <input type="checkbox" class="block-checkbox" data-id="${block.id}" ${isSelected ? 'checked' : ''} aria-label="Select ${block.displayName}">
+            </div>
+            <div class="entity-card-top">
+                ${thumbContent}
+                <div class="entity-info">
+                    <div class="entity-title" title="${block.displayName}">${block.displayName}</div>
+                    <div class="entity-id" style="margin-top: 2px;">${currentNamespace}:${block.id}</div>
+                    <div style="display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px;">
+                        ${badges.join('')}
+                    </div>
+                </div>
+            </div>
+            <div class="entity-card-footer">
+                ${block.is3D && block.geometry ? `<button class="btn btn-secondary btn-sm btn-preview-block-3d" data-id="${block.id}">Inspect 3D</button>` : ''}
+                <button class="btn btn-secondary btn-sm btn-view-block-json" data-id="${block.id}">View BP JSON</button>
+                <button class="btn btn-success btn-sm btn-export-single-block" data-id="${block.id}" title="Export 1-Click .mcaddon">Export</button>
+            </div>
+        `;
+
+        // Checkbox click
+        const cb = card.querySelector('.block-checkbox');
+        if (cb) {
+            cb.addEventListener('change', e => {
+                e.stopPropagation();
+                if (cb.checked) selectedBlockIds.add(block.id);
+                else selectedBlockIds.delete(block.id);
+                card.classList.toggle('selected', cb.checked);
+                updateBlocksSelectionUI();
+            });
+        }
+
+        // 3D preview click
+        const btn3d = card.querySelector('.btn-preview-block-3d');
+        if (btn3d) {
+            btn3d.addEventListener('click', e => {
+                e.stopPropagation();
+                openStandaloneEntity({
+                    id: block.id,
+                    name: block.displayName,
+                    displayName: block.displayName,
+                    modid: currentNamespace,
+                    type: 'block',
+                    isBlock: true,
+                    geometry: block.geometry,
+                    textureUrl: block.textureUrl,
+                    textureData: block.textureData,
+                    soundType: block.soundType,
+                    hardness: block.hardness,
+                    resistance: block.resistance,
+                    lightEmission: block.lightEmission
+                });
+            });
+        }
+
+        // View JSON click
+        const btnJson = card.querySelector('.btn-view-block-json');
+        if (btnJson) {
+            btnJson.addEventListener('click', e => {
+                e.stopPropagation();
+                const bpFiles = BedrockGenerator.buildBlockBehaviorPack(block, { namespace: currentNamespace });
+                const jsonText = bpFiles[`blocks/${block.id}.json`] || JSON.stringify(bpFiles, null, 2);
+
+                const codeTabBtn = document.querySelector('[data-tab="code"]');
+                const outputEl = document.getElementById('codeEditorOutput');
+                if (codeTabBtn && outputEl) {
+                    outputEl.value = jsonText;
+                    codeTabBtn.click();
+                    showToast(`Loaded ${block.displayName} Bedrock BP JSON in Code Converter!`);
+                } else {
+                    alert(jsonText);
+                }
+            });
+        }
+
+        // Export single block click
+        const btnExport = card.querySelector('.btn-export-single-block');
+        if (btnExport) {
+            btnExport.addEventListener('click', async e => {
+                e.stopPropagation();
+                showToast(`Packaging ${block.displayName} block addon...`);
+                try {
+                    const pkg = await BedrockGenerator.generateBlockPackage(block, {
+                        namespace: currentNamespace,
+                        packName: `${currentNamespace.toUpperCase()} ${block.displayName}`
+                    });
+                    downloadBlob(pkg.mcaddonBlob, `${currentNamespace}_${block.id}.mcaddon`);
+                    showToast(`Downloaded ${currentNamespace}_${block.id}.mcaddon! Ready for Bedrock.`);
+                } catch (err) {
+                    console.error(err);
+                    alert(`Block export error: ${err.message}`);
+                }
+            });
+        }
+
+        grid.appendChild(card);
+    });
 }
 
 /**
@@ -624,31 +1245,57 @@ function initModal() {
 
 function openEntityModal(ent) {
     selectedEntity = ent;
+    const isBlock = ent.isBlock || ent.type === 'block';
+    const isItem = ent.isItem || ent.type === 'item';
+    const isBlockOrItem = isBlock || isItem;
+
     const arch = ent.archetype || (typeof BedrockGenerator !== 'undefined' ? BedrockGenerator.detectMobArchetype(ent.id, ent.name) : 'passive');
     ent.archetype = arch;
 
-    document.getElementById('modalTitle').textContent = `${ent.name} (${currentNamespace}:${ent.id}) - Bedrock Model & Behavior`;
+    if (isBlock) {
+        document.getElementById('modalTitle').textContent = `${ent.displayName || ent.name} (${currentNamespace}:${ent.id}) - Bedrock 3D Block`;
+    } else if (isItem) {
+        document.getElementById('modalTitle').textContent = `${ent.displayName || ent.name} (${currentNamespace}:${ent.id}) - Bedrock 3D Item`;
+    } else {
+        document.getElementById('modalTitle').textContent = `${ent.name} (${currentNamespace}:${ent.id}) - Bedrock Model & Behavior`;
+    }
 
     const selArch = document.getElementById('selectArchetype');
+    if (selArch && selArch.closest('.form-group')) {
+        selArch.closest('.form-group').style.display = isBlockOrItem ? 'none' : 'block';
+    }
     if (selArch) selArch.value = arch;
 
     const groupAttack = document.getElementById('groupAttackDmg');
-    if (groupAttack) groupAttack.style.display = (arch === 'hostile' || arch === 'neutral') ? 'block' : 'none';
+    if (groupAttack) groupAttack.style.display = (!isBlockOrItem && (arch === 'hostile' || arch === 'neutral')) ? 'block' : 'none';
+
+    const statInputs = document.querySelectorAll('#inputSpeed, #inputHealth, #inputAttackDmg, #inputCollisionW, #inputCollisionH');
+    statInputs.forEach(inp => {
+        if (inp.closest('.form-group')) {
+            inp.closest('.form-group').style.display = isBlockOrItem ? 'none' : 'block';
+        }
+    });
 
     const attackDmgInput = document.getElementById('inputAttackDmg');
     if (attackDmgInput) attackDmgInput.value = (ent.attackDamage !== undefined) ? ent.attackDamage : (arch === 'hostile' ? 5 : (arch === 'neutral' ? 4 : 3));
 
     document.getElementById('inputSpeed').value = (ent.walkSpeed !== undefined) ? ent.walkSpeed : (arch === 'hostile' ? '0.28' : '0.25');
     document.getElementById('inputHealth').value = (ent.health !== undefined) ? ent.health : (arch === 'hostile' ? '30' : (arch === 'neutral' ? '25' : '20'));
-    document.getElementById('inputCollisionW').value = (ent.geometry && ent.geometry.collision_width) ? ent.geometry.collision_width : '0.7';
-    document.getElementById('inputCollisionH').value = (ent.geometry && ent.geometry.collision_height) ? ent.geometry.collision_height : '0.9';
+    document.getElementById('inputCollisionW').value = (ent.collision_width !== undefined) ? ent.collision_width : ((ent.geometry && ent.geometry.collision_width) ? ent.geometry.collision_width : '0.7');
+    document.getElementById('inputCollisionH').value = (ent.collision_height !== undefined) ? ent.collision_height : ((ent.geometry && ent.geometry.collision_height) ? ent.geometry.collision_height : '0.9');
+
+    // Anim toggle button visibility
+    const btnToggleAnim = document.getElementById('btnToggleAnim');
+    if (btnToggleAnim) {
+        btnToggleAnim.style.display = isBlockOrItem ? 'none' : 'inline-block';
+    }
 
     // Show analyzed AI behaviors if available
     const behaviorSec = document.getElementById('aiBehaviorSection');
     const behaviorList = document.getElementById('aiBehaviorList');
     const badgeCount = document.getElementById('badgeBehaviorCount');
     if (behaviorSec && behaviorList) {
-        if (ent.forgeGoals && ent.forgeGoals.length > 0) {
+        if (!isBlockOrItem && ent.forgeGoals && ent.forgeGoals.length > 0) {
             behaviorSec.style.display = 'block';
             if (badgeCount) badgeCount.textContent = `${ent.forgeGoals.length} Goals`;
             behaviorList.innerHTML = ent.forgeGoals.map(g => {
@@ -680,51 +1327,10 @@ function openStandaloneEntity(ent) {
     openEntityModal(ent);
 }
 
-/**
- * Export Selected Entities as Multi-Entity Add-on Package
- */
-async function exportSelectedAddon(type = 'mcaddon') {
-    if (!currentMod || !currentMod.entities || currentMod.entities.length === 0) return;
 
-    const entitiesToExport = currentMod.entities.filter(e => selectedEntityIds.has(e.id));
-    if (entitiesToExport.length === 0) {
-        showToast('Please select at least one entity to export');
-        return;
-    }
-
-    showToast(`Packaging ${entitiesToExport.length} entities into Bedrock Add-on...`);
-
-    const options = {
-        namespace: currentNamespace,
-        packName: currentMod.displayName || 'Converted Addon',
-        description: currentMod.description || `Converted ${entitiesToExport.length} entities from Java mod`
-    };
-
-    try {
-        const pkg = await BedrockGenerator.generateMultiAddonPackage(entitiesToExport, options);
-
-        let blobToDownload, filename;
-        if (type === 'mcaddon') {
-            blobToDownload = pkg.mcaddonBlob;
-            filename = pkg.filenames.mcaddon;
-        } else if (type === 'rp') {
-            blobToDownload = pkg.rpBlob;
-            filename = pkg.filenames.rp;
-        } else {
-            blobToDownload = pkg.bpBlob;
-            filename = pkg.filenames.bp;
-        }
-
-        downloadBlob(blobToDownload, filename);
-        showToast(`Downloaded ${filename} (${entitiesToExport.length} entities)! Ready for Bedrock.`);
-    } catch (err) {
-        console.error(err);
-        alert(`Batch export error: ${err.message}`);
-    }
-}
 
 /**
- * Export Bedrock Addon / Resource Pack / Behavior Pack (Single Entity)
+ * Export Bedrock Addon / Resource Pack / Behavior Pack (Single Entity, Item, or Block)
  */
 async function exportCurrentAddon(type = 'mcaddon') {
     if (!selectedEntity) return;
@@ -745,7 +1351,14 @@ async function exportCurrentAddon(type = 'mcaddon') {
     };
 
     try {
-        const pkg = await BedrockGenerator.generateAddonPackage(selectedEntity, options);
+        let pkg;
+        if (selectedEntity.isBlock || selectedEntity.type === 'block') {
+            pkg = await BedrockGenerator.generateBlockPackage(selectedEntity, options);
+        } else if (selectedEntity.isItem || selectedEntity.type === 'item') {
+            pkg = await BedrockGenerator.generateItemPackage(selectedEntity, options);
+        } else {
+            pkg = await BedrockGenerator.generateAddonPackage(selectedEntity, options);
+        }
 
         let blobToDownload, filename;
         if (type === 'mcaddon') {
@@ -771,7 +1384,10 @@ async function exportCurrentAddon(type = 'mcaddon') {
  * Download Standalone .geo.json
  */
 function exportCurrentGeo() {
-    if (!selectedEntity) return;
+    if (!selectedEntity || !selectedEntity.geometry) {
+        showToast('No 3D geometry available for this model');
+        return;
+    }
     const jsonStr = ModelConverter.exportBedrock(selectedEntity.geometry);
     const blob = new Blob([jsonStr], { type: 'application/json' });
     downloadBlob(blob, `${selectedEntity.id}.geo.json`);

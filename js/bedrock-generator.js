@@ -4,6 +4,21 @@
  * Produces .mcaddon, .mcpack, and ZIP files directly in browser memory.
  */
 
+let _ModelConverter = typeof ModelConverter !== 'undefined' ? ModelConverter : null;
+let _ModParser = typeof ModParser !== 'undefined' ? ModParser : null;
+let _BehaviorAnalyzer = typeof BehaviorAnalyzer !== 'undefined' ? BehaviorAnalyzer : null;
+
+if (typeof require !== 'undefined') {
+    try { if (!_ModelConverter) _ModelConverter = require('./model-converter.js'); } catch (e) {}
+    try { if (!_ModParser) _ModParser = require('./mod-parser.js'); } catch (e) {}
+    try { if (!_BehaviorAnalyzer) _BehaviorAnalyzer = require('./behavior-analyzer.js'); } catch (e) {}
+}
+if (typeof global !== 'undefined') {
+    if (_ModelConverter && typeof global.ModelConverter === 'undefined') global.ModelConverter = _ModelConverter;
+    if (_ModParser && typeof global.ModParser === 'undefined') global.ModParser = _ModParser;
+    if (_BehaviorAnalyzer && typeof global.BehaviorAnalyzer === 'undefined') global.BehaviorAnalyzer = _BehaviorAnalyzer;
+}
+
 class BedrockGenerator {
     /**
      * Generates standard RFC4122 version 4 UUID.
@@ -480,48 +495,38 @@ class BedrockGenerator {
      */
     static detectMobArchetype(entityId, entityName = '') {
         const combined = `${entityId} ${entityName}`.toLowerCase();
+        const hasWord = (word) => {
+            const reg = new RegExp(`(^|[^a-z0-9])${word}([^a-z0-9]|$)`, 'i');
+            return reg.test(combined);
+        };
 
-        // 1. Hostile (Monsters, predators, aggressive)
+        // 1. Hostile (Monsters, bosses, aggressive creatures)
         const hostileKeywords = [
-            'zombie', 'skeleton', 'creeper', 'spider', 'monster', 'hostile', 'beast',
-            'mutant', 'demon', 'ghost', 'wraith', 'ghast', 'vampire', 'werewolf',
-            'dragon', 'boss', 'hydra', 'predator', 'enderman', 'witch', 'slime',
-            'magma', 'wither', 'warden', 'ravager', 'pillager', 'vindicator', 'evoker',
-            'alligator', 'crocodile', 'shark', 't-rex', 'velociraptor', 'dinosaur'
+            'monster', 'hostile', 'beast', 'mutant', 'boss', 'demon', 'ghost', 'wraith',
+            'undead', 'zombie', 'skeleton', 'creeper', 'spider', 'ghast', 'dragon', 'hydra',
+            'predator', 'witch', 'slime', 'magma', 'wither', 'warden'
         ];
-        if (hostileKeywords.some(k => combined.includes(k))) return 'hostile';
+        if (hostileKeywords.some(hasWord)) return 'hostile';
 
-        // 2. Neutral (Predators / defensive animals that fight back when attacked)
-        const neutralKeywords = [
-            'wolf', 'bear', 'polar_bear', 'grizzly', 'panda', 'bee', 'wasp', 'piglin',
-            'iron_golem', 'golem', 'llama', 'fox', 'dolphin', 'badger', 'boar',
-            'lion', 'tiger', 'leopard', 'cheetah', 'panther', 'jaguar', 'gorilla',
-            'rhino', 'hippopotamus', 'hippo', 'elephant', 'hyena'
-        ];
-        if (neutralKeywords.some(k => combined.includes(k))) return 'neutral';
-
-        // 3. Aquatic / Swimming mobs
+        // 2. Aquatic / Swimming mobs
         const aquaticKeywords = [
-            'fish', 'salmon', 'cod', 'squid', 'glow_squid', 'whale', 'orca', 'narwhal', 'swordfish',
-            'jellyfish', 'octopus', 'crab', 'lobster', 'shrimp', 'sea_turtle',
-            'stingray', 'ray', 'eel', 'axolotl', 'tadpole',
-            'bass', 'carp', 'catfish', 'halibut', 'herring', 'mackerel', 'perches',
-            'pikefish', 'pollock', 'roach', 'sardine', 'sturgeon', 'trout', 'zander',
-            'shark', 'white_shark'
+            'aquatic', 'water', 'marine', 'swimming', 'ocean', 'sea', 'fish'
         ];
-        if (aquaticKeywords.some(k => combined.includes(k))) return 'aquatic';
+        if (aquaticKeywords.some(hasWord)) return 'aquatic';
 
-        // 4. Flying / Avian mobs
+        // 3. Flying / Avian mobs
         const flyingKeywords = [
-            'bird', 'parrot', 'crow', 'raven', 'bat', 'eagle', 'falcon', 'hawk',
-            'owl', 'toucan', 'seagull', 'sparrow', 'pigeon', 'pelican', 'vulture',
-            'mosquito', 'dragonfly', 'moth', 'butterfly',
-            'crane', 'duck', 'drake', 'goose', 'kestrel', 'loon', 'partridge',
-            'pheasant', 'quail', 'razorbill', 'great_auk', 'auk', 'bullfinch', 'nightingale', 'stork'
+            'flying', 'fly', 'aerial', 'avian', 'bird', 'winged'
         ];
-        if (flyingKeywords.some(k => combined.includes(k))) return 'flying';
+        if (flyingKeywords.some(hasWord)) return 'flying';
 
-        // 5. Default: Passive (Farm animals, peaceful creatures)
+        // 4. Neutral
+        const neutralKeywords = [
+            'neutral', 'golem', 'guard'
+        ];
+        if (neutralKeywords.some(hasWord)) return 'neutral';
+
+        // 5. Default: Passive (Peaceful animals)
         return 'passive';
     }
 
@@ -640,8 +645,8 @@ class BedrockGenerator {
                         'controller.render.default'
                     ],
                     spawn_egg: {
-                        base_color: '#4f46e5',
-                        overlay_color: '#10b981'
+                        base_color: (entity.spawnEggColors && entity.spawnEggColors.primary) || '#4f46e5',
+                        overlay_color: (entity.spawnEggColors && entity.spawnEggColors.secondary) || '#10b981'
                     }
                 }
             }
@@ -704,18 +709,37 @@ class BedrockGenerator {
         // Detect or use specified archetype
         const archetype = options.archetype || entity.archetype || this.detectMobArchetype(entityId, entity.name);
 
-        // Behavior parameters
-        const walkSpeed = options.walkSpeed || entity.walkSpeed || (archetype === 'hostile' ? 0.28 : 0.25);
-        const health = options.health || entity.health || (archetype === 'hostile' ? 30 : (archetype === 'neutral' ? 25 : 20));
-        const attackDamage = options.attackDamage || entity.attackDamage || (archetype === 'hostile' ? 5 : 4);
+        // Behavior parameters: prioritize extracted Java mod attributes
+        const walkSpeed = (entity.walkSpeed !== undefined && entity.walkSpeed !== null)
+            ? entity.walkSpeed
+            : ((entity.attributes && entity.attributes.speed !== undefined)
+                ? entity.attributes.speed
+                : (options.walkSpeed || (archetype === 'hostile' ? 0.28 : 0.25)));
 
-        // Accurate collision box detection (prevents oversized boxes)
+        const health = (entity.health !== undefined && entity.health !== null)
+            ? entity.health
+            : ((entity.attributes && entity.attributes.health !== undefined)
+                ? entity.attributes.health
+                : (options.health || (archetype === 'hostile' ? 30 : (archetype === 'neutral' ? 25 : 20))));
+
+        const attackDamage = (entity.attackDamage !== undefined && entity.attackDamage !== null)
+            ? entity.attackDamage
+            : ((entity.attributes && entity.attributes.attack !== undefined)
+                ? entity.attributes.attack
+                : (options.attackDamage || (archetype === 'hostile' ? 5 : 4)));
+
+        // Accurate collision box detection (prioritize extracted bytecode dimensions)
         const colWidth = (options.collisionWidth !== undefined && options.collisionWidth !== null) 
             ? options.collisionWidth 
-            : (entity.geometry && entity.geometry.collision_width ? entity.geometry.collision_width : 0.8);
+            : ((entity.collision_width !== undefined && entity.collision_width !== null)
+                ? entity.collision_width
+                : (entity.geometry && entity.geometry.collision_width ? entity.geometry.collision_width : 0.8));
+
         const colHeight = (options.collisionHeight !== undefined && options.collisionHeight !== null) 
             ? options.collisionHeight 
-            : (entity.geometry && entity.geometry.collision_height ? entity.geometry.collision_height : 1.0);
+            : ((entity.collision_height !== undefined && entity.collision_height !== null)
+                ? entity.collision_height
+                : (entity.geometry && entity.geometry.collision_height ? entity.geometry.collision_height : 1.0));
 
         // Base components
         const components = {
@@ -740,6 +764,20 @@ class BedrockGenerator {
             },
             'minecraft:nameable': {}
         };
+
+        // Follow range & knockback resistance attributes if defined in Java mod
+        const followRange = entity.followRange || (entity.attributes && entity.attributes.followRange);
+        if (followRange) {
+            components['minecraft:follow_range'] = {
+                value: followRange
+            };
+        }
+        const knockbackRes = entity.knockbackResistance || (entity.attributes && entity.attributes.knockbackResistance);
+        if (knockbackRes) {
+            components['minecraft:knockback_resistance'] = {
+                value: knockbackRes
+            };
+        }
 
         // Support Mob Modifiers & Boss components (e.g. Eldritch Mobs)
         if (entity.isBoss || (entity.rank && entity.rank.includes('Boss'))) {
@@ -950,19 +988,104 @@ class BedrockGenerator {
             components['minecraft:behavior.random_look_around'] = { priority: 8 };
         }
 
+        // Breeding & Baby configuration (strictly derived from Java mod goals, not mob names)
+        const hasBreed = !!(components['minecraft:behavior.breed'] || (customBehaviors && customBehaviors['minecraft:behavior.breed']));
+        const hasTempt = !!(components['minecraft:behavior.tempt'] || (customBehaviors && customBehaviors['minecraft:behavior.tempt']));
+        const isBreedable = hasBreed || (hasTempt && archetype === 'passive');
+
+        let componentGroups = {};
+        let events = {};
+
+        if (isBreedable) {
+            const tempt = components['minecraft:behavior.tempt'] || (customBehaviors && customBehaviors['minecraft:behavior.tempt']);
+            const breedItems = (tempt && Array.isArray(tempt.items) && tempt.items.length > 0)
+                ? tempt.items
+                : ['wheat', 'carrot', 'potato', 'beetroot', 'wheat_seeds', 'apple'];
+
+            const breedSpeed = components['minecraft:behavior.breed']?.speed_multiplier || 1.0;
+            const breedPriority = components['minecraft:behavior.breed']?.priority || 3;
+
+            // Remove behavior.breed from general components so babies do not attempt to breed
+            delete components['minecraft:behavior.breed'];
+
+            componentGroups = {
+                baby: {
+                    'minecraft:is_baby': {},
+                    'minecraft:scale': {
+                        value: 0.5
+                    },
+                    'minecraft:ageable': {
+                        duration: 1200,
+                        feed_items: breedItems,
+                        grow_up: {
+                            event: 'grow_up',
+                            target: 'self'
+                        }
+                    },
+                    'minecraft:behavior.follow_parent': {
+                        priority: 5,
+                        speed_multiplier: 1.1
+                    }
+                },
+                adult: {
+                    'minecraft:experience_reward': {
+                        on_bred: 'math.random(1, 7)',
+                        on_death: 'query.last_hit_by_player ? math.random(1, 3) : 0'
+                    },
+                    'minecraft:breedable': {
+                        require_tame: false,
+                        breed_items: breedItems,
+                        breeds_with: {
+                            mate_type: fullId,
+                            baby_type: fullId,
+                            breed_event: {
+                                event: 'minecraft:entity_born',
+                                target: 'baby'
+                            }
+                        }
+                    },
+                    'minecraft:behavior.breed': {
+                        priority: breedPriority,
+                        speed_multiplier: breedSpeed
+                    }
+                }
+            };
+
+            events = {
+                'minecraft:entity_spawned': {
+                    randomize: [
+                        { weight: 95, add: { component_groups: ['adult'] } },
+                        { weight: 5, add: { component_groups: ['baby'] } }
+                    ]
+                },
+                'minecraft:entity_born': {
+                    add: { component_groups: ['baby'] }
+                },
+                grow_up: {
+                    remove: { component_groups: ['baby'] },
+                    add: { component_groups: ['adult'] }
+                }
+            };
+        }
+
         // Server Entity Definition
+        const entityDef = {
+            description: {
+                identifier: fullId,
+                is_spawnable: true,
+                is_summonable: true,
+                is_experimental: false
+            },
+            component_groups: componentGroups,
+            components: components
+        };
+        if (Object.keys(events).length > 0) {
+            entityDef.events = events;
+        }
+
         const serverEntity = {
             format_version: '1.16.0',
-            'minecraft:entity': {
-                description: {
-                    identifier: fullId,
-                    is_spawnable: true,
-                    is_summonable: true,
-                    is_experimental: false
-                },
-                component_groups: {},
-                components: components
-            }
+            'minecraft:entity': entityDef
         };
 
         // BP Manifest
@@ -1001,6 +1124,20 @@ class BedrockGenerator {
      * Generates a 64x64 PNG pack icon as binary array buffer.
      */
     static createDefaultPackIcon() {
+        if (typeof document === 'undefined' || !document.createElement) {
+            if (typeof ModParser !== 'undefined' && ModParser.generateSpawnEggPng) {
+                return ModParser.generateSpawnEggPng('#2563eb', '#059669');
+            }
+            return new Uint8Array([
+                0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+                0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+                0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+                0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x60,
+                0x00, 0x00, 0x00, 0x05, 0x00, 0x01, 0xa7, 0x35, 0x18, 0xd5, 0x00, 0x00,
+                0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+            ]);
+        }
+
         const canvas = document.createElement('canvas');
         canvas.width = 128;
         canvas.height = 128;
@@ -1118,11 +1255,281 @@ class BedrockGenerator {
     }
 
     /**
-     * Packs MULTIPLE entities into a single unified Resource Pack and Behavior Pack (.mcaddon).
+     * Builds Bedrock Behavior Pack files for a converted Item.
+     * Conforms to Bedrock 1.20.0+ item format with components.
      */
-    static async generateMultiAddonPackage(entities, options = {}) {
-        if (!entities || entities.length === 0) {
-            throw new Error('No entities selected for addon package');
+    static buildItemBehaviorPack(item, options = {}) {
+        const namespace = (options.namespace || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const cleanId = (item.id || 'item').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const identifier = `${namespace}:${cleanId}`;
+        const displayName = item.displayName || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+
+        let category = 'items';
+        let group = 'itemGroup.name.misc';
+
+        if (item.isFood) {
+            category = 'nature';
+            group = 'itemGroup.name.miscFood';
+        } else if (item.category === 'Egg') {
+            category = 'nature';
+            group = 'itemGroup.name.egg';
+        } else if (item.category === 'Spawn Egg') {
+            category = 'nature';
+            group = 'itemGroup.name.spawnEgg';
+        } else if (item.category === 'Drink') {
+            category = 'items';
+            group = 'itemGroup.name.potion';
+        } else if (item.category === 'Weapon') {
+            category = 'equipment';
+            group = 'itemGroup.name.sword';
+        } else if (item.category === 'Tool') {
+            category = 'equipment';
+            group = cleanId.includes('axe') ? 'itemGroup.name.axe' :
+                    cleanId.includes('pickaxe') ? 'itemGroup.name.pickaxe' :
+                    cleanId.includes('shovel') ? 'itemGroup.name.shovel' :
+                    cleanId.includes('hoe') ? 'itemGroup.name.hoe' : 'itemGroup.name.misc';
+        } else if (item.isBlock || item.category === '3D Block Item' || item.category === 'Block') {
+            category = 'construction';
+            group = 'itemGroup.name.construction';
+        } else if (item.category === 'Armor' || item.armor) {
+            category = 'equipment';
+            group = item.armor && item.armor.slot === 'slot.armor.head' ? 'itemGroup.name.helmet' :
+                    item.armor && item.armor.slot === 'slot.armor.legs' ? 'itemGroup.name.leggings' :
+                    item.armor && item.armor.slot === 'slot.armor.feet' ? 'itemGroup.name.boots' :
+                    'itemGroup.name.chestplate';
+        }
+
+        const bpItem = {
+            format_version: '1.20.0',
+            'minecraft:item': {
+                description: {
+                    identifier: identifier,
+                    menu_category: {
+                        category: category,
+                        group: group
+                    }
+                },
+                components: {
+                    'minecraft:icon': {
+                        texture: item.textureId || cleanId
+                    },
+                    'minecraft:display_name': {
+                        value: displayName
+                    },
+                    'minecraft:max_stack_size': item.maxStackSize || (item.isFood ? 64 : item.tool ? 1 : 64),
+                    'minecraft:hand_equipped': !!(item.is3D || item.tool || item.category === 'Weapon' || item.category === 'Tool' || item.isBlock || item.category === '3D Block Item' || item.category === 'Block')
+                }
+            }
+        };
+
+        const comps = bpItem['minecraft:item'].components;
+
+        // 1. Food Properties
+        if (item.isFood && item.food) {
+            comps['minecraft:food'] = {
+                nutrition: item.food.nutrition || 4,
+                saturation_modifier: typeof item.food.saturation_modifier === 'number' ? item.food.saturation_modifier : 0.6,
+                can_always_eat: !!item.food.canAlwaysEat
+            };
+            comps['minecraft:use_animation'] = 'eat';
+            comps['minecraft:use_modifiers'] = {
+                use_duration: item.food.fast ? 0.8 : 1.6,
+                movement_modifier: 0.35
+            };
+            if (item.food.effects && item.food.effects.length > 0) {
+                comps['minecraft:food'].effects = item.food.effects;
+            }
+        }
+
+        // 2. Drink Properties
+        if (item.category === 'Drink') {
+            comps['minecraft:use_animation'] = 'drink';
+            if (!comps['minecraft:use_modifiers']) {
+                comps['minecraft:use_modifiers'] = {
+                    use_duration: 1.6,
+                    movement_modifier: 0.35
+                };
+            }
+        }
+
+        // 3. Throwable Egg Properties
+        if (item.category === 'Egg') {
+            comps['minecraft:throwable'] = {
+                do_swing: true,
+                max_draw_duration: 0.0,
+                min_draw_duration: 0.0,
+                scale_power_by_draw_duration: false
+            };
+            comps['minecraft:projectile'] = {
+                projectile_entity: 'minecraft:egg'
+            };
+            comps['minecraft:use_modifiers'] = {
+                use_duration: 0.0,
+                movement_modifier: 1.0
+            };
+        }
+
+        // 4. Spawn Egg Properties
+        if (item.category === 'Spawn Egg') {
+            const spawnedEntId = cleanId.endsWith('_spawn_egg') ? cleanId.replace(/_spawn_egg$/, '') : cleanId;
+            comps['minecraft:entity_placer'] = {
+                entity: `${namespace}:${spawnedEntId}`
+            };
+        }
+
+        // 5. Weapon / Tool Properties
+        if (item.tool) {
+            if (item.tool.damage) {
+                comps['minecraft:damage'] = item.tool.damage;
+            }
+            if (item.tool.durability) {
+                comps['minecraft:durability'] = {
+                    max_durability: item.tool.durability
+                };
+            }
+        }
+
+        // 6. Armor Properties
+        if (item.armor) {
+            comps['minecraft:wearable'] = {
+                slot: item.armor.slot || 'slot.armor.chest'
+            };
+            if (item.armor.protection) {
+                comps['minecraft:armor'] = {
+                    protection: item.armor.protection
+                };
+            }
+        }
+
+        // 7. Block Placer (for items that place blocks)
+        if (item.isBlock || item.category === '3D Block Item' || item.category === 'Block') {
+            comps['minecraft:block_placer'] = {
+                block: identifier
+            };
+        }
+
+        const bpFiles = {};
+        bpFiles[`items/${cleanId}.json`] = JSON.stringify(bpItem, null, 2);
+
+        // Localization
+        const bpLang = `item.${identifier}=${displayName}\nitem.${identifier}.name=${displayName}\n`;
+        bpFiles['texts/en_US.lang'] = bpLang;
+
+        return bpFiles;
+    }
+
+    /**
+     * Builds Bedrock Resource Pack files for a converted Item.
+     * Conforms to Bedrock 1.10.0+ item format and attachables for 3D items.
+     */
+    static buildItemResourcePack(item, options = {}) {
+        const namespace = (options.namespace || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const cleanId = (item.id || 'item').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const identifier = `${namespace}:${cleanId}`;
+        const textureId = item.textureId || cleanId;
+        const displayName = item.displayName || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+
+        const rpFiles = {};
+
+        // 1. RP Item definition (v1.10.0)
+        const rpItem = {
+            format_version: '1.10.0',
+            'minecraft:item': {
+                description: {
+                    identifier: identifier,
+                    category: item.isFood ? 'nature' : item.tool ? 'equipment' : 'items'
+                },
+                components: {
+                    'minecraft:icon': textureId
+                }
+            }
+        };
+        rpFiles[`items/${cleanId}.json`] = JSON.stringify(rpItem, null, 2);
+
+        // 2. Texture file
+        if (item.textureData) {
+            rpFiles[`textures/items/${cleanId}.png`] = item.textureData;
+        }
+
+        // 3. 3D Item Attachable & Geometry (if 3D item)
+        if (item.is3D && item.geometry) {
+            const geoId = item.geometry.identifier || `geometry.${cleanId}`;
+            const attachable = {
+                format_version: '1.10.0',
+                'minecraft:attachable': {
+                    description: {
+                        identifier: identifier,
+                        item: {
+                            [identifier]: "query.is_owner_identifier_any('minecraft:player')"
+                        },
+                        materials: {
+                            default: 'entity_alphatest'
+                        },
+                        textures: {
+                            default: `textures/items/${cleanId}`
+                        },
+                        geometry: {
+                            default: geoId
+                        },
+                        scripts: {
+                            parent_setup: 'variable.item_scale = 1.0;'
+                        },
+                        render_controllers: [
+                            'controller.render.item_default'
+                        ]
+                    }
+                }
+            };
+            rpFiles[`attachables/${cleanId}.json`] = JSON.stringify(attachable, null, 2);
+
+            // Shared item render controller
+            rpFiles['render_controllers/item_default.render_controllers.json'] = JSON.stringify({
+                format_version: '1.8.0',
+                render_controllers: {
+                    'controller.render.item_default': {
+                        geometry: 'Geometry.default',
+                        materials: [{ '*': 'Material.default' }],
+                        textures: ['Texture.default']
+                    }
+                }
+            }, null, 2);
+
+            // Item Bedrock Geometry: deep copy and bind top-level bone dynamically
+            const copiedGeo = JSON.parse(JSON.stringify(item.geometry));
+            copiedGeo.identifier = geoId;
+            if (Array.isArray(copiedGeo.bones) && copiedGeo.bones.length > 0) {
+                const topBone = copiedGeo.bones.find(b => !b.parent) || copiedGeo.bones[0];
+                if (topBone && !topBone.binding) {
+                    topBone.binding = 'q.item_slot_to_bone_name(context.item_slot)';
+                }
+            }
+
+            const geoFile = {
+                format_version: '1.12.0',
+                'minecraft:geometry': [
+                    copiedGeo
+                ]
+            };
+            rpFiles[`models/entity/${cleanId}.geo.json`] = JSON.stringify(geoFile, null, 2);
+        }
+
+        // 4. Localization
+        const rpLang = `item.${identifier}=${displayName}\nitem.${identifier}.name=${displayName}\n`;
+        rpFiles['texts/en_US.lang'] = rpLang;
+
+        return rpFiles;
+    }
+
+    /**
+     * Packs MULTIPLE entities AND ITEMS into a single unified Resource Pack and Behavior Pack (.mcaddon).
+     */
+    static async generateMultiAddonPackage(entities = [], options = {}) {
+        const entityList = Array.isArray(entities) ? entities : [];
+        const itemList = Array.isArray(options.items) ? options.items : [];
+        const blockList = Array.isArray(options.blocks) ? options.blocks : [];
+
+        if (entityList.length === 0 && itemList.length === 0 && blockList.length === 0) {
+            throw new Error('No entities, items, or blocks selected for addon package');
         }
         if (typeof JSZip === 'undefined') {
             throw new Error('JSZip library is required to build Bedrock add-ons');
@@ -1154,7 +1561,8 @@ class BedrockGenerator {
         };
         rpFiles['render_controllers/default.render_controllers.json'] = JSON.stringify(renderController, null, 2);
 
-        for (const entity of entities) {
+        // 1. Convert & Package Entities
+        for (const entity of entityList) {
             const entOptions = Object.assign({}, options, { namespace });
             const entRp = this.buildResourcePack(entity, entOptions, rpUuid, rpModuleUuid);
             const entBp = this.buildBehaviorPack(entity, entOptions, bpUuid, bpModuleUuid, rpUuid);
@@ -1172,12 +1580,124 @@ class BedrockGenerator {
             combinedBpLang += entBp['texts/en_US.lang'] || '';
         }
 
+        // 2. Convert & Package Items (2D & 3D)
+        const itemTextureAtlas = {
+            resource_pack_name: packName,
+            texture_name: 'atlas.items',
+            texture_data: {}
+        };
+
+        for (const item of itemList) {
+            const itemOptions = Object.assign({}, options, { namespace });
+            const itemRp = this.buildItemResourcePack(item, itemOptions);
+            const itemBp = this.buildItemBehaviorPack(item, itemOptions);
+
+            for (const [p, content] of Object.entries(itemRp)) {
+                if (p === 'texts/en_US.lang') continue;
+                rpFiles[p] = content;
+            }
+            for (const [p, content] of Object.entries(itemBp)) {
+                if (p === 'texts/en_US.lang') continue;
+                bpFiles[p] = content;
+            }
+
+            combinedRpLang += itemRp['texts/en_US.lang'] || '';
+            combinedBpLang += itemBp['texts/en_US.lang'] || '';
+
+            // Register in item texture atlas
+            const cleanId = (item.id || 'item').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+            const texKey = item.textureId || cleanId;
+            itemTextureAtlas.texture_data[texKey] = {
+                textures: `textures/items/${cleanId}`
+            };
+            if (texKey !== cleanId) {
+                itemTextureAtlas.texture_data[cleanId] = {
+                    textures: `textures/items/${cleanId}`
+                };
+            }
+        }
+
+        // Also add entity spawn eggs to item texture atlas and generate textures
+        for (const entity of entityList) {
+            const cleanId = (entity.id || 'entity').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+            const eggKey = `spawn_egg_${cleanId}`;
+            itemTextureAtlas.texture_data[eggKey] = {
+                textures: `textures/items/${eggKey}`
+            };
+
+            const eggPath = `textures/items/${eggKey}.png`;
+            if (!rpFiles[eggPath] && typeof ModParser !== 'undefined' && ModParser.generateSpawnEggPng) {
+                const pColor = (entity.spawnEggColors && entity.spawnEggColors.primary) || '#4f46e5';
+                const sColor = (entity.spawnEggColors && entity.spawnEggColors.secondary) || '#10b981';
+                rpFiles[eggPath] = ModParser.generateSpawnEggPng(pColor, sColor);
+            }
+        }
+
+        rpFiles['textures/item_texture.json'] = JSON.stringify(itemTextureAtlas, null, 2);
+
+        // 3. Convert & Package Blocks
+        const terrainTextureAtlas = {
+            resource_pack_name: packName,
+            texture_name: 'atlas.terrain',
+            padding: 8,
+            num_mip_levels: 4,
+            texture_data: {}
+        };
+        const blocksJson = {};
+
+        for (const block of blockList) {
+            const blockOptions = Object.assign({}, options, { namespace });
+            const blockRp = this.buildBlockResourcePack(block, blockOptions);
+            const blockBp = this.buildBlockBehaviorPack(block, blockOptions);
+
+            for (const [p, content] of Object.entries(blockRp)) {
+                if (p === 'texts/en_US.lang' || p === 'textures/terrain_texture.json' || p === 'blocks.json') continue;
+                rpFiles[p] = content;
+            }
+            for (const [p, content] of Object.entries(blockBp)) {
+                if (p === 'texts/en_US.lang') continue;
+                bpFiles[p] = content;
+            }
+
+            combinedRpLang += blockRp['texts/en_US.lang'] || '';
+            combinedBpLang += blockBp['texts/en_US.lang'] || '';
+
+            // Merge terrain texture atlas entries (register both cleanId and textureName)
+            const cleanId = (block.id || 'block').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+            const texKey = block.textureName || cleanId;
+            terrainTextureAtlas.texture_data[cleanId] = {
+                textures: `textures/blocks/${cleanId}`
+            };
+            if (texKey !== cleanId) {
+                terrainTextureAtlas.texture_data[texKey] = {
+                    textures: `textures/blocks/${cleanId}`
+                };
+            }
+
+            // Merge blocks.json sound entries
+            const bIdentifier = `${namespace}:${cleanId}`;
+            blocksJson[bIdentifier] = {
+                sound: block.soundType || 'stone'
+            };
+        }
+
+        if (blockList.length > 0) {
+            rpFiles['textures/terrain_texture.json'] = JSON.stringify(terrainTextureAtlas, null, 2);
+            rpFiles['blocks.json'] = JSON.stringify(blocksJson, null, 2);
+        }
+
         // Unified RP Manifest
+        const descParts = [];
+        if (entityList.length > 0) descParts.push(`${entityList.length} entities`);
+        if (itemList.length > 0) descParts.push(`${itemList.length} items`);
+        if (blockList.length > 0) descParts.push(`${blockList.length} blocks`);
+        const descSummary = descParts.join(', ');
+
         const rpManifest = {
             format_version: 2,
             header: {
                 name: `${packName} RP`,
-                description: `Resource Pack for ${entities.length} entities converted to Bedrock`,
+                description: `Resource Pack for ${descSummary} converted to Bedrock`,
                 uuid: rpUuid,
                 version: [1, 0, 0],
                 min_engine_version: [1, 20, 0]
@@ -1198,7 +1718,7 @@ class BedrockGenerator {
             format_version: 2,
             header: {
                 name: `${packName} BP`,
-                description: `Behavior Pack for ${entities.length} entities converted to Bedrock`,
+                description: `Behavior Pack for ${descSummary} converted to Bedrock`,
                 uuid: bpUuid,
                 version: [1, 0, 0],
                 min_engine_version: [1, 20, 0]
@@ -1256,7 +1776,10 @@ class BedrockGenerator {
             mcaddonBlob,
             rpBlob,
             bpBlob,
-            count: entities.length,
+            entityCount: entityList.length,
+            itemCount: itemList.length,
+            blockCount: blockList.length,
+            totalCount: entityList.length + itemList.length + blockList.length,
             namespace,
             filenames: {
                 mcaddon: `${namespace}_multi_addon.mcaddon`,
@@ -1264,6 +1787,234 @@ class BedrockGenerator {
                 bp: `${namespace}_BP.mcpack`
             }
         };
+    }
+
+    /**
+     * Builds Bedrock Behavior Pack files for a converted Block.
+     * Conforms to Bedrock 1.20+ block format.
+     */
+    static buildBlockBehaviorPack(block, options = {}) {
+        const namespace = (options.namespace || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const cleanId = (block.id || 'block').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const identifier = `${namespace}:${cleanId}`;
+        const displayName = block.displayName || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+
+        const geoId = (block.is3D && block.geometry)
+            ? (block.geometry.identifier || `geometry.${cleanId}`)
+            : 'minecraft:geometry.full_block';
+
+        // Build material instances
+        const textureName = block.textureName || cleanId;
+        const renderMethod = block.isTransparent ? 'alpha_test' : 'opaque';
+        const materialInstances = {
+            '*': {
+                texture: textureName,
+                render_method: renderMethod
+            }
+        };
+
+        const components = {
+            'minecraft:destructible_by_mining': {
+                seconds_to_destroy: block.hardness != null ? block.hardness : 1.5
+            },
+            'minecraft:destructible_by_explosion': {
+                explosion_resistance: block.resistance != null ? block.resistance : 6.0
+            },
+            'minecraft:friction': 0.6,
+            'minecraft:loot': `loot_tables/blocks/${cleanId}.json`,
+            'minecraft:geometry': {
+                identifier: geoId
+            },
+            'minecraft:material_instances': materialInstances,
+            'minecraft:collision_box': {
+                origin: [-8, 0, -8],
+                size: [16, 16, 16]
+            },
+            'minecraft:selection_box': {
+                origin: [-8, 0, -8],
+                size: [16, 16, 16]
+            }
+        };
+
+        if (block.lightEmission && block.lightEmission > 0) {
+            components['minecraft:light_emission'] = block.lightEmission;
+        }
+
+        const bpBlock = {
+            format_version: '1.20.0',
+            'minecraft:block': {
+                description: {
+                    identifier,
+                    menu_category: {
+                        category: 'construction',
+                        group: 'itemGroup.name.construction'
+                    }
+                },
+                components
+            }
+        };
+
+        const bpFiles = {};
+        bpFiles[`blocks/${cleanId}.json`] = JSON.stringify(bpBlock, null, 2);
+
+        // Block loot table
+        if (block.lootTable) {
+            let ltStr = JSON.stringify(block.lootTable, null, 2);
+            if (block.modid && block.modid !== namespace) {
+                ltStr = ltStr.replaceAll(`"${block.modid}:`, `"${namespace}:`);
+            }
+            bpFiles[`loot_tables/blocks/${cleanId}.json`] = ltStr;
+        } else {
+            // Default: drop self
+            bpFiles[`loot_tables/blocks/${cleanId}.json`] = JSON.stringify({
+                pools: [{
+                    rolls: 1,
+                    entries: [{ type: 'item', name: identifier }]
+                }]
+            }, null, 2);
+        }
+
+        // Localization
+        bpFiles['texts/en_US.lang'] = `tile.${identifier}.name=${displayName}\n`;
+
+        return bpFiles;
+    }
+
+    /**
+     * Builds Bedrock Resource Pack files for a converted Block.
+     * Emits blocks.json sound, terrain_texture.json atlas entry, block texture PNG,
+     * optional 3D geometry, and localization.
+     */
+    static buildBlockResourcePack(block, options = {}) {
+        const namespace = (options.namespace || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const cleanId = (block.id || 'block').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const identifier = `${namespace}:${cleanId}`;
+        const displayName = block.displayName || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+        const textureName = block.textureName || cleanId;
+
+        const rpFiles = {};
+
+        // blocks.json sound entry
+        rpFiles['blocks.json'] = JSON.stringify({
+            [identifier]: {
+                sound: block.soundType || 'stone'
+            }
+        }, null, 2);
+
+        // terrain_texture.json atlas entry (register both textureName and cleanId)
+        const atlasData = {
+            [textureName]: {
+                textures: `textures/blocks/${cleanId}`
+            }
+        };
+        if (textureName !== cleanId) {
+            atlasData[cleanId] = {
+                textures: `textures/blocks/${cleanId}`
+            };
+        }
+
+        rpFiles['textures/terrain_texture.json'] = JSON.stringify({
+            resource_pack_name: `${namespace}_addon`,
+            texture_name: 'atlas.terrain',
+            padding: 8,
+            num_mip_levels: 4,
+            texture_data: atlasData
+        }, null, 2);
+
+        // Texture PNG
+        if (block.textureData) {
+            rpFiles[`textures/blocks/${cleanId}.png`] = block.textureData;
+        }
+
+        // 3D geometry (for custom block models)
+        if (block.is3D && block.geometry) {
+            const geoId = block.geometry.identifier || `geometry.${cleanId}`;
+            const copiedGeo = JSON.parse(JSON.stringify(block.geometry));
+            copiedGeo.identifier = geoId;
+
+            const geoFile = {
+                format_version: '1.12.0',
+                'minecraft:geometry': [copiedGeo]
+            };
+            const geoJson = JSON.stringify(geoFile, null, 2);
+            rpFiles[`models/blocks/${cleanId}.geo.json`] = geoJson;
+            rpFiles[`models/entity/${cleanId}.geo.json`] = geoJson;
+        }
+
+        // Localization
+        rpFiles['texts/en_US.lang'] = `tile.${identifier}.name=${displayName}\n`;
+
+        return rpFiles;
+    }
+
+    /**
+     * Packs a SINGLE block into a complete .mcaddon package.
+     */
+    static async generateBlockPackage(block, options = {}) {
+        const namespace = options.namespace || 'custom';
+        const cleanId = (block.id || 'block').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const pkg = await this.generateMultiAddonPackage([], Object.assign({}, options, {
+            blocks: [block],
+            packName: options.packName || `${namespace.toUpperCase()} ${block.displayName || cleanId}`
+        }));
+        pkg.filenames = {
+            mcaddon: `${namespace}_${cleanId}.mcaddon`,
+            rp: `${namespace}_${cleanId}_RP.mcpack`,
+            bp: `${namespace}_${cleanId}_BP.mcpack`
+        };
+        return pkg;
+    }
+
+    /**
+     * Packs MULTIPLE blocks into a complete .mcaddon package.
+     */
+    static async generateMultiBlockPackage(blocks = [], options = {}) {
+        const namespace = options.namespace || 'custom';
+        const pkg = await this.generateMultiAddonPackage([], Object.assign({}, options, {
+            blocks,
+            packName: options.packName || `${namespace.toUpperCase()} Blocks Addon`
+        }));
+        pkg.filenames = {
+            mcaddon: `${namespace}_blocks_addon.mcaddon`,
+            rp: `${namespace}_blocks_RP.mcpack`,
+            bp: `${namespace}_blocks_BP.mcpack`
+        };
+        return pkg;
+    }
+
+    /**
+     * Packs a SINGLE item into a complete .mcaddon package.
+     */
+    static async generateItemPackage(item, options = {}) {
+        const namespace = options.namespace || 'custom';
+        const cleanId = (item.id || 'item').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const pkg = await this.generateMultiAddonPackage([], Object.assign({}, options, {
+            items: [item],
+            packName: options.packName || `${namespace.toUpperCase()} ${item.displayName || cleanId}`
+        }));
+        pkg.filenames = {
+            mcaddon: `${namespace}_${cleanId}.mcaddon`,
+            rp: `${namespace}_${cleanId}_RP.mcpack`,
+            bp: `${namespace}_${cleanId}_BP.mcpack`
+        };
+        return pkg;
+    }
+
+    /**
+     * Packs MULTIPLE items into a complete .mcaddon package.
+     */
+    static async generateMultiItemPackage(items = [], options = {}) {
+        const namespace = options.namespace || 'custom';
+        const pkg = await this.generateMultiAddonPackage([], Object.assign({}, options, {
+            items,
+            packName: options.packName || `${namespace.toUpperCase()} Items Addon`
+        }));
+        pkg.filenames = {
+            mcaddon: `${namespace}_items_addon.mcaddon`,
+            rp: `${namespace}_items_RP.mcpack`,
+            bp: `${namespace}_items_BP.mcpack`
+        };
+        return pkg;
     }
 }
 
