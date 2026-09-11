@@ -502,9 +502,12 @@ class BedrockGenerator {
 
         // 3. Aquatic / Swimming mobs
         const aquaticKeywords = [
-            'fish', 'salmon', 'cod', 'squid', 'glow_squid', 'whale', 'orca',
+            'fish', 'salmon', 'cod', 'squid', 'glow_squid', 'whale', 'orca', 'narwhal', 'swordfish',
             'jellyfish', 'octopus', 'crab', 'lobster', 'shrimp', 'sea_turtle',
-            'stingray', 'ray', 'eel', 'axolotl', 'tadpole'
+            'stingray', 'ray', 'eel', 'axolotl', 'tadpole',
+            'bass', 'carp', 'catfish', 'halibut', 'herring', 'mackerel', 'perches',
+            'pikefish', 'pollock', 'roach', 'sardine', 'sturgeon', 'trout', 'zander',
+            'shark', 'white_shark'
         ];
         if (aquaticKeywords.some(k => combined.includes(k))) return 'aquatic';
 
@@ -512,7 +515,9 @@ class BedrockGenerator {
         const flyingKeywords = [
             'bird', 'parrot', 'crow', 'raven', 'bat', 'eagle', 'falcon', 'hawk',
             'owl', 'toucan', 'seagull', 'sparrow', 'pigeon', 'pelican', 'vulture',
-            'mosquito', 'dragonfly', 'moth', 'butterfly'
+            'mosquito', 'dragonfly', 'moth', 'butterfly',
+            'crane', 'duck', 'drake', 'goose', 'kestrel', 'loon', 'partridge',
+            'pheasant', 'quail', 'razorbill', 'great_auk', 'auk', 'bullfinch', 'nightingale', 'stork'
         ];
         if (flyingKeywords.some(k => combined.includes(k))) return 'flying';
 
@@ -773,13 +778,18 @@ class BedrockGenerator {
             addTypeFamily(defaultFamily);
 
             // Determine navigation & movement based on active behaviors
-            if (customBehaviors['minecraft:behavior.random_hover'] || archetype === 'flying') {
+            if (customBehaviors['minecraft:behavior.random_hover'] || customBehaviors['minecraft:behavior.circle_around_anchor'] || customBehaviors['minecraft:behavior.swoop_attack'] || archetype === 'flying') {
                 components['minecraft:can_fly'] = {};
                 components['minecraft:movement.fly'] = {};
                 components['minecraft:navigation.fly'] = { can_path_over_water: true };
-            } else if (customBehaviors['minecraft:behavior.random_swim'] || archetype === 'aquatic') {
+            } else if (customBehaviors['minecraft:behavior.random_swim'] || customBehaviors['minecraft:behavior.swim_idle'] || archetype === 'aquatic') {
                 components['minecraft:navigation.swim'] = { can_swim: true, can_path_over_water: false };
                 components['minecraft:movement.swimming'] = {};
+                components['minecraft:breathable'] = {
+                    breathes_water: true,
+                    breathes_air: false,
+                    generates_bubbles: true
+                };
             } else {
                 components['minecraft:navigation.walk'] = {
                     can_path_over_water: true,
@@ -788,7 +798,7 @@ class BedrockGenerator {
             }
 
             // Attack capability
-            if (customBehaviors['minecraft:behavior.melee_attack'] || customBehaviors['minecraft:behavior.ranged_attack'] || archetype === 'hostile') {
+            if (customBehaviors['minecraft:behavior.melee_attack'] || customBehaviors['minecraft:behavior.ranged_attack'] || customBehaviors['minecraft:behavior.swoop_attack'] || archetype === 'hostile') {
                 components['minecraft:attack'] = {
                     damage: attackDamage
                 };

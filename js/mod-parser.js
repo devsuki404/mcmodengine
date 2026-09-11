@@ -301,7 +301,8 @@ class ModParser {
                 if (lower.includes('model') || lower.includes('entity') || lower.includes('render') || lower.includes('mob') || lower.includes('goal')) {
                     try {
                         const data = await entry.async('uint8array');
-                        if (lower.includes('entity') || lower.includes('mob') || lower.includes('goal')) {
+                        const isNonBehavior = /[\/\\](?:animations?|render(?:ers?|ing)?|client|mixin|items?|models?)[\/\\]/i.test(lower);
+                        if (!isNonBehavior && (lower.includes('entity') || lower.includes('mob') || lower.includes('goal') || lower.includes('animal'))) {
                             modInfo.entityBehaviorClasses.push({ path, name: basename, data });
                         }
                         const parsedGeo = ModelConverter.parseJavaClass(data, basename);
@@ -434,6 +435,12 @@ class ModParser {
             const parentClean = (tex.parentFolder && !/entit(?:y|ies)/i.test(tex.parentFolder))
                 ? tex.parentFolder.toLowerCase().replace(/[^a-z0-9_]/g, '_')
                 : '';
+
+            // Ignore non-mob textures: carpet layer textures, templates, base textures
+            if (/[\/\\]carpet[\/\\]/i.test(tex.path) || /_carpet$/i.test(cleanId) ||
+                cleanId === 'templ' || cleanId === 'texture' || cleanId === 'template' || cleanId === 'base') {
+                continue;
+            }
 
             // Find friendly name from translations
             let friendlyName = '';
@@ -739,17 +746,20 @@ class ModParser {
             onProgress({ phase: 'behaviors', message: 'Analyzing Forge & Fabric Entity AI Behaviors...' });
             for (const ent of Object.values(entityRegistry)) {
                 const cleanId = (ent.id || '').toLowerCase();
+                const idAlpha = cleanId.replace(/[^a-z0-9]/g, '');
                 const targetMob = (ent.vanillaMob || cleanId).toLowerCase();
+                const targetAlpha = targetMob.replace(/[^a-z0-9]/g, '');
                 const entName = (ent.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
                 let matchedGoals = [];
+                let detectedSuperClass = null;
 
                 // 1. Check matching Java source files
                 for (const src of modInfo.entityBehaviorSources) {
                     const sName = src.name.toLowerCase().replace(/\.java$/i, '');
                     const sClean = sName.replace(/[^a-z0-9]/g, '');
-                    if (sClean.includes(cleanId) || cleanId.includes(sClean) ||
-                        (targetMob && (sClean.includes(targetMob) || targetMob.includes(sClean))) ||
+                    if (sClean.includes(idAlpha) || idAlpha.includes(sClean) ||
+                        (targetAlpha && (sClean.includes(targetAlpha) || targetAlpha.includes(sClean))) ||
                         (entName && (sClean.includes(entName) || entName.includes(sClean)))) {
                         const parsed = BehaviorAnalyzer.parseJavaSource(src.content);
                         if (parsed && parsed.length > 0) {
@@ -764,31 +774,80 @@ class ModParser {
                     for (const cls of modInfo.entityBehaviorClasses) {
                         const cName = cls.name.toLowerCase().replace(/\.class$/i, '');
                         const cClean = cName.replace(/[^a-z0-9]/g, '');
-                        if (cClean.includes(cleanId) || cleanId.includes(cClean) ||
-                            (targetMob && (cClean.includes(targetMob) || targetMob.includes(cClean))) ||
-                            (entName && (cClean.includes(entName) || entName.includes(cClean)))) {
+                        const isExactEntityCls = cClean === `${idAlpha}entity` || cClean === `${targetAlpha}entity` || cClean === idAlpha;
+                        const matches = isExactEntityCls || cClean.includes(idAlpha) || idAlpha.includes(cClean) ||
+                            (targetAlpha && (cClean.includes(targetAlpha) || targetAlpha.includes(cClean))) ||
+                            (entName && (cClean.includes(entName) || entName.includes(cClean)));
+
+                        if (matches) {
                             try {
                                 const parsed = BehaviorAnalyzer.parseClassBytecode(cls.data);
-                                if (parsed && parsed.length > 0) {
-                                    matchedGoals.push(...parsed);
-                                    break;
+                                if (parsed) {
+                                    if (parsed.superClass && (!detectedSuperClass || isExactEntityCls)) {
+                                        detectedSuperClass = parsed.superClass;
+                                    }
+                                    if (parsed.length > 0) {
+                                        matchedGoals.push(...parsed);
+                                        break;
+                                    }
+                                    if (isExactEntityCls && detectedSuperClass) {
+                                        break;
+                                    }
                                 }
                             } catch (e) {}
                         }
                     }
                 }
 
+                // 3. Mod superclass inheritance (e.g. EagleEntity -> AbstractPreyBirdEntity)
+                if (detectedSuperClass) {
+                    const superSimple = detectedSuperClass.split('/').pop().split('$').pop().toLowerCase().replace(/[^a-z0-9]/g, '');
+                    const modSuperCls = modInfo.entityBehaviorClasses.find(c => {
+                        const cn = c.name.toLowerCase().replace(/\.class$/i, '').replace(/[^a-z0-9]/g, '');
+                        return cn === superSimple || cn.includes(superSimple);
+                    });
+                    if (modSuperCls) {
+                        try {
+                            const superGoals = BehaviorAnalyzer.parseClassBytecode(modSuperCls.data);
+                            if (superGoals && superGoals.length > 0) {
+                                for (const sg of superGoals) {
+                                    if (!matchedGoals.some(g => g.goalClass === sg.goalClass || (g.bedrockComponent && g.bedrockComponent === sg.bedrockComponent))) {
+                                        matchedGoals.push(sg);
+                                    }
+                                }
+                            }
+                        } catch (e) {}
+                    }
+                }
+
+                // 4. Inherit vanilla mob behaviors if entity extends a vanilla mob
+                let finalComponents = {};
+                if (detectedSuperClass) {
+                    const vanillaGoals = BehaviorAnalyzer.getVanillaMobGoals(detectedSuperClass);
+                    if (vanillaGoals) Object.assign(finalComponents, vanillaGoals);
+                }
+                if (Object.keys(finalComponents).length === 0 && ent.vanillaMob) {
+                    const vanillaGoals = BehaviorAnalyzer.getVanillaMobGoals(ent.vanillaMob);
+                    if (vanillaGoals) Object.assign(finalComponents, vanillaGoals);
+                }
+
+                // If entity defined custom goals in its own class, merge them on top of the inherited goals
                 if (matchedGoals.length > 0) {
+                    const customComps = BehaviorAnalyzer.convertGoalsToBedrockComponents(matchedGoals);
+                    Object.assign(finalComponents, customComps);
+                }
+
+                if (Object.keys(finalComponents).length > 0) {
                     ent.forgeGoals = matchedGoals;
-                    ent.behaviorComponents = BehaviorAnalyzer.convertGoalsToBedrockComponents(matchedGoals);
+                    ent.behaviorComponents = finalComponents;
 
                     // Refine archetype if indicated by behaviors
-                    if (ent.behaviorComponents['minecraft:behavior.nearest_attackable_target'] ||
-                        ent.behaviorComponents['minecraft:behavior.melee_attack']) {
+                    if (finalComponents['minecraft:behavior.nearest_attackable_target'] ||
+                        finalComponents['minecraft:behavior.melee_attack']) {
                         ent.archetype = 'hostile';
-                    } else if (ent.behaviorComponents['minecraft:behavior.random_swim']) {
+                    } else if (finalComponents['minecraft:behavior.random_swim']) {
                         ent.archetype = 'aquatic';
-                    } else if (ent.behaviorComponents['minecraft:behavior.random_hover']) {
+                    } else if (finalComponents['minecraft:behavior.random_hover'] || finalComponents['minecraft:behavior.circle_around_anchor'] || finalComponents['minecraft:behavior.swoop_attack']) {
                         ent.archetype = 'flying';
                     }
                 }
