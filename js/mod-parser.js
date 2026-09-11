@@ -70,6 +70,8 @@ class ModParser {
             geoModels: [],
             javaModels: [],
             classModels: [],
+            entityBehaviorSources: [],
+            entityBehaviorClasses: [],
             animationFiles: [],
             javaAnimations: [],
             translations: {},
@@ -281,8 +283,8 @@ class ModParser {
                 const text = await entry.async('text');
                 modInfo.animationFiles.push({ path, name: basename, content: text });
             }
-            // Java source models (if source jar or decompiled)
-            else if (/\.java$/i.test(lower) && (/model/i.test(lower) || /entity/i.test(lower) || /render/i.test(lower))) {
+            // Java source models & behavior code (if source jar, mod, or decompiled)
+            else if (/\.java$/i.test(lower)) {
                 const text = await entry.async('text');
                 if (text.includes('AnimationDefinition') || text.includes('KeyframeAnimations')) {
                     modInfo.javaAnimations.push({ path, name: basename, content: text });
@@ -290,26 +292,18 @@ class ModParser {
                 if (text.includes('Model') || text.includes('setupAnim') || text.includes('setRotationAngles') || text.includes('ModelPart') || text.includes('EntityModel') || text.includes('TexturedModelData')) {
                     modInfo.javaModels.push({ path, name: basename, content: text });
                 }
-            }
-            // Java animation definitions (e.g. *Animations.java, *Animation.java)
-            else if (/\.java$/i.test(lower) && (/anim/i.test(lower) || /motion/i.test(lower))) {
-                const text = await entry.async('text');
-                modInfo.javaAnimations.push({ path, name: basename, content: text });
-            }
-            // Any other Java file with animation or model code
-            else if (/\.java$/i.test(lower)) {
-                const text = await entry.async('text');
-                if (text.includes('AnimationDefinition') || text.includes('KeyframeAnimations')) {
-                    modInfo.javaAnimations.push({ path, name: basename, content: text });
-                } else if (text.includes('setupAnim') || text.includes('setRotationAngles') || text.includes('ModelPart') || text.includes('TexturedModelData')) {
-                    modInfo.javaModels.push({ path, name: basename, content: text });
+                if (text.includes('goalSelector') || text.includes('targetSelector') || text.includes('registerGoals') || text.includes('initGoals') || lower.includes('entity') || text.includes('extends Goal') || text.includes('implements Goal')) {
+                    modInfo.entityBehaviorSources.push({ path, name: basename, content: text });
                 }
             }
-            // Java class models (*.class)
+            // Java class models (*.class) & entity behavior classes
             else if (/\.class$/i.test(lower)) {
-                if (lower.includes('model') || lower.includes('entity') || lower.includes('render')) {
+                if (lower.includes('model') || lower.includes('entity') || lower.includes('render') || lower.includes('mob') || lower.includes('goal')) {
                     try {
                         const data = await entry.async('uint8array');
+                        if (lower.includes('entity') || lower.includes('mob') || lower.includes('goal')) {
+                            modInfo.entityBehaviorClasses.push({ path, name: basename, data });
+                        }
                         const parsedGeo = ModelConverter.parseJavaClass(data, basename);
                         if (parsedGeo && parsedGeo.bones && parsedGeo.bones.length > 0) {
                             modInfo.classModels.push({
@@ -739,6 +733,67 @@ class ModParser {
             }
         }
         modInfo.blocksAndItems = Object.values(blockItemMap);
+
+        // Pass 5: Analyze Entity AI Behaviors (Forge & Fabric)
+        if (typeof BehaviorAnalyzer !== 'undefined') {
+            onProgress({ phase: 'behaviors', message: 'Analyzing Forge & Fabric Entity AI Behaviors...' });
+            for (const ent of Object.values(entityRegistry)) {
+                const cleanId = (ent.id || '').toLowerCase();
+                const targetMob = (ent.vanillaMob || cleanId).toLowerCase();
+                const entName = (ent.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+                let matchedGoals = [];
+
+                // 1. Check matching Java source files
+                for (const src of modInfo.entityBehaviorSources) {
+                    const sName = src.name.toLowerCase().replace(/\.java$/i, '');
+                    const sClean = sName.replace(/[^a-z0-9]/g, '');
+                    if (sClean.includes(cleanId) || cleanId.includes(sClean) ||
+                        (targetMob && (sClean.includes(targetMob) || targetMob.includes(sClean))) ||
+                        (entName && (sClean.includes(entName) || entName.includes(sClean)))) {
+                        const parsed = BehaviorAnalyzer.parseJavaSource(src.content);
+                        if (parsed && parsed.length > 0) {
+                            matchedGoals.push(...parsed);
+                            break;
+                        }
+                    }
+                }
+
+                // 2. Check matching compiled Java class files (.class)
+                if (matchedGoals.length === 0) {
+                    for (const cls of modInfo.entityBehaviorClasses) {
+                        const cName = cls.name.toLowerCase().replace(/\.class$/i, '');
+                        const cClean = cName.replace(/[^a-z0-9]/g, '');
+                        if (cClean.includes(cleanId) || cleanId.includes(cClean) ||
+                            (targetMob && (cClean.includes(targetMob) || targetMob.includes(cClean))) ||
+                            (entName && (cClean.includes(entName) || entName.includes(cClean)))) {
+                            try {
+                                const parsed = BehaviorAnalyzer.parseClassBytecode(cls.data);
+                                if (parsed && parsed.length > 0) {
+                                    matchedGoals.push(...parsed);
+                                    break;
+                                }
+                            } catch (e) {}
+                        }
+                    }
+                }
+
+                if (matchedGoals.length > 0) {
+                    ent.forgeGoals = matchedGoals;
+                    ent.behaviorComponents = BehaviorAnalyzer.convertGoalsToBedrockComponents(matchedGoals);
+
+                    // Refine archetype if indicated by behaviors
+                    if (ent.behaviorComponents['minecraft:behavior.nearest_attackable_target'] ||
+                        ent.behaviorComponents['minecraft:behavior.melee_attack']) {
+                        ent.archetype = 'hostile';
+                    } else if (ent.behaviorComponents['minecraft:behavior.random_swim']) {
+                        ent.archetype = 'aquatic';
+                    } else if (ent.behaviorComponents['minecraft:behavior.random_hover']) {
+                        ent.archetype = 'flying';
+                    }
+                }
+            }
+        }
 
         modInfo.entities = Object.values(entityRegistry);
         onProgress({ phase: 'complete', message: `Found ${modInfo.entities.length} entities, ${modInfo.blocksAndItems.length} blocks/items, and ${modInfo.entityTextures.length} textures!` });

@@ -643,6 +643,27 @@ function openEntityModal(ent) {
     document.getElementById('inputCollisionW').value = (ent.geometry && ent.geometry.collision_width) ? ent.geometry.collision_width : '0.7';
     document.getElementById('inputCollisionH').value = (ent.geometry && ent.geometry.collision_height) ? ent.geometry.collision_height : '0.9';
 
+    // Show analyzed AI behaviors if available
+    const behaviorSec = document.getElementById('aiBehaviorSection');
+    const behaviorList = document.getElementById('aiBehaviorList');
+    const badgeCount = document.getElementById('badgeBehaviorCount');
+    if (behaviorSec && behaviorList) {
+        if (ent.forgeGoals && ent.forgeGoals.length > 0) {
+            behaviorSec.style.display = 'block';
+            if (badgeCount) badgeCount.textContent = `${ent.forgeGoals.length} Goals`;
+            behaviorList.innerHTML = ent.forgeGoals.map(g => {
+                const comp = g.bedrockComponent ? g.bedrockComponent.replace('minecraft:behavior.', '') : 'custom';
+                return `<div style="padding: 3px 0; border-bottom: 1px dotted var(--border-color); display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-weight: 600; color: var(--primary);">${g.goalClass}</span>
+                    <span style="color: var(--text-secondary);">P:${g.priority} &rarr; ${comp}</span>
+                </div>`;
+            }).join('');
+        } else {
+            behaviorSec.style.display = 'none';
+            behaviorList.innerHTML = '';
+        }
+    }
+
     const overlay = document.getElementById('modalOverlay');
     overlay.classList.add('active');
 
@@ -772,33 +793,79 @@ function downloadBlob(blob, filename) {
 /**
  * Standalone Manual Code Converter Tab
  */
+/**
+ * Standalone Manual Code Converter Tab (Entity Model & Entity Behavior AI)
+ */
 function initCodeEditor() {
-    const inputArea = document.getElementById('codeInput');
-    const outputArea = document.getElementById('codeOutput');
-    const btnConvert = document.getElementById('btnRunConvert');
+    const inputArea = document.getElementById('codeEditorInput');
+    const outputArea = document.getElementById('codeEditorOutput');
+    const btnConvert = document.getElementById('btnRunCodeConvert');
+    const modeSelect = document.getElementById('codeConvertMode');
+    const lblInput = document.getElementById('lblCodeInput');
+    const lblOutput = document.getElementById('lblCodeOutput');
+    const btnForgeEx = document.getElementById('btnLoadForgeExample');
+    const btnFabricEx = document.getElementById('btnLoadFabricExample');
     const btnCopy = document.getElementById('btnCopyCode');
-    const btnDownload = document.getElementById('btnDownloadCode');
+    const btnDownload = document.getElementById('btnDownloadCodeOutput');
 
-    if (!btnConvert) return;
+    if (!btnConvert || !inputArea || !outputArea) return;
 
+    // Mode switch handler
+    if (modeSelect) {
+        modeSelect.addEventListener('change', () => {
+            const isBehavior = modeSelect.value === 'behavior';
+            if (lblInput) {
+                lblInput.textContent = isBehavior
+                    ? 'Java Entity AI Behavior Code (Forge or Fabric):'
+                    : 'Java EntityModel or Bedrock JSON Input:';
+            }
+            if (lblOutput) {
+                lblOutput.textContent = isBehavior
+                    ? 'Converted Bedrock Behavior Pack JSON:'
+                    : 'Converted Output:';
+            }
+            inputArea.placeholder = isBehavior
+                ? '// Paste Java registerGoals() or entity class code here...\nthis.goalSelector.addGoal(0, new FloatGoal(this));\nthis.goalSelector.addGoal(2, new MeleeAttackGoal(this, 1.2, false));'
+                : '// Paste Java 1.17+ EntityModel class code or Bedrock geometry JSON here...';
+        });
+    }
+
+    // Convert button handler
     btnConvert.addEventListener('click', () => {
         const src = inputArea.value.trim();
         if (!src) {
-            showToast('Please paste Java or Bedrock model code first');
+            showToast('Please paste code first');
             return;
         }
 
+        const mode = modeSelect ? modeSelect.value : 'behavior';
+
         try {
-            if (src.startsWith('{')) {
-                // Bedrock to Java
-                const geo = ModelConverter.parseBedrockOrGecko(src);
-                outputArea.value = ModelConverter.exportJava(geo);
-                showToast('Converted Bedrock Geometry to Java Class!');
+            if (mode === 'behavior') {
+                if (typeof BehaviorAnalyzer === 'undefined') {
+                    throw new Error('BehaviorAnalyzer library not loaded');
+                }
+                const goals = BehaviorAnalyzer.parseJavaSource(src);
+                if (goals.length === 0) {
+                    outputArea.value = '// No entity AI goals detected.\n// Expected formats:\n//   this.goalSelector.addGoal(0, new FloatGoal(this));\n//   this.goalSelector.add(1, new AttackGoal(this, 1.2, true));';
+                    showToast('No goals detected in input code');
+                    return;
+                }
+
+                const bpJson = BehaviorAnalyzer.generateBehaviorPackJson('custom:converted_entity', goals);
+                outputArea.value = bpJson;
+                showToast(`Converted ${goals.length} AI behavior goals to Bedrock!`);
             } else {
-                // Java to Bedrock
-                const geo = ModelConverter.parseJava(src, 'converted_model');
-                outputArea.value = ModelConverter.exportBedrock(geo);
-                showToast('Converted Java Model to Bedrock Geometry JSON!');
+                // Model conversion mode
+                if (src.startsWith('{')) {
+                    const geo = ModelConverter.parseBedrockOrGecko(src);
+                    outputArea.value = ModelConverter.exportJava(geo);
+                    showToast('Converted Bedrock Geometry to Java Class!');
+                } else {
+                    const geo = ModelConverter.parseJava(src, 'converted_model');
+                    outputArea.value = ModelConverter.exportBedrock(geo);
+                    showToast('Converted Java Model to Bedrock Geometry JSON!');
+                }
             }
         } catch (err) {
             console.error(err);
@@ -806,17 +873,66 @@ function initCodeEditor() {
         }
     });
 
-    btnCopy.addEventListener('click', () => {
-        if (!outputArea.value) return;
-        navigator.clipboard.writeText(outputArea.value);
-        showToast('Copied to clipboard!');
-    });
+    // Load Forge Example
+    if (btnForgeEx) {
+        btnForgeEx.addEventListener('click', () => {
+            if (modeSelect) modeSelect.value = 'behavior';
+            if (modeSelect) modeSelect.dispatchEvent(new Event('change'));
+            inputArea.value = `@Override
+protected void registerGoals() {
+    super.registerGoals();
+    this.goalSelector.addGoal(0, new FloatGoal(this));
+    this.goalSelector.addGoal(1, new HurtByTargetGoal(this));
+    this.goalSelector.addGoal(2, new MeleeAttackGoal(this, 1.2, false));
+    this.goalSelector.addGoal(3, new AvoidEntityGoal<>(this, Player.class, 8.0F, 1.2, 1.4));
+    this.goalSelector.addGoal(4, new TemptGoal(this, 1.25, Ingredient.of(Items.WHEAT), false));
+    this.goalSelector.addGoal(5, new RandomStrollGoal(this, 1.0));
+    this.goalSelector.addGoal(6, new LookAtPlayerGoal(this, Player.class, 8.0F));
+    this.goalSelector.addGoal(6, new RandomLookAroundGoal(this));
+    this.targetSelector.addGoal(1, new NearestAttackableTargetGoal<>(this, Player.class, true));
+}`;
+            btnConvert.click();
+        });
+    }
 
-    btnDownload.addEventListener('click', () => {
-        if (!outputArea.value) return;
-        const isJson = outputArea.value.trim().startsWith('{');
-        const filename = isJson ? 'model.geo.json' : 'ConvertedModel.java';
-        const blob = new Blob([outputArea.value], { type: isJson ? 'application/json' : 'text/plain' });
-        downloadBlob(blob, filename);
-    });
+    // Load Fabric Example
+    if (btnFabricEx) {
+        btnFabricEx.addEventListener('click', () => {
+            if (modeSelect) modeSelect.value = 'behavior';
+            if (modeSelect) modeSelect.dispatchEvent(new Event('change'));
+            inputArea.value = `@Override
+protected void initGoals() {
+    this.goalSelector.add(0, new SwimGoal(this));
+    this.goalSelector.add(1, new EscapeDangerGoal(this, 1.35));
+    this.goalSelector.add(2, new AttackGoal(this, 1.2, true));
+    this.goalSelector.add(3, new TemptGoal(this, 1.0, Ingredient.of(Items.CARROT), false));
+    this.goalSelector.add(4, new AnimalMateGoal(this, 1.0));
+    this.goalSelector.add(5, new WanderAroundGoal(this, 0.8));
+    this.goalSelector.add(6, new LookAtEntityGoal(this, PlayerEntity.class, 8.0F));
+    this.goalSelector.add(7, new LookAroundGoal(this));
+    this.targetSelector.add(1, new NearestAttackableTargetGoal<>(this, PlayerEntity.class, true));
+}`;
+            btnConvert.click();
+        });
+    }
+
+    // Copy output
+    if (btnCopy) {
+        btnCopy.addEventListener('click', () => {
+            if (!outputArea.value) return;
+            navigator.clipboard.writeText(outputArea.value);
+            showToast('Copied to clipboard!');
+        });
+    }
+
+    // Download output
+    if (btnDownload) {
+        btnDownload.addEventListener('click', () => {
+            if (!outputArea.value) return;
+            const isJson = outputArea.value.trim().startsWith('{');
+            const filename = isJson ? 'converted_behavior.json' : 'ConvertedModel.java';
+            const blob = new Blob([outputArea.value], { type: isJson ? 'application/json' : 'text/plain' });
+            downloadBlob(blob, filename);
+        });
+    }
 }

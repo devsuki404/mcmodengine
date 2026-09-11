@@ -1,0 +1,488 @@
+# Forge Entity AI Goal → Bedrock Behavior Component
+
+> Target: Minecraft Forge / Mojang mappings, primarily 1.20.x style AI Goal classes.
+
+| Forge class | Bedrock Behavior Pack component |
+|---|---|
+| `FloatGoal` | `minecraft:behavior.float` |
+| `RandomStrollGoal` | `minecraft:behavior.random_stroll` |
+| `WaterAvoidingRandomStrollGoal` | `minecraft:behavior.random_stroll` |
+| `WaterAvoidingRandomFlyingGoal` | `minecraft:behavior.random_stroll` / flying navigation |
+| `RandomSwimmingGoal` | `minecraft:behavior.random_swim` |
+| `RandomLookAroundGoal` | `minecraft:behavior.random_look_around` |
+| `LookAtPlayerGoal` | `minecraft:behavior.look_at_player` |
+| `LookAtEntityGoal` | `minecraft:behavior.look_at_entity` |
+| `LookAtTradingPlayerGoal` | `minecraft:behavior.look_at_player` |
+| `MeleeAttackGoal` | `minecraft:behavior.melee_attack` |
+| `RangedAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `RangedBowAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `CrossbowAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `NearestAttackableTargetGoal` | `minecraft:behavior.nearest_attackable_target` |
+| `HurtByTargetGoal` | `minecraft:behavior.hurt_by_target` |
+| `NearestAttackableTargetGoal` | `minecraft:behavior.nearest_attackable_target` |
+| `NonTameRandomTargetGoal` | `minecraft:behavior.nearest_attackable_target` |
+| `OwnerHurtByTargetGoal` | `minecraft:behavior.owner_hurt_by_target` |
+| `OwnerHurtTargetGoal` | `minecraft:behavior.owner_hurt_target` |
+| `ResetUniversalAngerTargetGoal` | `minecraft:behavior.reset_target` |
+| `FollowOwnerGoal` | `minecraft:behavior.follow_owner` |
+| `FollowParentGoal` | `minecraft:behavior.follow_parent` |
+| `FollowMobGoal` | `minecraft:behavior.follow_mob` |
+| `FollowTemptationGoal` | `minecraft:behavior.tempt` |
+| `TemptGoal` | `minecraft:behavior.tempt` |
+| `BreedGoal` | `minecraft:behavior.breed` |
+| `AvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `AvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `LeapAtTargetGoal` | `minecraft:behavior.leap_at_target` |
+| `MoveTowardsTargetGoal` | `minecraft:behavior.move_towards_target` |
+| `MoveTowardsRestrictionGoal` | `minecraft:behavior.move_towards_restriction` |
+| `MoveBackToVillageGoal` | `minecraft:behavior.move_towards_restriction` |
+| `MoveToBlockGoal` | `minecraft:behavior.move_to_block` |
+| `MoveToSkySeeingSpotGoal` | `minecraft:behavior.move_to_block` / navigation approximation |
+| `RestrictSunGoal` | `minecraft:behavior.restrict_sun` |
+| `RestrictOpenDoorGoal` | `minecraft:behavior.restrict_open_door` |
+| `OpenDoorGoal` | `minecraft:behavior.open_door` |
+| `InteractWithDoorGoal` | `minecraft:behavior.open_door` |
+| `DoorInteractGoal` | `minecraft:behavior.open_door` |
+| `BreakDoorGoal` | `minecraft:behavior.break_door` |
+| `UseBonemealGoal` | `minecraft:behavior.use_bonemeal` |
+| `HarvestFarmlandGoal` | `minecraft:behavior.harvest_farm_block` |
+| `RemoveBlockGoal` | `minecraft:behavior.remove_block` |
+| `EatBlockGoal` | `minecraft:behavior.eat_block` |
+| `PlayTagWithOtherKidsGoal` | `minecraft:behavior.play` |
+| `PlayGoal` | `minecraft:behavior.play` |
+| `BabyFollowAdultGoal` | `minecraft:behavior.follow_parent` |
+| `StayCloseToTargetGoal` | `minecraft:behavior.follow_mob` / `minecraft:behavior.move_towards_target` |
+| `GoToWantedItemGoal` | `minecraft:behavior.pickup_items` |
+| `PickupItemGoal` | `minecraft:behavior.pickup_items` |
+| `TakeFlowerGoal` | `minecraft:behavior.take_flower` |
+| `OfferFlowerGoal` | `minecraft:behavior.offer_flower` |
+| `PrepareRamNearestTargetGoal` | `minecraft:behavior.ram_attack` |
+| `RamTargetGoal` | `minecraft:behavior.ram_attack` |
+| `MeleeAttackGoal` | `minecraft:behavior.melee_attack` |
+| `RangedAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `ShootAtGoal` | `minecraft:behavior.ranged_attack` |
+| `FireballAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `GhastRandomFloatGoal` | `minecraft:behavior.random_hover` |
+| `GhastLookGoal` | `minecraft:behavior.look_at_player` / `minecraft:behavior.look_at_entity` |
+| `GhastMoveControl` | `minecraft:navigation.fly` + movement behavior |
+| `FlyingAttackGoal` | `minecraft:behavior.melee_attack` + flying navigation |
+| `FlyingMoveControl` | `minecraft:navigation.fly` |
+| `FlyingRandomStrollGoal` | `minecraft:behavior.random_hover` |
+| `WaterAvoidingRandomFlyingGoal` | `minecraft:behavior.random_hover` |
+| `DolphinJumpGoal` | `minecraft:behavior.jump_to_block` / aquatic movement |
+| `DolphinSwimWithPlayerGoal` | `minecraft:behavior.follow_mob` |
+| `DolphinTreasurePosGoal` | `minecraft:behavior.move_to_block` |
+| `DolphinJumpGoal` | `minecraft:behavior.jump_to_block` |
+| `OcelotAttackGoal` | `minecraft:behavior.ocelotattack` |
+| `CatLieOnBedGoal` | `minecraft:behavior.lay_down` |
+| `CatRelaxOnOwnerGoal` | `minecraft:behavior.lay_down` / owner interaction |
+| `SitWhenOrderedToGoal` | `minecraft:behavior.stay_while_sitting` |
+| `SitGoal` | `minecraft:behavior.stay_while_sitting` |
+| `BegGoal` | `minecraft:behavior.beg` |
+| `OwnerHurtByTargetGoal` | `minecraft:behavior.owner_hurt_by_target` |
+| `OwnerHurtTargetGoal` | `minecraft:behavior.owner_hurt_target` |
+| `DefendVillageTargetGoal` | `minecraft:behavior.defend_village_target` |
+| `ResetUniversalAngerTargetGoal` | `minecraft:behavior.reset_target` |
+| `UniversalAngerLevel`-related goals | `minecraft:behavior.nearest_attackable_target` + anger configuration |
+| `NearestHealableRaiderTargetGoal` | `minecraft:behavior.nearest_attackable_target` |
+| `NearestLivingEntityTargetGoal` | `minecraft:behavior.nearest_attackable_target` |
+| `NearestVisibleLivingEntity` targeting goal | `minecraft:behavior.nearest_attackable_target` |
+| `HurtByTargetGoal` | `minecraft:behavior.hurt_by_target` |
+| `TargetGoal` | target-selection behavior |
+| `NearestTargetGoal` | `minecraft:behavior.nearest_attackable_target` |
+| `NonTameRandomTargetGoal` | `minecraft:behavior.nearest_attackable_target` |
+| `ResetProfessionGoal` | no direct equivalent |
+| `UseItemGoal` | `minecraft:behavior.use_item` |
+| `TradeWithVillagerGoal` | `minecraft:behavior.trade_with_villager` |
+| `TradeWithPlayerGoal` | `minecraft:behavior.trade_with_player` |
+| `ShowVillagerEffect` | `minecraft:behavior.show_cute_item` / event approximation |
+| `WorkAtPoi` | `minecraft:behavior.work` |
+| `AcquirePoi` | `minecraft:behavior.acquire_poi` |
+| `GoToPotentialJobSite` | `minecraft:behavior.move_to_poi` |
+| `GoToClosestVillage` | `minecraft:behavior.move_towards_restriction` |
+| `AssignProfessionFromJobSite` | no direct behavior equivalent |
+| `ResetProfession` | no direct behavior equivalent |
+| `StrollThroughVillage` | `minecraft:behavior.random_stroll` |
+| `InteractWithDoorGoal` | `minecraft:behavior.open_door` |
+| `BabyFollowAdultGoal` | `minecraft:behavior.follow_parent` |
+| `CelebrateVillagersSurvivedRaidGoal` | `minecraft:behavior.celebrate` |
+| `CelebrateRaidLossGoal` | `minecraft:behavior.celebrate` |
+| `FindWaterGoal` | `minecraft:behavior.move_to_block` |
+| `FindWaterGoal` | `minecraft:behavior.move_to_block` |
+| `SwimGoal` | `minecraft:behavior.float` / `minecraft:behavior.random_swim` |
+| `TryFindWaterGoal` | `minecraft:behavior.move_to_block` |
+| `PanicGoal` | `minecraft:behavior.panic` |
+| `PanicTrigger` | `minecraft:behavior.panic` |
+| `RunAroundLikeCrazyGoal` | `minecraft:behavior.panic` |
+| `FleeSunGoal` | `minecraft:behavior.flee_sun` |
+| `FleeSunGoal` | `minecraft:behavior.flee_sun` |
+| `AvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `OcelotAvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `SwellGoal` | `minecraft:behavior.swell` |
+| `CreeperSwellGoal` | `minecraft:behavior.swell` |
+| `NearestHealableRaiderTargetGoal` | target-selection behavior |
+| `SpellcasterUseSpellGoal` | `minecraft:behavior.cast_spell` |
+| `UseSpellGoal` | `minecraft:behavior.cast_spell` |
+| `EvokerAttackSpellGoal` | `minecraft:behavior.cast_spell` |
+| `EvokerSummonSpellGoal` | `minecraft:behavior.cast_spell` |
+| `EvokerWololoSpellGoal` | `minecraft:behavior.cast_spell` |
+| `VexChargeAttackGoal` | `minecraft:behavior.charge_attack` |
+| `VexCopyOwnerTargetGoal` | `minecraft:behavior.owner_hurt_target` / target behavior |
+| `ZombieAttackGoal` | `minecraft:behavior.melee_attack` |
+| `ZombieAttackTurtleEggGoal` | `minecraft:behavior.melee_attack` + target filter |
+| `ZombieGoal` | `minecraft:behavior.melee_attack` |
+| `DrownedGoToWaterGoal` | `minecraft:behavior.move_to_block` |
+| `DrownedGoToBeachGoal` | `minecraft:behavior.move_to_block` |
+| `DrownedAttackGoal` | `minecraft:behavior.melee_attack` |
+| `DrownedSwimUpGoal` | aquatic movement behavior |
+| `StrayFreezeInPowderSnowGoal` | `minecraft:behavior.random_stroll` / environment-specific behavior |
+| `SkeletonBowGoal` | `minecraft:behavior.ranged_attack` |
+| `SpiderAttackGoal` | `minecraft:behavior.melee_attack` |
+| `SpiderTargetGoal` | `minecraft:behavior.nearest_attackable_target` |
+| `SpiderClimbGoal` | `minecraft:behavior.climb` |
+| `SilverfishMergeWithStoneGoal` | `minecraft:behavior.move_to_block` / `minecraft:behavior.hide` |
+| `SilverfishWakeUpFriendsGoal` | `minecraft:behavior.nearest_attackable_target` / event |
+| `EndermiteLeavePortalGoal` | `minecraft:behavior.random_stroll` |
+| `EndermanFreezeWhenLookedAt` | `minecraft:behavior.look_at_entity` + target filtering |
+| `EndermanTakeBlockGoal` | `minecraft:behavior.take_block` |
+| `EndermanLeaveBlockGoal` | `minecraft:behavior.place_block` |
+| `WitchAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `WitchAvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `WitchConsumePotionGoal` | `minecraft:behavior.drink_potion` |
+| `WitchRangedAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `HoglinBase`-related attack goals | `minecraft:behavior.melee_attack` |
+| `HoglinAvoidZoglinGoal` | `minecraft:behavior.avoid_mob_type` |
+| `HoglinRetaliateGoal` | `minecraft:behavior.hurt_by_target` |
+| `ZoglinAttackGoal` | `minecraft:behavior.melee_attack` |
+| `PiglinAi` goals | corresponding `minecraft:behavior.*` AI components |
+| `PiglinCrossbowAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `PiglinAvoidZombifiedGoal` | `minecraft:behavior.avoid_mob_type` |
+| `PiglinRetaliateGoal` | `minecraft:behavior.hurt_by_target` |
+| `PiglinBarter` | `minecraft:behavior.barter` |
+| `PiglinAdmireItem` | `minecraft:behavior.celebrate` / item interaction |
+| `PiglinBrute` melee goal | `minecraft:behavior.melee_attack` |
+| `StriderGoToLavaGoal` | `minecraft:behavior.move_to_block` |
+| `StriderTemptGoal` | `minecraft:behavior.tempt` |
+| `StriderPathNavigation` | `minecraft:navigation.generic` / aquatic-lava navigation approximation |
+| `RavagerMeleeAttackGoal` | `minecraft:behavior.melee_attack` |
+| `RavagerMoveThroughVillageGoal` | `minecraft:behavior.move_towards_restriction` |
+| `RavagerRoarGoal` | `minecraft:behavior.roar` |
+| `RavagerStunnedGoal` | `minecraft:behavior.stomp_attack` / event approximation |
+| `VindicatorJohnnyAttackGoal` | `minecraft:behavior.melee_attack` |
+| `VindicatorBreakDoorGoal` | `minecraft:behavior.break_door` |
+| `PillagerCrossbowAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `Raider` attack goals | `minecraft:behavior.melee_attack` / `minecraft:behavior.ranged_attack` |
+| `Patrol` goals | `minecraft:behavior.random_stroll` / target behavior |
+| `Raid` target goals | raid-specific target behaviors |
+| `GuardianAttackGoal` | `minecraft:behavior.guardian_attack` |
+| `GuardianMoveAroundGoal` | `minecraft:behavior.random_swim` |
+| `ElderGuardianAttackGoal` | `minecraft:behavior.guardian_attack` |
+| `ShulkerAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `ShulkerPeekGoal` | `minecraft:behavior.look_at_entity` / event |
+| `ShulkerBulletAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `PhantomAttackStrategyGoal` | `minecraft:behavior.phantom_attack` |
+| `PhantomSweepAttackGoal` | `minecraft:behavior.phantom_attack` |
+| `PhantomCircleAroundAnchorGoal` | `minecraft:behavior.random_hover` |
+| `PhantomMoveTargetGoal` | `minecraft:behavior.move_towards_target` |
+| `BeeAttackGoal` | `minecraft:behavior.melee_attack` |
+| `BeeEnterHiveGoal` | `minecraft:behavior.enter_block` |
+| `BeeGoToHiveGoal` | `minecraft:behavior.move_to_block` |
+| `BeeGoToKnownFlowerGoal` | `minecraft:behavior.move_to_block` |
+| `BeeLocateHiveGoal` | `minecraft:behavior.move_to_block` |
+| `BeePollinateGoal` | `minecraft:behavior.move_to_block` |
+| `BeeWanderGoal` | `minecraft:behavior.random_stroll` |
+| `BeeGrowCropGoal` | `minecraft:behavior.use_bonemeal` |
+| `CamelAi` movement goals | corresponding movement behaviors |
+| `CamelTemptGoal` | `minecraft:behavior.tempt` |
+| `CamelRandomPosGoal` | `minecraft:behavior.random_stroll` |
+| `FoxStrollThroughVillageGoal` | `minecraft:behavior.random_stroll` |
+| `FoxFloatGoal` | `minecraft:behavior.float` |
+| `FoxBreedGoal` | `minecraft:behavior.breed` |
+| `FoxPounceGoal` | `minecraft:behavior.leap_at_target` |
+| `FoxAvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `FoxFollowParentGoal` | `minecraft:behavior.follow_parent` |
+| `WolfAvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `WolfPanicGoal` | `minecraft:behavior.panic` |
+| `WolfFollowOwnerGoal` | `minecraft:behavior.follow_owner` |
+| `WolfMeleeAttackGoal` | `minecraft:behavior.melee_attack` |
+| `WolfBegGoal` | `minecraft:behavior.beg` |
+| `WolfAvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `PolarBearAttackGoal` | `minecraft:behavior.melee_attack` |
+| `PolarBearHurtByTargetGoal` | `minecraft:behavior.hurt_by_target` |
+| `PolarBearPanicGoal` | `minecraft:behavior.panic` |
+| `PolarBearRandomStandGoal` | `minecraft:behavior.random_stroll` / stand behavior |
+| `PolarBearLookAtPlayerGoal` | `minecraft:behavior.look_at_player` |
+| `GoatRamGoal` | `minecraft:behavior.ram_attack` |
+| `GoatPrepareRamGoal` | `minecraft:behavior.ram_attack` |
+| `GoatLongJumpGoal` | `minecraft:behavior.jump_to_block` |
+| `GoatAvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `GoatTemptGoal` | `minecraft:behavior.tempt` |
+| `AxolotlAttackPlayersGoal` | `minecraft:behavior.nearest_attackable_target` + `minecraft:behavior.melee_attack` |
+| `AxolotlPlayDeadGoal` | `minecraft:behavior.play_dead` |
+| `AxolotlRandomSwimmingGoal` | `minecraft:behavior.random_swim` |
+| `AxolotlHuntGoal` | `minecraft:behavior.nearest_attackable_target` + `minecraft:behavior.melee_attack` |
+| `TurtlePanicGoal` | `minecraft:behavior.panic` |
+| `TurtleGoHomeGoal` | `minecraft:behavior.move_towards_restriction` |
+| `TurtleGoToWaterGoal` | `minecraft:behavior.move_to_block` |
+| `TurtleLayEggGoal` | `minecraft:behavior.lay_egg` |
+| `TurtleTemptGoal` | `minecraft:behavior.tempt` |
+| `TurtleBreedGoal` | `minecraft:behavior.breed` |
+| `TurtleTravelGoal` | `minecraft:behavior.random_stroll` |
+| `RabbitPanicGoal` | `minecraft:behavior.panic` |
+| `RabbitAvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `RabbitRaidGardenGoal` | `minecraft:behavior.harvest_farm_block` |
+| `RabbitEatCarrotGoal` | `minecraft:behavior.eat_block` |
+| `RabbitJumpGoal` | `minecraft:behavior.jump_to_block` |
+| `RabbitCustomJumpControl` | `minecraft:movement.jump` / jump behavior |
+| `ChickenPanicGoal` | `minecraft:behavior.panic` |
+| `ChickenWanderGoal` | `minecraft:behavior.random_stroll` |
+| `ChickenTemptGoal` | `minecraft:behavior.tempt` |
+| `ChickenBreedGoal` | `minecraft:behavior.breed` |
+| `Cow` breeding goals | `minecraft:behavior.breed` |
+| `SheepEatGrassGoal` | `minecraft:behavior.eat_block` |
+| `SheepWoolEatGoal` | `minecraft:behavior.eat_block` |
+| `PigTemptGoal` | `minecraft:behavior.tempt` |
+| `PigAvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `PigBreedGoal` | `minecraft:behavior.breed` |
+| `HorseTemptGoal` | `minecraft:behavior.tempt` |
+| `HorseFollowParentGoal` | `minecraft:behavior.follow_parent` |
+| `HorseRunAroundLikeCrazyGoal` | `minecraft:behavior.panic` |
+| `HorseMeleeAttackGoal` | `minecraft:behavior.melee_attack` |
+| `LlamaFollowCaravanGoal` | `minecraft:behavior.follow_caravan` |
+| `LlamaFollowTraderCaravanGoal` | `minecraft:behavior.follow_caravan` |
+| `LlamaHurtByTargetGoal` | `minecraft:behavior.hurt_by_target` |
+| `LlamaAttackWolfGoal` | `minecraft:behavior.melee_attack` |
+| `IronGolemRandomStrollInVillageGoal` | `minecraft:behavior.random_stroll` |
+| `IronGolemOfferFlowerGoal` | `minecraft:behavior.offer_flower` |
+| `IronGolemDefendVillageTargetGoal` | `minecraft:behavior.defend_village_target` |
+| `IronGolemMeleeAttackGoal` | `minecraft:behavior.melee_attack` |
+| `SnowGolemAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `SnowGolemRandomStrollGoal` | `minecraft:behavior.random_stroll` |
+| `VillagerPanicTrigger` | `minecraft:behavior.panic` |
+| `VillagerMakeLove` | `minecraft:behavior.breed` |
+| `VillagerTradeWithPlayerGoal` | `minecraft:behavior.trade_with_player` |
+| `VillagerWorkAtPoi` | `minecraft:behavior.work` |
+| `VillagerGoToPotentialJobSite` | `minecraft:behavior.move_to_poi` |
+| `VillagerAcquirePoi` | `minecraft:behavior.acquire_poi` |
+| `VillagerStrollToPoiList` | `minecraft:behavior.move_to_poi` |
+| `VillagerCelebrateSurvivedRaid` | `minecraft:behavior.celebrate` |
+| `VillagerAssignProfession` | no direct equivalent |
+| `ZombieVillagerConversion` | component/event system |
+| `WanderingTraderGoal` | `minecraft:behavior.trade_with_player` |
+| `WanderingTraderAvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `WanderingTraderTradeGoal` | `minecraft:behavior.trade_with_player` |
+| `WanderingTraderStrollToTargetGoal` | `minecraft:behavior.random_stroll` |
+| `WardenAttackGoal` | `minecraft:behavior.melee_attack` |
+| `WardenDigging` | `minecraft:behavior.dig` |
+| `WardenRoarGoal` | `minecraft:behavior.roar` |
+| `WardenSonicBoomGoal` | `minecraft:behavior.sonic_boom` |
+| `WardenSniffing` | `minecraft:behavior.sniff` |
+| `WardenInvestigateSuspiciousLocation` | `minecraft:behavior.investigate_suspicious_location` |
+| `WardenAscend` | `minecraft:behavior.move_towards_target` |
+| `WardenEmerge` | `minecraft:behavior.emerge` |
+| `WardenDig` | `minecraft:behavior.dig` |
+| `AllayRandomLookGoal` | `minecraft:behavior.random_look_around` |
+| `AllayFollowOwnerGoal` | `minecraft:behavior.follow_owner` |
+| `AllayPickupItemGoal` | `minecraft:behavior.pickup_items` |
+| `AllayJukeboxListener` | `minecraft:behavior.play` / event |
+| `AllayDanceGoal` | `minecraft:behavior.play` |
+| `AllayVexGoal` | `minecraft:behavior.follow_mob` |
+| `SnifferExplodeGoal` | `minecraft:behavior.sniff` / event |
+| `SnifferDiggingGoal` | `minecraft:behavior.dig` |
+| `SnifferRandomSearchGoal` | `minecraft:behavior.random_stroll` |
+| `SnifferTemptGoal` | `minecraft:behavior.tempt` |
+| `SnifferBabyFollowAdultGoal` | `minecraft:behavior.follow_parent` |
+| `RavagerRoarGoal` | `minecraft:behavior.roar` |
+| `RavagerStunnedGoal` | event/state component |
+| `FrogAttackGoal` | `minecraft:behavior.melee_attack` |
+| `FrogTongueGoal` | `minecraft:behavior.swallow` / attack behavior |
+| `FrogLaySpawnGoal` | `minecraft:behavior.lay_egg` |
+| `FrogRandomSwimGoal` | `minecraft:behavior.random_swim` |
+| `TadpoleFollowParentGoal` | `minecraft:behavior.follow_parent` |
+| `TadpoleRandomSwimmingGoal` | `minecraft:behavior.random_swim` |
+| `TadpoleSeekWaterGoal` | `minecraft:behavior.move_to_block` |
+| `HoglinAvoidZoglinGoal` | `minecraft:behavior.avoid_mob_type` |
+| `HoglinAttackGoal` | `minecraft:behavior.melee_attack` |
+| `ZoglinAttackGoal` | `minecraft:behavior.melee_attack` |
+| `ZoglinRetaliateGoal` | `minecraft:behavior.hurt_by_target` |
+| `PiglinAi` attack behavior | `minecraft:behavior.melee_attack` / `minecraft:behavior.ranged_attack` |
+| `PiglinAi` admire behavior | `minecraft:behavior.celebrate` / item interaction |
+| `PiglinAi` avoid behavior | `minecraft:behavior.avoid_mob_type` |
+| `PiglinAi` barter behavior | `minecraft:behavior.barter` |
+| `AbstractSkeleton` attack goal | `minecraft:behavior.ranged_attack` |
+| `WitherSkeleton` attack goal | `minecraft:behavior.melee_attack` |
+| `WitherBoss` attack AI | `minecraft:behavior.ranged_attack` / `minecraft:behavior.melee_attack` |
+| `EnderDragon` phase behavior | no single direct equivalent |
+| `EnderDragon` custom phase goals | Script/event approximation |
+| `Bat` `BatAi` goals | `minecraft:behavior.random_flying` / `minecraft:behavior.random_hover` |
+| `Bat` sleep behavior | `minecraft:behavior.hide` / state/event |
+| `ParrotFollowOwnerGoal` | `minecraft:behavior.follow_owner` |
+| `ParrotWanderGoal` | `minecraft:behavior.random_flying` |
+| `ParrotSitOnShoulderGoal` | no direct equivalent |
+| `DolphinSwimWithPlayerGoal` | `minecraft:behavior.follow_mob` |
+| `DolphinJumpGoal` | `minecraft:behavior.jump_to_block` |
+| `DolphinTreasurePosGoal` | `minecraft:behavior.move_to_block` |
+| `GuardianAttackGoal` | `minecraft:behavior.guardian_attack` |
+| `GuardianMoveAroundGoal` | `minecraft:behavior.random_swim` |
+| `ElderGuardianAttackGoal` | `minecraft:behavior.guardian_attack` |
+| `ShulkerAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `ShulkerPeekGoal` | state/event approximation |
+| `PhantomAttackStrategyGoal` | `minecraft:behavior.phantom_attack` |
+| `PhantomSweepAttackGoal` | `minecraft:behavior.phantom_attack` |
+| `VexChargeAttackGoal` | `minecraft:behavior.charge_attack` |
+| `VexRandomMoveGoal` | `minecraft:behavior.random_hover` |
+| `VexCopyOwnerTargetGoal` | `minecraft:behavior.owner_hurt_target` |
+| `EvokerAttackSpellGoal` | `minecraft:behavior.cast_spell` |
+| `EvokerSummonSpellGoal` | `minecraft:behavior.cast_spell` |
+| `EvokerWololoSpellGoal` | `minecraft:behavior.cast_spell` |
+| `VindicatorBreakDoorGoal` | `minecraft:behavior.break_door` |
+| `PillagerCrossbowAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `RangedCrossbowAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `SpellcasterIllager` spell goals | `minecraft:behavior.cast_spell` |
+| `WitchAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `WitchDrinkPotionGoal` | `minecraft:behavior.drink_potion` |
+| `CreeperSwellGoal` | `minecraft:behavior.swell` |
+| `CreeperAttackGoal` | `minecraft:behavior.melee_attack` |
+| `SpiderAttackGoal` | `minecraft:behavior.melee_attack` |
+| `SpiderTargetGoal` | `minecraft:behavior.nearest_attackable_target` |
+| `SpiderClimbGoal` | `minecraft:behavior.climb` |
+| `SilverfishMergeWithStoneGoal` | `minecraft:behavior.hide` / block interaction |
+| `EndermanTakeBlockGoal` | `minecraft:behavior.take_block` |
+| `EndermanLeaveBlockGoal` | `minecraft:behavior.place_block` |
+| `EndermanFreezeWhenLookedAt` | target/look behavior |
+| `BlazeAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `BlazeFireballGoal` | `minecraft:behavior.ranged_attack` |
+| `BlazeRandomStrollGoal` | `minecraft:behavior.random_stroll` |
+| `GhastShootFireballGoal` | `minecraft:behavior.ranged_attack` |
+| `GhastLookGoal` | `minecraft:behavior.look_at_entity` |
+| `GhastMoveGoal` | `minecraft:behavior.random_hover` |
+| `MagmaCube.MagmaCubeRandomDirectionGoal` | `minecraft:behavior.random_stroll` |
+| `MagmaCube.MagmaCubeMoveControl` | movement component |
+| `SlimeRandomDirectionGoal` | `minecraft:behavior.random_stroll` |
+| `SlimeMoveControl` | movement component |
+| `SlimeKeepOnJumpingGoal` | `minecraft:behavior.jump_around` |
+| `RavagerMeleeAttackGoal` | `minecraft:behavior.melee_attack` |
+| `RavagerRoarGoal` | `minecraft:behavior.roar` |
+| `IronGolemMeleeAttackGoal` | `minecraft:behavior.melee_attack` |
+| `IronGolemOfferFlowerGoal` | `minecraft:behavior.offer_flower` |
+| `IronGolemDefendVillageTargetGoal` | `minecraft:behavior.defend_village_target` |
+| `SnowGolemAttackGoal` | `minecraft:behavior.ranged_attack` |
+| `SnowGolemRandomStrollGoal` | `minecraft:behavior.random_stroll` |
+| `WolfMeleeAttackGoal` | `minecraft:behavior.melee_attack` |
+| `WolfPanicGoal` | `minecraft:behavior.panic` |
+| `WolfFollowOwnerGoal` | `minecraft:behavior.follow_owner` |
+| `WolfBegGoal` | `minecraft:behavior.beg` |
+| `FoxPounceGoal` | `minecraft:behavior.leap_at_target` |
+| `FoxBreedGoal` | `minecraft:behavior.breed` |
+| `FoxFollowParentGoal` | `minecraft:behavior.follow_parent` |
+| `FoxAvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `CatTemptGoal` | `minecraft:behavior.tempt` |
+| `CatRelaxOnOwnerGoal` | `minecraft:behavior.lay_down` |
+| `CatLieOnBedGoal` | `minecraft:behavior.lay_down` |
+| `OcelotAttackGoal` | `minecraft:behavior.ocelotattack` |
+| `RabbitPanicGoal` | `minecraft:behavior.panic` |
+| `RabbitAvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `RabbitRaidGardenGoal` | `minecraft:behavior.harvest_farm_block` |
+| `RabbitEatCarrotGoal` | `minecraft:behavior.eat_block` |
+| `TurtleGoHomeGoal` | `minecraft:behavior.move_towards_restriction` |
+| `TurtleGoToWaterGoal` | `minecraft:behavior.move_to_block` |
+| `TurtleLayEggGoal` | `minecraft:behavior.lay_egg` |
+| `TurtleTemptGoal` | `minecraft:behavior.tempt` |
+| `GoatRamGoal` | `minecraft:behavior.ram_attack` |
+| `GoatPrepareRamGoal` | `minecraft:behavior.ram_attack` |
+| `GoatLongJumpGoal` | `minecraft:behavior.jump_to_block` |
+| `GoatAvoidEntityGoal` | `minecraft:behavior.avoid_mob_type` |
+| `AxolotlPlayDeadGoal` | `minecraft:behavior.play_dead` |
+| `AxolotlHuntGoal` | `minecraft:behavior.nearest_attackable_target` + `minecraft:behavior.melee_attack` |
+| `BeeEnterHiveGoal` | `minecraft:behavior.enter_block` |
+| `BeeGoToHiveGoal` | `minecraft:behavior.move_to_block` |
+| `BeeGoToKnownFlowerGoal` | `minecraft:behavior.move_to_block` |
+| `BeePollinateGoal` | `minecraft:behavior.move_to_block` |
+| `BeeGrowCropGoal` | `minecraft:behavior.use_bonemeal` |
+| `BeeAttackGoal` | `minecraft:behavior.melee_attack` |
+| `SnifferDiggingGoal` | `minecraft:behavior.dig` |
+| `SnifferRandomSearchGoal` | `minecraft:behavior.random_stroll` |
+| `SnifferTemptGoal` | `minecraft:behavior.tempt` |
+| `CamelTemptGoal` | `minecraft:behavior.tempt` |
+| `CamelRandomPosGoal` | `minecraft:behavior.random_stroll` |
+| `FrogAttackGoal` | `minecraft:behavior.melee_attack` |
+| `FrogLaySpawnGoal` | `minecraft:behavior.lay_egg` |
+| `TadpoleSeekWaterGoal` | `minecraft:behavior.move_to_block` |
+| `TadpoleRandomSwimmingGoal` | `minecraft:behavior.random_swim` |
+| `TadpoleFollowParentGoal` | `minecraft:behavior.follow_parent` |
+| `WardenSonicBoomGoal` | `minecraft:behavior.sonic_boom` |
+| `WardenRoarGoal` | `minecraft:behavior.roar` |
+| `WardenDigging` | `minecraft:behavior.dig` |
+| `WardenSniffing` | `minecraft:behavior.sniff` |
+| `WardenInvestigateSuspiciousLocation` | `minecraft:behavior.investigate_suspicious_location` |
+| `WardenEmerge` | `minecraft:behavior.emerge` |
+
+# Custom Forge Goal
+
+| Forge class/code | Bedrock |
+|---|---|
+| `extends Goal` | Analyze subclass methods and map to closest `minecraft:behavior.*` |
+| `extends Goal` + `canUse()` | Behavior activation conditions |
+| `canContinueToUse()` | Behavior continuation conditions |
+| `start()` | Behavior start/event |
+| `stop()` | Behavior stop/event |
+| `tick()` | Behavior runtime action |
+| `setFlags(Flag.MOVE)` | Movement behavior/resource requirement |
+| `setFlags(Flag.LOOK)` | Look behavior/resource requirement |
+| `setFlags(Flag.JUMP)` | Jump behavior |
+| `setFlags(Flag.TARGET)` | Target-selection behavior |
+| `getTarget()` | target-based behavior |
+| `setTarget(entity)` | target selection |
+| `getNavigation().moveTo(...)` | navigation/movement behavior |
+| `getLookControl().setLookAt(...)` | `minecraft:behavior.look_at_entity` / `minecraft:behavior.look_at_player` |
+| `doHurtTarget(...)` | `minecraft:behavior.melee_attack` |
+| `performRangedAttack(...)` | `minecraft:behavior.ranged_attack` |
+| `setDeltaMovement(...)` | movement/physics component |
+| `jumpFromGround()` | jump behavior |
+| `isInWater()` | water condition/filter |
+| `isOnFire()` | fire condition/filter |
+| `isBaby()` | baby filter |
+| `isTame()` | tame filter |
+| `distanceTo(...)` | distance/range parameter |
+| `getHealth()` | health filter/condition |
+| `level.isDay()` | daytime filter |
+| `level.isNight()` | nighttime filter |
+| `random.nextFloat()` | probability/random condition |
+| `random.nextBoolean()` | random condition |
+| `setAggressive(true)` | `minecraft:angry` / state/event |
+| `setTarget(...)` | target behavior |
+| `getNearestPlayer(...)` | player target behavior |
+| `getNearestEntity(...)` | nearest-target behavior |
+| `navigation.isDone()` | movement completion condition |
+| `navigation.stop()` | behavior stop |
+| `playSound(...)` | event/sound effect |
+| `spawnAtLocation(...)` | item/entity spawn event |
+| `addEffect(...)` | effect component/event |
+| `teleportTo(...)` | teleport event/action |
+| `discard()` | remove entity event/action |
+| `hurt(...)` | damage interaction |
+| `heal(...)` | healing effect/action |
+
+# Forge Goal Priority
+
+| Forge code | Bedrock |
+|---|---|
+| `goalSelector.addGoal(0, goal)` | `"priority": 0` |
+| `goalSelector.addGoal(1, goal)` | `"priority": 1` |
+| `goalSelector.addGoal(2, goal)` | `"priority": 2` |
+| `goalSelector.addGoal(N, goal)` | `"priority": N` |
+| `targetSelector.addGoal(N, goal)` | target behavior with `"priority": N` |
+
+# No Direct 1:1 Component
+
+| Forge class | Bedrock |
+|---|---|
+| `Goal` custom implementation | Analyze code and approximate |
+| `DoorInteractGoal` custom logic | closest door behavior |
+| `EnderDragon` phase goals | no single component |
+| custom `Goal` with arbitrary Java logic | Script API fallback |
+| custom pathfinding logic | navigation + Script API fallback |
+| custom `tick()` behavior | closest BP behavior or Script API |
+| custom `canUse()` condition | filters/sensors/events or Script API |
+| custom `canContinueToUse()` condition | filters/sensors/events or Script API |
+| custom `start()/stop()` logic | events/component groups or Script API |

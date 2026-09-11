@@ -766,7 +766,38 @@ class BedrockGenerator {
             }
         };
 
-        if (archetype === 'hostile') {
+        // Check for analyzed behaviors from Java mod code (Forge or Fabric)
+        const customBehaviors = (options && options.behaviorComponents) || entity.behaviorComponents;
+        if (customBehaviors && Object.keys(customBehaviors).length > 0) {
+            const defaultFamily = archetype === 'hostile' ? ['mob', entityId, 'monster'] : ['mob', entityId, 'animal'];
+            addTypeFamily(defaultFamily);
+
+            // Determine navigation & movement based on active behaviors
+            if (customBehaviors['minecraft:behavior.random_hover'] || archetype === 'flying') {
+                components['minecraft:can_fly'] = {};
+                components['minecraft:movement.fly'] = {};
+                components['minecraft:navigation.fly'] = { can_path_over_water: true };
+            } else if (customBehaviors['minecraft:behavior.random_swim'] || archetype === 'aquatic') {
+                components['minecraft:navigation.swim'] = { can_swim: true, can_path_over_water: false };
+                components['minecraft:movement.swimming'] = {};
+            } else {
+                components['minecraft:navigation.walk'] = {
+                    can_path_over_water: true,
+                    avoid_water: !customBehaviors['minecraft:behavior.random_swim']
+                };
+            }
+
+            // Attack capability
+            if (customBehaviors['minecraft:behavior.melee_attack'] || customBehaviors['minecraft:behavior.ranged_attack'] || archetype === 'hostile') {
+                components['minecraft:attack'] = {
+                    damage: attackDamage
+                };
+            }
+
+            // Inject all analyzed behavior components directly
+            Object.assign(components, customBehaviors);
+
+        } else if (archetype === 'hostile') {
             addTypeFamily(['mob', entityId, 'monster']);
             components['minecraft:navigation.walk'] = {
                 can_path_over_water: true,
