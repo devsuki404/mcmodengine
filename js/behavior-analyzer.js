@@ -364,7 +364,17 @@
         ],
         mapParams: (rawArgs, priority) => {
             const targetClass = rawArgs[1] ? String(rawArgs[1]) : 'Player';
-            const mustSee = rawArgs[2] !== undefined ? parseBool(rawArgs[2], true) : true;
+            let mustSee = true;
+            if (typeof rawArgs[2] === 'boolean') {
+                mustSee = rawArgs[2];
+            } else if (typeof rawArgs[2] === 'number') {
+                if (typeof rawArgs[3] === 'boolean') {
+                    mustSee = rawArgs[3];
+                }
+            } else if (rawArgs[2] !== undefined) {
+                mustSee = parseBool(rawArgs[2], true);
+            }
+
             const family = resolveTargetFamily(targetClass);
             return {
                 priority: priority ?? 1,
