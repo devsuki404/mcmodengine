@@ -755,13 +755,21 @@ class ModParser {
                 for (const cm of modInfo.classModels) {
                     const cName = cm.className.toLowerCase();
                     const cSimple = cName.replace(/^model(new)?/i, '').replace(/model$/i, '');
+                    const cleanIdNoUnderscore = cleanId.replace(/_/g, '');
+                    const targetMobNoUnderscore = targetMob ? targetMob.replace(/_/g, '') : '';
+                    const cSimpleNoUnderscore = cSimple.replace(/_/g, '');
+                    const parentNoUnderscore = parentClean ? parentClean.replace(/_/g, '') : '';
+
                     if (cleanId === cSimple ||
+                        cleanIdNoUnderscore === cSimpleNoUnderscore ||
                         targetMob === cSimple ||
+                        targetMobNoUnderscore === cSimpleNoUnderscore ||
                         cleanId.includes(cSimple) ||
                         cSimple.includes(cleanId) ||
-                        targetMob.includes(cSimple) ||
-                        cSimple.includes(targetMob) ||
-                        (parentClean && (parentClean === cSimple || parentClean.includes(cSimple) || cSimple.includes(parentClean)))) {
+                        cleanIdNoUnderscore.includes(cSimpleNoUnderscore) ||
+                        cSimpleNoUnderscore.includes(cleanIdNoUnderscore) ||
+                        (targetMobNoUnderscore && (targetMobNoUnderscore.includes(cSimpleNoUnderscore) || cSimpleNoUnderscore.includes(targetMobNoUnderscore))) ||
+                        (parentNoUnderscore && (parentNoUnderscore === cSimpleNoUnderscore || parentNoUnderscore.includes(cSimpleNoUnderscore) || cSimpleNoUnderscore.includes(parentNoUnderscore)))) {
                         matchedClass = cm.geometry;
                         break;
                     }
@@ -774,7 +782,11 @@ class ModParser {
                 for (const jm of modInfo.javaModels) {
                     const jName = jm.name.toLowerCase();
                     const jBase = jName.replace('model.java', '').replace('.java', '');
-                    if (jName.includes(cleanId) || cleanId.includes(jBase) || jName.includes(targetMob) ||
+                    const jBaseNoUnderscore = jBase.replace(/_/g, '').replace(/^model(new)?/i, '').replace(/model$/i, '');
+                    const cleanIdNoUnderscore = cleanId.replace(/_/g, '');
+                    const targetMobNoUnderscore = targetMob ? targetMob.replace(/_/g, '') : '';
+                    if (jName.includes(cleanId) || cleanId.includes(jBase) || cleanIdNoUnderscore === jBaseNoUnderscore ||
+                        jName.includes(targetMob) || targetMobNoUnderscore === jBaseNoUnderscore ||
                         (parentClean && (jName.includes(parentClean) || parentClean.includes(jBase)))) {
                         try {
                             matchedJava = ModelConverter.parseJava(jm.content, cleanId);
@@ -810,7 +822,11 @@ class ModParser {
             for (const af of modInfo.animationFiles) {
                 const aName = af.name.toLowerCase();
                 const aBase = aName.replace('.animation.json', '').replace('.json', '');
-                if (aName.includes(cleanId) || cleanId.includes(aBase) || aName.includes(targetMob) || targetMob.includes(aBase) ||
+                const aBaseNoUnderscore = aBase.replace(/_/g, '');
+                const cleanIdNoUnderscore = cleanId.replace(/_/g, '');
+                const targetMobNoUnderscore = targetMob ? targetMob.replace(/_/g, '') : '';
+                if (aName.includes(cleanId) || cleanId.includes(aBase) || cleanIdNoUnderscore === aBaseNoUnderscore ||
+                    aName.includes(targetMob) || targetMob.includes(aBase) || targetMobNoUnderscore === aBaseNoUnderscore ||
                     (parentClean && (aName.includes(parentClean) || parentClean.includes(aBase)))) {
                     try {
                         matchedAnim = ModelConverter.convertAnimationToBedrock(af.content, cleanId);
@@ -821,7 +837,12 @@ class ModParser {
             if (!matchedAnim) {
                 for (const ja of [...modInfo.javaAnimations, ...modInfo.javaModels]) {
                     const jName = ja.name.toLowerCase();
-                    if (jName.includes(cleanId) || jName.includes(targetMob) || (parentClean && jName.includes(parentClean)) ||
+                    const jNameNoUnderscore = jName.replace(/_/g, '');
+                    const cleanIdNoUnderscore = cleanId.replace(/_/g, '');
+                    const targetMobNoUnderscore = targetMob ? targetMob.replace(/_/g, '') : '';
+                    if (jName.includes(cleanId) || cleanIdNoUnderscore.includes(jNameNoUnderscore) || jNameNoUnderscore.includes(cleanIdNoUnderscore) ||
+                        jName.includes(targetMob) || (targetMobNoUnderscore && jNameNoUnderscore.includes(targetMobNoUnderscore)) ||
+                        (parentClean && (jName.includes(parentClean) || jNameNoUnderscore.includes(parentClean.replace(/_/g, '')))) ||
                         (ja.content && (ja.content.toLowerCase().includes(cleanId) || (parentClean && ja.content.toLowerCase().includes(parentClean))))) {
                         try {
                             matchedAnim = ModelConverter.convertAnimationToBedrock(ja.content, cleanId);

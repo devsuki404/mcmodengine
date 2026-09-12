@@ -18,6 +18,8 @@ bp/
 rp/
 output_verify.*
 test_converted.*
+*report*.json
+scratch/
 
 # Operating System Files
 Thumbs.db

@@ -753,6 +753,8 @@ class ModelConverter {
 
         const methodsCount = view.getUint16(offset); offset += 2;
         let bodyLayerCode = null;
+        let initCode = null;
+        let longestInitLen = 0;
 
         for (let m = 0; m < methodsCount; m++) {
             const mAccess = view.getUint16(offset); offset += 2;
@@ -782,6 +784,9 @@ class ModelConverter {
                         mDesc.includes('LayerDefinition') || mDesc.includes('TexturedModelData') ||
                         mDesc.includes('class_5607') || mDesc.includes('ModelData')) {
                         bodyLayerCode = code;
+                    } else if (mName === '<init>' && codeLen > longestInitLen) {
+                        longestInitLen = codeLen;
+                        initCode = code;
                     }
                 } else {
                     offset += aLen;
@@ -789,11 +794,15 @@ class ModelConverter {
             }
         }
 
-        if (!bodyLayerCode) {
-            return null;
+        if (bodyLayerCode) {
+            return this.simulateCreateBodyLayerBytecode(bodyLayerCode, cp, cpTags, cpCount, resolveClassName, id);
         }
 
-        return this.simulateCreateBodyLayerBytecode(bodyLayerCode, cp, cpTags, cpCount, resolveClassName, id);
+        if (initCode) {
+            return this.simulateConstructorBytecode(initCode, cp, cpTags, cpCount, resolveClassName, id);
+        }
+
+        return null;
     }
 
     static simulateCreateBodyLayerBytecode(code, cp, cpTags, cpCount, resolveClassName, id) {
@@ -1163,9 +1172,564 @@ class ModelConverter {
     }
 
     /**
+     * Simulates compiled JVM constructor bytecode (<init>) for Citadel / Tabula / AdvancedModelBox / ModelRenderer entity models.
+     * Extracts full bone hierarchies, custom pivots, rotations, UV offsets, and 3D cubes into Bedrock geometry.
+     */
+    static simulateConstructorBytecode(code, cp, cpTags, cpCount, resolveClassName, id) {
+        const geo = {
+            identifier: 'geometry.' + id.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+            texture_width: 64,
+            texture_height: 64,
+            bones: []
+        };
+
+        const stack = [];
+        const locals = { 0: { type: 'THIS' }, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 };
+        const fields = {};
+        const bonesList = [];
+
+        const resolveConst = idx => {
+            const val = cp[idx];
+            if (typeof val === 'number' && cpTags[idx] === 8) {
+                return cp[val] || '';
+            }
+            return val;
+        };
+
+        const resolveMethod = mIdx => {
+            const arr = cp[mIdx];
+            if (!arr || !Array.isArray(arr)) return { className: '', name: '', desc: '' };
+            const cName = resolveClassName(arr[0]);
+            const nat = cp[arr[1]];
+            const mName = nat ? (cp[nat[0]] || '') : '';
+            const mDesc = nat ? (cp[nat[1]] || '') : '';
+            return { className: cName, name: mName, desc: mDesc };
+        };
+
+        const resolveField = fIdx => {
+            const arr = cp[fIdx];
+            if (!arr || !Array.isArray(arr)) return { className: '', name: '' };
+            const cName = resolveClassName(arr[0]);
+            const nat = cp[arr[1]];
+            const fName = nat ? (cp[nat[0]] || '') : '';
+            return { className: cName, name: fName };
+        };
+
+        const toFloat = obj => {
+            if (obj == null) return 0;
+            if (typeof obj === 'number') return obj;
+            if (typeof obj === 'boolean') return obj ? 1 : 0;
+            return 0;
+        };
+
+        const toInt = obj => {
+            if (obj == null) return 0;
+            if (typeof obj === 'number') return Math.round(obj);
+            if (typeof obj === 'boolean') return obj ? 1 : 0;
+            return 0;
+        };
+
+        let pc = 0;
+        while (pc < code.length) {
+            const op = code[pc++];
+            switch (op) {
+                case 0x00: break;
+                case 0x01: stack.push(null); break;
+                case 0x02: stack.push(-1); break;
+                case 0x03: stack.push(0); break;
+                case 0x04: stack.push(1); break;
+                case 0x05: stack.push(2); break;
+                case 0x06: stack.push(3); break;
+                case 0x07: stack.push(4); break;
+                case 0x08: stack.push(5); break;
+                case 0x09: stack.push(0); break;
+                case 0x0a: stack.push(1); break;
+                case 0x0b: stack.push(0.0); break;
+                case 0x0c: stack.push(1.0); break;
+                case 0x0d: stack.push(2.0); break;
+                case 0x0e: stack.push(0.0); break;
+                case 0x0f: stack.push(1.0); break;
+                case 0x10: {
+                    let v = code[pc++];
+                    if (v >= 128) v -= 256;
+                    stack.push(v);
+                    break;
+                }
+                case 0x11: {
+                    let v = (code[pc++] << 8) | code[pc++];
+                    if (v >= 32768) v -= 65536;
+                    stack.push(v);
+                    break;
+                }
+                case 0x12: stack.push(resolveConst(code[pc++])); break;
+                case 0x13:
+                case 0x14: {
+                    const idx = (code[pc++] << 8) | code[pc++];
+                    stack.push(resolveConst(idx));
+                    break;
+                }
+                case 0x15: case 0x17: case 0x18: case 0x19: {
+                    const idx = code[pc++];
+                    stack.push(locals[idx] !== undefined ? locals[idx] : 0);
+                    break;
+                }
+                case 0x1a: case 0x22: case 0x26: case 0x2a: stack.push(locals[0] !== undefined ? locals[0] : 0); break;
+                case 0x1b: case 0x23: case 0x27: case 0x2b: stack.push(locals[1] !== undefined ? locals[1] : 0); break;
+                case 0x1c: case 0x24: case 0x28: case 0x2c: stack.push(locals[2] !== undefined ? locals[2] : 0); break;
+                case 0x1d: case 0x25: case 0x29: case 0x2d: stack.push(locals[3] !== undefined ? locals[3] : 0); break;
+                case 0x36: case 0x38: case 0x39: case 0x3a: {
+                    const idx = code[pc++];
+                    locals[idx] = stack.pop();
+                    break;
+                }
+                case 0x3b: case 0x43: case 0x47: case 0x4b: locals[0] = stack.pop(); break;
+                case 0x3c: case 0x44: case 0x48: case 0x4c: locals[1] = stack.pop(); break;
+                case 0x3d: case 0x45: case 0x49: case 0x4d: locals[2] = stack.pop(); break;
+                case 0x3e: case 0x46: case 0x4a: case 0x4e: locals[3] = stack.pop(); break;
+                case 0x57: if (stack.length > 0) stack.pop(); break;
+                case 0x58: if (stack.length > 0) stack.pop(); if (stack.length > 0) stack.pop(); break;
+                case 0x59: stack.push(stack[stack.length - 1]); break;
+                case 0x5a: {
+                    const v1 = stack.pop();
+                    const v2 = stack.pop();
+                    stack.push(v1);
+                    stack.push(v2);
+                    stack.push(v1);
+                    break;
+                }
+                case 0x5c: {
+                    const v1 = stack.pop();
+                    const v2 = stack.pop();
+                    stack.push(v2);
+                    stack.push(v1);
+                    stack.push(v2);
+                    stack.push(v1);
+                    break;
+                }
+                case 0x5f: {
+                    const v1 = stack.pop();
+                    const v2 = stack.pop();
+                    stack.push(v1);
+                    stack.push(v2);
+                    break;
+                }
+                case 0x60: { const b = toInt(stack.pop()), a = toInt(stack.pop()); stack.push(a + b); break; }
+                case 0x64: { const b = toInt(stack.pop()), a = toInt(stack.pop()); stack.push(a - b); break; }
+                case 0x68: { const b = toInt(stack.pop()), a = toInt(stack.pop()); stack.push(a * b); break; }
+                case 0x6c: { const b = toInt(stack.pop()), a = toInt(stack.pop()); stack.push(b !== 0 ? Math.trunc(a / b) : 0); break; }
+                case 0x62: { const b = toFloat(stack.pop()), a = toFloat(stack.pop()); stack.push(a + b); break; }
+                case 0x66: { const b = toFloat(stack.pop()), a = toFloat(stack.pop()); stack.push(a - b); break; }
+                case 0x6a: { const b = toFloat(stack.pop()), a = toFloat(stack.pop()); stack.push(a * b); break; }
+                case 0x6e: { const b = toFloat(stack.pop()), a = toFloat(stack.pop()); stack.push(b !== 0 ? a / b : 0); break; }
+                case 0x74: stack.push(-toInt(stack.pop())); break;
+                case 0x76: case 0x77: stack.push(-toFloat(stack.pop())); break;
+                case 0x85: case 0x86: case 0x87: case 0x8b: case 0x8d: case 0x8e: case 0x90: break;
+                case 0xa7: {
+                    let toff = (code[pc++] << 8) | code[pc++];
+                    if (toff >= 32768) toff -= 65536;
+                    pc += toff - 3;
+                    break;
+                }
+                case 0x99: case 0x9a: case 0x9b: case 0x9c: case 0x9d: case 0x9e:
+                case 0x9f: case 0xa0: case 0xa1: case 0xa2: case 0xa3: case 0xa4:
+                case 0xa5: case 0xa6: case 0xc6: case 0xc7: {
+                    pc += 2;
+                    if (op >= 0x9f && op <= 0xa6) {
+                        if (stack.length > 0) stack.pop();
+                        if (stack.length > 0) stack.pop();
+                    } else {
+                        if (stack.length > 0) stack.pop();
+                    }
+                    break;
+                }
+                case 0xb1: pc = code.length; break;
+                case 0xb2: {
+                    pc += 2;
+                    stack.push(null);
+                    break;
+                }
+                case 0xb3: {
+                    pc += 2;
+                    if (stack.length > 0) stack.pop();
+                    break;
+                }
+                case 0xb4: {
+                    const fIdx = (code[pc++] << 8) | code[pc++];
+                    const f = resolveField(fIdx);
+                    const target = stack.pop();
+                    if (fields[f.name] !== undefined) {
+                        stack.push(fields[f.name]);
+                    } else if (target && target[f.name] !== undefined) {
+                        stack.push(target[f.name]);
+                    } else {
+                        stack.push(null);
+                    }
+                    break;
+                }
+                case 0xb5: {
+                    const fIdx = (code[pc++] << 8) | code[pc++];
+                    const f = resolveField(fIdx);
+                    const val = stack.pop();
+                    const target = stack.pop();
+                    if (f.name === 'texWidth' || f.name === 'textureWidth' || f.name === 'f_102610_') {
+                        const w = toInt(val);
+                        if (w > 0) geo.texture_width = w;
+                    } else if (f.name === 'texHeight' || f.name === 'textureHeight' || f.name === 'f_102611_') {
+                        const h = toInt(val);
+                        if (h > 0) geo.texture_height = h;
+                    } else if (f.name === 'rotateAngleX' || f.name === 'xRot' || f.name === 'f_104203_') {
+                        if (target && target._isBone) target.rotation[0] = toFloat(val);
+                    } else if (f.name === 'rotateAngleY' || f.name === 'yRot' || f.name === 'f_104204_') {
+                        if (target && target._isBone) target.rotation[1] = toFloat(val);
+                    } else if (f.name === 'rotateAngleZ' || f.name === 'zRot' || f.name === 'f_104205_') {
+                        if (target && target._isBone) target.rotation[2] = toFloat(val);
+                    } else if (f.name === 'mirror') {
+                        if (target && target._isBone) target.mirror = !!val;
+                    } else {
+                        if (val && val._isBone) {
+                            fields[f.name] = val;
+                            if (!val.name) val.name = f.name;
+                            val.fieldName = f.name;
+                        } else {
+                            fields[f.name] = val;
+                        }
+                    }
+                    break;
+                }
+                case 0xbb: {
+                    const cidx = (code[pc++] << 8) | code[pc++];
+                    const cName = resolveClassName(cidx);
+                    if (cName.includes('AdvancedModelBox') || cName.includes('ModelRenderer') || cName.includes('BasicModelPart') || cName.includes('ModelPart') || cName.includes('RendererModel')) {
+                        const boneObj = {
+                            _isBone: true,
+                            name: '',
+                            parent: null,
+                            pivot: [0, 0, 0],
+                            rotation: [0, 0, 0],
+                            currentUv: [0, 0],
+                            mirror: false,
+                            cubes: [],
+                            children: []
+                        };
+                        bonesList.push(boneObj);
+                        stack.push(boneObj);
+                    } else {
+                        stack.push({ type: 'NEW', class: cName });
+                    }
+                    break;
+                }
+                case 0xb6:
+                case 0xb7:
+                case 0xb8:
+                case 0xb9: {
+                    const isInterface = (op === 0xb9);
+                    const mIdx = (code[pc++] << 8) | code[pc++];
+                    if (isInterface) pc += 2;
+                    const m = resolveMethod(mIdx);
+                    const name = m.name;
+
+                    if (name === '<init>') {
+                        if (m.className.includes('AdvancedModelBox') || m.className.includes('ModelRenderer') || m.className.includes('BasicModelPart') || m.className.includes('RendererModel')) {
+                            if (m.desc.includes('String')) {
+                                const nameVal = stack.pop();
+                                const modelVal = stack.pop();
+                                const boneObj = stack[stack.length - 1];
+                                if (boneObj && boneObj._isBone && typeof nameVal === 'string') {
+                                    boneObj.name = nameVal;
+                                }
+                            } else if (m.desc.includes('II)V') && !m.desc.includes('IIII')) {
+                                const v = toInt(stack.pop());
+                                const u = toInt(stack.pop());
+                                if (m.desc.includes(';')) stack.pop();
+                                const boneObj = stack[stack.length - 1];
+                                if (boneObj && boneObj._isBone) {
+                                    boneObj.currentUv = [u, v];
+                                }
+                            } else if (m.desc.includes('IIII)V')) {
+                                const v = toInt(stack.pop());
+                                const u = toInt(stack.pop());
+                                const th = toInt(stack.pop());
+                                const tw = toInt(stack.pop());
+                                if (tw > 0) geo.texture_width = tw;
+                                if (th > 0) geo.texture_height = th;
+                                const boneObj = stack[stack.length - 1];
+                                if (boneObj && boneObj._isBone) {
+                                    boneObj.currentUv = [u, v];
+                                }
+                            } else if (m.desc.includes(';')) {
+                                stack.pop();
+                            }
+                        } else {
+                            const paramsMatch = m.desc.match(/\((.*?)\)/);
+                            const paramsStr = paramsMatch ? paramsMatch[1] : '';
+                            const argCount = (paramsStr.match(/\[?[ZBCSIJFD]|L[^;]+;/g) || []).length;
+                            for (let i = 0; i < argCount; i++) stack.pop();
+                            if (stack.length > 0) stack.pop();
+                        }
+                    } else if (name === 'setPos' || name === 'setRotationPoint' || name === 'm_85837_' || name === 'm_104227_') {
+                        const z = toFloat(stack.pop());
+                        const y = toFloat(stack.pop());
+                        const x = toFloat(stack.pop());
+                        const bone = stack.pop();
+                        if (bone && bone._isBone) {
+                            bone.pivot = [x, y, z];
+                        }
+                        if (m.desc.includes(')L')) stack.push(bone);
+                    } else if (name === 'addChild' || name === 'm_104257_') {
+                        const child = stack.pop();
+                        const parent = stack.pop();
+                        if (child && child._isBone && parent && parent._isBone) {
+                            child.parent = parent;
+                            if (!parent.children.includes(child)) parent.children.push(child);
+                        }
+                    } else if (name === 'setTextureOffset' || name === 'texOffs' || name === 'm_104229_') {
+                        const v = toInt(stack.pop());
+                        const u = toInt(stack.pop());
+                        const bone = stack.pop();
+                        if (bone && bone._isBone) {
+                            bone.currentUv = [u, v];
+                        }
+                        if (m.desc.includes(')L')) stack.push(bone);
+                    } else if (name === 'addBox' || name === 'm_104239_' || name === 'm_104245_') {
+                        let mirror = false;
+                        let inflate = 0;
+                        if (m.desc.includes('FFFFFFFZ')) {
+                            mirror = !!stack.pop();
+                            inflate = toFloat(stack.pop());
+                        } else if (m.desc.includes('FFFFFFZ')) {
+                            mirror = !!stack.pop();
+                        } else if (m.desc.includes('FFFFFFF')) {
+                            inflate = toFloat(stack.pop());
+                        }
+
+                        const dz = toFloat(stack.pop());
+                        const dy = toFloat(stack.pop());
+                        const dx = toFloat(stack.pop());
+                        const z = toFloat(stack.pop());
+                        const y = toFloat(stack.pop());
+                        const x = toFloat(stack.pop());
+
+                        if (m.desc.includes('String')) {
+                            stack.pop();
+                        }
+
+                        const bone = stack.pop();
+                        if (bone && bone._isBone) {
+                            bone.cubes.push({
+                                origin: [x, y, z],
+                                size: [dx, dy, dz],
+                                inflate: inflate,
+                                mirror: mirror || bone.mirror,
+                                uv: [bone.currentUv[0], bone.currentUv[1]]
+                            });
+                        }
+                        if (m.desc.includes(')L')) stack.push(bone);
+                    } else if (name === 'setRotationAngle' || name === 'setRotateAngle') {
+                        const rz = toFloat(stack.pop());
+                        const ry = toFloat(stack.pop());
+                        const rx = toFloat(stack.pop());
+                        const bone = stack.pop();
+                        if (op === 0xb6 || op === 0xb7) {
+                            stack.pop();
+                        }
+                        if (bone && bone._isBone) {
+                            bone.rotation = [rx, ry, rz];
+                        }
+                    } else {
+                        const paramsMatch = m.desc.match(/\((.*?)\)/);
+                        const paramsStr = paramsMatch ? paramsMatch[1] : '';
+                        const argCount = (paramsStr.match(/\[?[ZBCSIJFD]|L[^;]+;/g) || []).length;
+                        for (let i = 0; i < argCount; i++) stack.pop();
+                        if (op === 0xb6 || op === 0xb7 || op === 0xb9) {
+                            if (stack.length > 0) stack.pop();
+                        }
+                        if (!m.desc.endsWith(')V')) {
+                            stack.push(null);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+
+        const usedNames = new Set();
+        for (let i = 0; i < bonesList.length; i++) {
+            const b = bonesList[i];
+            if (!b.name) b.name = b.fieldName || ('bone_' + i);
+            b.name = b.name.replace(/[^a-zA-Z0-9_]/g, '_');
+            let unique = b.name;
+            let suffix = 1;
+            while (usedNames.has(unique)) {
+                unique = `${b.name}_${suffix++}`;
+            }
+            b.name = unique;
+            usedNames.add(b.name);
+        }
+
+        const computeWorldPivot = (b, visited = new Set()) => {
+            if (b._computedWorldPivot) return b._computedWorldPivot;
+            if (visited.has(b)) return [0, 24, 0];
+            visited.add(b);
+
+            if (!b.parent) {
+                b._computedWorldPivot = [
+                    ModelConverter.roundVal(b.pivot[0]),
+                    ModelConverter.roundVal(24 - b.pivot[1]),
+                    ModelConverter.roundVal(b.pivot[2])
+                ];
+            } else {
+                const pPivot = computeWorldPivot(b.parent, visited);
+                b._computedWorldPivot = [
+                    ModelConverter.roundVal(pPivot[0] + b.pivot[0]),
+                    ModelConverter.roundVal(pPivot[1] - b.pivot[1]),
+                    ModelConverter.roundVal(pPivot[2] + b.pivot[2])
+                ];
+            }
+            return b._computedWorldPivot;
+        };
+
+        for (const b of bonesList) {
+            const worldPivot = computeWorldPivot(b);
+            const bedrockCubes = [];
+            for (const c of b.cubes) {
+                const origin = [
+                    ModelConverter.roundVal(worldPivot[0] + c.origin[0]),
+                    ModelConverter.roundVal(worldPivot[1] - c.origin[1] - c.size[1]),
+                    ModelConverter.roundVal(worldPivot[2] + c.origin[2])
+                ];
+                const cube = {
+                    origin,
+                    size: [ModelConverter.roundVal(c.size[0]), ModelConverter.roundVal(c.size[1]), ModelConverter.roundVal(c.size[2])],
+                    uv: [c.uv[0], c.uv[1]]
+                };
+                if (c.inflate) cube.inflate = ModelConverter.roundVal(c.inflate);
+                if (c.mirror) cube.mirror = true;
+                bedrockCubes.push(cube);
+            }
+
+            const bone = {
+                name: b.name,
+                pivot: worldPivot,
+                rotation: [
+                    ModelConverter.roundVal(-ModelConverter.radToDeg(b.rotation[0])),
+                    ModelConverter.roundVal(-ModelConverter.radToDeg(b.rotation[1])),
+                    ModelConverter.roundVal(ModelConverter.radToDeg(b.rotation[2]))
+                ],
+                cubes: bedrockCubes
+            };
+            if (b.parent) {
+                bone.parent = b.parent.name;
+            }
+            geo.bones.push(bone);
+        }
+
+        if (geo.bones.length === 0) return null;
+
+        this.calculateBounds(geo);
+        return geo;
+    }
+
+    /**
+     * Normalizes Molang variable namespaces (e.g. q. -> query., v. -> variable., t. -> temp., c. -> context.)
+     * matching Blockbench's processPlaceholderVariables.
+     */
+    static normalizeMolang(text) {
+        if (typeof text !== 'string') return text;
+        return text
+            .replace(/\bv\./g, 'variable.')
+            .replace(/\bq\./g, 'query.')
+            .replace(/\bt\./g, 'temp.')
+            .replace(/\bc\./g, 'context.');
+    }
+
+    /**
+     * Mathematical inversion of Molang expressions or numbers, faithfully implementing
+     * Blockbench's invertMolang algorithm (from Blockbench js/util/molang.ts).
+     */
+    static invertMolang(molang) {
+        if (typeof molang === 'number') return -molang;
+        if (molang == null || molang === '' || molang === '0') return molang;
+        const str = String(molang).trim();
+        if (/^-?\d+(\.\d+f?)?$/.test(str)) {
+            const val = parseFloat(str);
+            return (-val).toString();
+        }
+
+        const processReturn = (m, callback) => {
+            if (m.includes('return ')) {
+                return m.replace(/return (.+?)(;|$)/g, (match, expr, end) => `return ${callback(expr)}${end}`);
+            }
+            m = m.replace(/;+$/, '');
+            const lastSemi = m.lastIndexOf(';');
+            if (lastSemi === -1) {
+                return m.includes('=') ? m + ';' + callback('') : callback(m);
+            }
+            const before = m.substring(0, lastSemi);
+            const after = m.substring(lastSemi + 1);
+            return after.includes('=') ? m + ';' + callback('') : before + ';' + callback(after);
+        };
+
+        return processReturn(str, (expr) => {
+            let invert = true;
+            let bracketDepth = 0;
+            let lastOp;
+            let result = '';
+            for (const char of expr) {
+                if (!bracketDepth) {
+                    let op;
+                    let hadInput = true;
+                    if (char === '-' && lastOp !== '*' && lastOp !== '/') {
+                        if (!invert && !lastOp) result += '+';
+                        invert = false;
+                        continue;
+                    } else if (char === ' ' || char === '\n') {
+                        hadInput = false;
+                    } else if (char === '+' && lastOp !== '*' && lastOp !== '/') {
+                        result += '-';
+                        invert = false;
+                        continue;
+                    } else if ('?:'.includes(char)) {
+                        invert = true;
+                        op = char;
+                    } else if (invert) {
+                        result += '-';
+                        invert = false;
+                    } else if ('+-*/&|'.includes(char)) {
+                        op = char;
+                    }
+                    if (hadInput) lastOp = op;
+                }
+                if ('{([<'.includes(char)) bracketDepth++;
+                else if ('})]>'.includes(char)) bracketDepth--;
+                result += char;
+            }
+            return result;
+        });
+    }
+
+    /**
+     * Coordinate conversion from Java/Blockbench scene space to Bedrock Animation format.
+     * In Blockbench (keyframe.compileBedrockKeyframe):
+     * - channel == 'position': array[0] (X) is inverted
+     * - channel == 'rotation': array[0] (X) and array[1] (Y) are inverted
+     */
+    static flipVectorForBedrock(vec, channel) {
+        if (!Array.isArray(vec)) return vec;
+        const res = [...vec];
+        if (channel === 'position') {
+            res[0] = this.invertMolang(res[0]);
+        } else if (channel === 'rotation') {
+            res[0] = this.invertMolang(res[0]);
+            res[1] = this.invertMolang(res[1]);
+        }
+        return res;
+    }
+
+    /**
      * Converts Java / GeckoLib animations to standard Minecraft Bedrock 1.8.0 format.
      * Supports GeckoLib JSON files (*.animation.json), Java 1.19+ AnimationDefinition code,
-     * and Java EntityModel setupAnim / setRotationAngles procedural animation definitions.
+     * Fabric 1.19+ Yarn Transformation animations, and Java EntityModel setupAnim / setRotationAngles procedural math.
+     * Uses Blockbench-accurate axis transforms and Molang normalization.
      */
     static convertAnimationToBedrock(source, entityId = 'custom') {
         if (!source) return null;
@@ -1202,30 +1766,47 @@ class ModelConverter {
 
                             if (Array.isArray(chData)) {
                                 // Direct vector: [x, y, z]
-                                boneObj[channel] = chData.map(v => typeof v === 'number' ? this.roundVal(v, 4) : v);
+                                boneObj[channel] = chData.map(v => {
+                                    if (typeof v === 'number') return this.roundVal(v, 4);
+                                    if (typeof v === 'string') return this.normalizeMolang(v);
+                                    return v;
+                                });
                             } else if (typeof chData === 'string' || typeof chData === 'number') {
-                                boneObj[channel] = chData;
+                                boneObj[channel] = typeof chData === 'string' ? this.normalizeMolang(chData) : chData;
                             } else if (typeof chData === 'object') {
                                 // Keyframe dictionary: e.g. { "0.0": [0,0,0] } or { "0.5": { "vector": [15,0,0], "easing": "linear" } }
                                 const kfMap = {};
                                 for (const [timeStr, val] of Object.entries(chData)) {
                                     const timeKey = parseFloat(timeStr).toString();
                                     if (Array.isArray(val)) {
-                                        kfMap[timeKey] = val.map(v => typeof v === 'number' ? this.roundVal(v, 4) : v);
+                                        kfMap[timeKey] = val.map(v => {
+                                            if (typeof v === 'number') return this.roundVal(v, 4);
+                                            if (typeof v === 'string') return this.normalizeMolang(v);
+                                            return v;
+                                        });
                                     } else if (typeof val === 'object' && val !== null) {
                                         if (val.vector && Array.isArray(val.vector)) {
-                                            kfMap[timeKey] = val.vector.map(v => typeof v === 'number' ? this.roundVal(v, 4) : v);
+                                            const coords = val.vector.map(v => typeof v === 'number' ? this.roundVal(v, 4) : this.normalizeMolang(v));
+                                            if (val.easing && val.easing !== 'linear') {
+                                                kfMap[timeKey] = {
+                                                    pre: coords,
+                                                    post: coords,
+                                                    lerp_mode: val.easing === 'catmullrom' ? 'catmullrom' : 'linear'
+                                                };
+                                            } else {
+                                                kfMap[timeKey] = coords;
+                                            }
                                         } else if (val.post && Array.isArray(val.post)) {
                                             kfMap[timeKey] = {
-                                                pre: (val.pre && Array.isArray(val.pre)) ? val.pre.map(v => typeof v === 'number' ? this.roundVal(v, 4) : v) : undefined,
-                                                post: val.post.map(v => typeof v === 'number' ? this.roundVal(v, 4) : v),
+                                                pre: (val.pre && Array.isArray(val.pre)) ? val.pre.map(v => typeof v === 'number' ? this.roundVal(v, 4) : this.normalizeMolang(v)) : undefined,
+                                                post: val.post.map(v => typeof v === 'number' ? this.roundVal(v, 4) : this.normalizeMolang(v)),
                                                 lerp_mode: val.lerp_mode || 'linear'
                                             };
                                         } else {
                                             kfMap[timeKey] = val;
                                         }
                                     } else {
-                                        kfMap[timeKey] = val;
+                                        kfMap[timeKey] = typeof val === 'string' ? this.normalizeMolang(val) : val;
                                     }
                                 }
                                 boneObj[channel] = kfMap;
@@ -1252,15 +1833,42 @@ class ModelConverter {
                         animLen = maxT > 0 ? this.roundVal(maxT, 2) : 1.0;
                     }
 
-                    converted.animations[bedrockKey] = {
+                    // Loop mode handling matching Blockbench
+                    let loopMode = true;
+                    if (animDef.loop === 'hold_on_last_frame' || animDef.loop === 'hold') {
+                        loopMode = 'hold_on_last_frame';
+                    } else if (animDef.loop === false) {
+                        loopMode = false;
+                    }
+
+                    const animEntry = {
                         animation_length: animLen,
-                        loop: animDef.loop !== undefined ? animDef.loop : true,
+                        loop: loopMode,
                         bones: convertedBones
                     };
 
-                    if (action === 'walk' || action === 'run') {
-                        converted.animations[bedrockKey].anim_time_update = 'query.modified_distance_moved';
+                    if (animDef.anim_time_update) {
+                        animEntry.anim_time_update = this.normalizeMolang(animDef.anim_time_update);
+                    } else if (action === 'walk' || action === 'run') {
+                        animEntry.anim_time_update = 'query.modified_distance_moved';
                     }
+
+                    if (animDef.blend_weight) {
+                        animEntry.blend_weight = this.normalizeMolang(animDef.blend_weight);
+                    }
+
+                    // Preserve Blockbench / GeckoLib sound effects, particle effects, and timeline
+                    if (animDef.sound_effects && typeof animDef.sound_effects === 'object') {
+                        animEntry.sound_effects = animDef.sound_effects;
+                    }
+                    if (animDef.particle_effects && typeof animDef.particle_effects === 'object') {
+                        animEntry.particle_effects = animDef.particle_effects;
+                    }
+                    if (animDef.timeline && typeof animDef.timeline === 'object') {
+                        animEntry.timeline = animDef.timeline;
+                    }
+
+                    converted.animations[bedrockKey] = animEntry;
                 }
 
                 if (Object.keys(converted.animations).length > 0) {
@@ -1271,10 +1879,17 @@ class ModelConverter {
             }
         }
 
-        // Case 2: Java 1.19+ AnimationDefinition Source Code
-        if (typeof source === 'string' && (source.includes('AnimationDefinition') || source.includes('KeyframeAnimations') || source.includes('AnimationChannel'))) {
+        // Case 2: Java 1.19+ Keyframe Animations (Mojang AnimationDefinition & Fabric Yarn Transformation)
+        if (typeof source === 'string' && (
+            source.includes('AnimationDefinition') ||
+            source.includes('KeyframeAnimations') ||
+            source.includes('AnimationChannel') ||
+            source.includes('Transformation') ||
+            source.includes('AnimationHelper')
+        )) {
             try {
-                const animRegex = /(?:public\s+|protected\s+|private\s+)?(?:static\s+)?(?:final\s+)?AnimationDefinition\s+([A-Za-z0-9_]+)\s*=\s*AnimationDefinition\.Builder\.withLength\s*\(\s*([0-9.]+)[fF]?\s*\)([\s\S]*?)\.build\s*\(\s*\);/g;
+                // Match both Mojang (AnimationDefinition.Builder.withLength) and Fabric Yarn (Animation.Builder.create)
+                const animRegex = /(?:public\s+|protected\s+|private\s+)?(?:static\s+)?(?:final\s+)?(?:AnimationDefinition|Animation)\s+([A-Za-z0-9_]+)\s*=\s*(?:AnimationDefinition|Animation)\.Builder\.(?:withLength|create)\s*\(\s*([0-9.]+)[fF]?\s*\)([\s\S]*?)\.build\s*\(\s*\);/g;
                 let am;
                 const converted = {
                     format_version: '1.8.0',
@@ -1290,19 +1905,25 @@ class ModelConverter {
                     const bedrockKey = `animation.${entityId}.${rawName}`;
                     const convertedBones = {};
 
-                    // Extract bone channels: .addAnimation("bone_name", new AnimationChannel(...))
-                    const channelRegex = /\.addAnimation\s*\(\s*"([^"]+)"\s*,\s*new\s+AnimationChannel\s*\(\s*AnimationChannel\.Targets\.([A-Z_]+)\s*,([\s\S]*?)\)\s*\)/g;
+                    // Extract bone channels: .addAnimation("bone", new AnimationChannel(...)) OR .addBoneAnimation("bone", new Transformation(...))
+                    const channelRegex = /\.(?:addAnimation|addBoneAnimation)\s*\(\s*"([^"]+)"\s*,\s*new\s+(?:AnimationChannel|Transformation)\s*\(\s*(?:AnimationChannel|Transformation)\.Targets\.([A-Z_]+)\s*,([\s\S]*?)\)\s*\)/g;
                     let cm;
                     while ((cm = channelRegex.exec(body)) !== null) {
                         const boneName = cm[1];
-                        const targetType = cm[2].toLowerCase(); // rotation, position, scale
-                        const keyframesBlock = cm[3];
+                        const targetRaw = cm[2].toUpperCase();
+                        // Map targets: ROTATION/ROTATE -> rotation, POSITION/TRANSLATE -> position, SCALE -> scale
+                        let targetType = 'rotation';
+                        if (targetRaw === 'POSITION' || targetRaw === 'TRANSLATE') targetType = 'position';
+                        else if (targetRaw === 'SCALE') targetType = 'scale';
 
                         if (!convertedBones[boneName]) convertedBones[boneName] = {};
                         const kfMap = {};
+                        const keyframesBlock = cm[3];
 
-                        // Extract Keyframes: new Keyframe(0.25F, KeyframeAnimations.degreeVec(10.0F, 0.0F, 0.0F), AnimationChannel.Interpolations.LINEAR)
-                        const kfRegex = /new\s+Keyframe\s*\(\s*([0-9.]+)[fF]?\s*,\s*(?:KeyframeAnimations\.(?:degreeVec|posVec|scaleVec)|new\s+Vector3f)\s*\(\s*([0-9.-]+)[fF]?\s*,\s*([0-9.-]+)[fF]?\s*,\s*([0-9.-]+)[fF]?\s*\)(?:,\s*AnimationChannel\.Interpolations\.([A-Z_]+))?/gi;
+                        // Extract Keyframes:
+                        // Mojang: new Keyframe(time, KeyframeAnimations.degreeVec(x, y, z), AnimationChannel.Interpolations.LINEAR)
+                        // Fabric: new Keyframe(time, AnimationHelper.createRotationalVector(x, y, z), Transformation.Interpolations.LINEAR)
+                        const kfRegex = /new\s+Keyframe\s*\(\s*([0-9.]+)[fF]?\s*,\s*(?:KeyframeAnimations\.(?:degreeVec|posVec|scaleVec)|AnimationHelper\.(?:createRotationalVector|createTranslationalVector|createScalingVector)|new\s+Vector3f)\s*\(\s*([0-9.-]+)[fF]?\s*,\s*([0-9.-]+)[fF]?\s*,\s*([0-9.-]+)[fF]?\s*\)(?:,\s*(?:AnimationChannel|Transformation)\.Interpolations\.([A-Z_]+))?/gi;
                         let km;
                         while ((km = kfRegex.exec(keyframesBlock)) !== null) {
                             const time = parseFloat(km[1]);
@@ -1310,16 +1931,31 @@ class ModelConverter {
                             const y = parseFloat(km[3]);
                             const z = parseFloat(km[4]);
                             const interp = km[5] ? km[5].toUpperCase() : 'LINEAR';
-                            const coords = [this.roundVal(x, 2), this.roundVal(y, 2), this.roundVal(z, 2)];
 
-                            if (interp === 'CATMULLROM') {
+                            // Blockbench Coordinate Transform:
+                            // In Blockbench, Java degreeVec/posVec values are flipped for Bedrock space:
+                            // - Rotation: X -> -X, Y -> -Y
+                            // - Position: X -> -X
+                            const rawVec = [this.roundVal(x, 2), this.roundVal(y, 2), this.roundVal(z, 2)];
+                            const bedrockCoords = this.flipVectorForBedrock(rawVec, targetType);
+
+                            const isCatmullrom = (interp === 'CATMULLROM' || interp === 'CUBIC');
+                            const isStep = (interp === 'STEP');
+
+                            if (isCatmullrom) {
                                 kfMap[time.toString()] = {
-                                    pre: coords,
-                                    post: coords,
+                                    pre: bedrockCoords,
+                                    post: bedrockCoords,
                                     lerp_mode: 'catmullrom'
                                 };
+                            } else if (isStep) {
+                                kfMap[time.toString()] = {
+                                    pre: bedrockCoords,
+                                    post: bedrockCoords,
+                                    lerp_mode: 'step'
+                                };
                             } else {
-                                kfMap[time.toString()] = coords;
+                                kfMap[time.toString()] = bedrockCoords;
                             }
                         }
 
@@ -1343,7 +1979,7 @@ class ModelConverter {
                     return converted;
                 }
             } catch (e) {
-                console.warn('Failed to parse Java AnimationDefinition:', e);
+                console.warn('Failed to parse Java Keyframe Animation:', e);
             }
         }
 
@@ -1352,41 +1988,84 @@ class ModelConverter {
             try {
                 const walkBones = {};
                 const idleBones = {};
-                const boneSwingRegex = /(?:this\.)?([A-Za-z0-9_]+)\.(?:xRot|rotateAngleX)\s*=\s*(?:Mth|MathHelper|Math)\.(?:cos|sin)\s*\(\s*(?:limbSwing|f)\s*\*\s*([0-9.]+)[fF]?(?:\s*([+-])\s*(?:\(float\)\s*)?(?:Math\.PI|3\.14159[0-9]*[fF]?))?\s*\)\s*\*\s*([0-9.]+)[fF]?\s*\*\s*(?:limbSwingAmount|f1);/gi;
+
+                // 1. Walk limb swings: Match bone rotation assignments with limbSwing / limbSwingAmount
+                // Handles xRot, yRot, zRot across Mth/MathHelper/Math cos/sin
+                const boneSwingRegex = /(?:this\.)?([A-Za-z0-9_]+)\.(?:(xRot|rotateAngleX)|(yRot|rotateAngleY)|(zRot|rotateAngleZ))\s*=\s*(?:Mth|MathHelper|Math)\.(?:cos|sin)\s*\(\s*(?:limbSwing|f)\s*\*\s*([0-9.]+)[fF]?(?:\s*([+-])\s*(?:\(float\)\s*)?(?:Math\.PI|3\.14159[0-9]*[fF]?))?\s*\)\s*\*\s*([0-9.]+)[fF]?\s*\*\s*(?:limbSwingAmount|f1);/gi;
                 let sm;
 
                 while ((sm = boneSwingRegex.exec(source)) !== null) {
                     const boneVar = sm[1];
-                    const freq = parseFloat(sm[2]) || 0.6662;
-                    const hasPhaseSign = sm[3];
-                    const amp = parseFloat(sm[4]) || 1.4;
-                    const sign = hasPhaseSign ? '-' : '';
+                    const isX = !!sm[2];
+                    const isY = !!sm[3];
+                    const isZ = !!sm[4];
+                    const freq = parseFloat(sm[5]) || 0.6662;
+                    const hasPhaseSign = sm[6];
+                    const amp = parseFloat(sm[7]) || 1.4;
 
-                    // Convert Java radians amplitude to degrees: 1.4 rad ~ 80 deg
+                    // Convert Java radians to degrees
                     const degAmp = this.roundVal(this.radToDeg(amp) * 0.5, 1);
-                    // Frequency scale for Bedrock query.anim_time (typical 38.17)
                     const molangFreq = this.roundVal(freq * 57.3, 2);
 
-                    // Convert camelCase bone variable (e.g. rightHindLeg) to snake_case if needed
-                    const snakeBone = boneVar.replace(/([A-Z])/g, '_$1').toLowerCase().replace(/^_/, '');
+                    // Blockbench sign conventions:
+                    // Java xRot is inverted for Bedrock (-), yRot is inverted (-), zRot is preserved (+)
+                    let sign = hasPhaseSign ? '-' : '';
+                    if (isX || isY) {
+                        sign = sign === '-' ? '' : '-';
+                    }
 
-                    walkBones[snakeBone] = {
-                        rotation: [`${sign}(math.cos(query.anim_time * ${molangFreq}) * ${degAmp})`, 0.0, 0.0]
-                    };
+                    const snakeBone = boneVar.replace(/([A-Z])/g, '_$1').toLowerCase().replace(/^_/, '');
+                    if (!walkBones[snakeBone]) walkBones[snakeBone] = { rotation: [0, 0, 0] };
+
+                    const rotExpr = `${sign}(math.cos(query.anim_time * ${molangFreq}) * ${degAmp})`;
+                    if (isX) walkBones[snakeBone].rotation[0] = rotExpr;
+                    else if (isY) walkBones[snakeBone].rotation[1] = rotExpr;
+                    else if (isZ) walkBones[snakeBone].rotation[2] = rotExpr;
                 }
 
-                // Detect head tracking assignments: e.g. this.head.yRot = netHeadYaw * ((float)Math.PI / 180F);
+                // 2. Head look tracking: e.g. this.head.yRot = netHeadYaw * ((float)Math.PI / 180F)
                 const headTrackRegex = /(?:this\.)?([A-Za-z0-9_]+)\.(?:yRot|rotateAngleY|xRot|rotateAngleX)\s*=\s*(?:netHeadYaw|headPitch|f3|f4)/i;
                 const headMatch = headTrackRegex.exec(source);
                 if (headMatch) {
                     const headBone = headMatch[1].replace(/([A-Z])/g, '_$1').toLowerCase().replace(/^_/, '');
+                    // Bedrock head look tracking with Blockbench axis inversion (-query.target_x_rotation, -query.target_y_rotation)
                     idleBones[headBone] = {
                         rotation: [
-                            'math.clamp(query.target_x_rotation, -30.0, 30.0) + (math.sin(query.anim_time * 20.0) * 1.5)',
-                            'math.clamp(query.target_y_rotation, -45.0, 45.0)',
+                            'math.clamp(-query.target_x_rotation, -30.0, 30.0) + (math.sin(query.anim_time * 20.0) * 1.5)',
+                            'math.clamp(-query.target_y_rotation, -45.0, 45.0)',
                             0.0
                         ]
                     };
+                }
+
+                // 3. Continuous idle / wing flap / tail sway with ageInTicks (20 ticks/sec in Java)
+                const idleWaveRegex = /(?:this\.)?([A-Za-z0-9_]+)\.(?:(xRot|rotateAngleX)|(yRot|rotateAngleY)|(zRot|rotateAngleZ))\s*=\s*(?:Mth|MathHelper|Math)\.(?:cos|sin)\s*\(\s*(?:ageInTicks|f2)\s*\*\s*([0-9.]+)[fF]?(?:\s*([+-])\s*(?:\(float\)\s*)?(?:Math\.PI|3\.14159[0-9]*[fF]?))?\s*\)\s*\*\s*([0-9.]+)[fF]?;/gi;
+                let wm;
+                while ((wm = idleWaveRegex.exec(source)) !== null) {
+                    const boneVar = wm[1];
+                    const isX = !!wm[2];
+                    const isY = !!wm[3];
+                    const isZ = !!wm[4];
+                    const freq = parseFloat(wm[5]) || 0.1;
+                    const hasPhaseSign = wm[6];
+                    const amp = parseFloat(wm[7]) || 0.2;
+
+                    const degAmp = this.roundVal(this.radToDeg(amp), 1);
+                    // Java ageInTicks (20 ticks/sec) -> Bedrock query.anim_time (seconds): freq * 20
+                    const molangFreq = this.roundVal(freq * 20, 2);
+
+                    let sign = hasPhaseSign ? '-' : '';
+                    if (isX || isY) {
+                        sign = sign === '-' ? '' : '-';
+                    }
+
+                    const snakeBone = boneVar.replace(/([A-Z])/g, '_$1').toLowerCase().replace(/^_/, '');
+                    if (!idleBones[snakeBone]) idleBones[snakeBone] = { rotation: [0, 0, 0] };
+
+                    const rotExpr = `${sign}(math.sin(query.anim_time * ${molangFreq}) * ${degAmp})`;
+                    if (isX) idleBones[snakeBone].rotation[0] = rotExpr;
+                    else if (isY) idleBones[snakeBone].rotation[1] = rotExpr;
+                    else if (isZ) idleBones[snakeBone].rotation[2] = rotExpr;
                 }
 
                 if (Object.keys(walkBones).length > 0 || Object.keys(idleBones).length > 0) {
