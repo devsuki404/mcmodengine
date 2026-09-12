@@ -548,6 +548,121 @@ class ModelConverter {
     }
 
     /**
+     * Parses Tabula (.tbl / model.json) model format into Bedrock 1.12.0 geometry.
+     * Supports multi-level parented cubes, rotations, pivots, offsets, and texture dimensions.
+     */
+    static parseTabula(jsonOrObj, fallbackName = 'model') {
+        try {
+            const data = typeof jsonOrObj === 'string' ? JSON.parse(jsonOrObj) : jsonOrObj;
+            if (!data || (!data.cubes && !data.cubeGroups)) return null;
+
+            const cleanId = (fallbackName || data.modelName || 'model').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+            const texWidth = data.textureWidth || 256;
+            const texHeight = data.textureHeight || 128;
+
+            const geo = {
+                identifier: `geometry.${cleanId}`,
+                texture_width: texWidth,
+                texture_height: texHeight,
+                visible_bounds_width: 5,
+                visible_bounds_height: 4,
+                visible_bounds_offset: [0, 2, 0],
+                bones: []
+            };
+
+            const usedNames = {};
+            const makeUniqueName = (raw) => {
+                let name = (raw || 'bone').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                if (!usedNames[name]) {
+                    usedNames[name] = 1;
+                    return name;
+                }
+                const unique = `${name}_${usedNames[name]++}`;
+                return unique;
+            };
+
+            const processCubeNode = (node, parentName, parentPivot) => {
+                if (!node || node.hidden) return;
+                const boneName = makeUniqueName(node.name);
+
+                const localPos = Array.isArray(node.position) ? node.position : [0, 0, 0];
+                const lx = localPos[0] || 0;
+                const ly = localPos[1] || 0;
+                const lz = localPos[2] || 0;
+
+                let globalPivot;
+                if (!parentPivot) {
+                    globalPivot = [-lx, 24 - ly, lz];
+                } else {
+                    globalPivot = [
+                        parentPivot[0] - lx,
+                        parentPivot[1] - ly,
+                        parentPivot[2] + lz
+                    ];
+                }
+
+                const rot = Array.isArray(node.rotation) ? node.rotation : [0, 0, 0];
+                const boneRot = [
+                    this.roundVal(rot[0] || 0),
+                    this.roundVal(-(rot[1] || 0)),
+                    this.roundVal(-(rot[2] || 0))
+                ];
+
+                const dims = Array.isArray(node.dimensions) ? node.dimensions : [1, 1, 1];
+                const offs = Array.isArray(node.offset) ? node.offset : [0, 0, 0];
+                const dx = dims[0] || 1;
+                const dy = dims[1] || 1;
+                const dz = dims[2] || 1;
+                const ox = offs[0] || 0;
+                const oy = offs[1] || 0;
+                const oz = offs[2] || 0;
+
+                const origin = [
+                    this.roundVal(globalPivot[0] + ox),
+                    this.roundVal(globalPivot[1] - oy - dy),
+                    this.roundVal(globalPivot[2] + oz)
+                ];
+
+                const uv = Array.isArray(node.txOffset) ? node.txOffset : [0, 0];
+                const cube = {
+                    origin,
+                    size: [this.roundVal(dx), this.roundVal(dy), this.roundVal(dz)],
+                    uv: [uv[0] || 0, uv[1] || 0]
+                };
+                if (node.txMirror) cube.mirror = true;
+                if (node.mcScale) cube.inflate = this.roundVal(node.mcScale);
+
+                const bone = {
+                    name: boneName,
+                    pivot: [this.roundVal(globalPivot[0]), this.roundVal(globalPivot[1]), this.roundVal(globalPivot[2])],
+                    rotation: boneRot,
+                    cubes: [cube]
+                };
+                if (parentName) bone.parent = parentName;
+
+                geo.bones.push(bone);
+
+                if (Array.isArray(node.children)) {
+                    for (const child of node.children) {
+                        processCubeNode(child, boneName, globalPivot);
+                    }
+                }
+            };
+
+            const rootCubes = Array.isArray(data.cubes) ? data.cubes : [];
+            for (const rootNode of rootCubes) {
+                processCubeNode(rootNode, null, null);
+            }
+
+            if (geo.bones.length === 0) return null;
+            return geo;
+        } catch (e) {
+            console.warn('Failed to parse Tabula model:', e);
+            return null;
+        }
+    }
+
+    /**
      * Parses a compiled Java JVM .class file directly in memory.
      * Extracts 1.17+ createBodyLayer() geometry with exact bones, pivots, rotations, UVs, and cubes.
      */
@@ -1351,6 +1466,9 @@ class ModelConverter {
         };
         geo.bones.push(rootBone);
 
+        let minBoundX = 16, minYBound = 16, minBoundZ = 16;
+        let maxBoundX = 0, maxYBound = 0, maxBoundZ = 0;
+
         elements.forEach((elem, idx) => {
             if (!elem.from || !elem.to) return;
 
@@ -1367,6 +1485,17 @@ class ModelConverter {
             const minX = Math.min(fromX, toX);
             const minY = Math.min(fromY, toY);
             const minZ = Math.min(fromZ, toZ);
+
+            const maxX = Math.max(fromX, toX);
+            const maxY = Math.max(fromY, toY);
+            const maxZ = Math.max(fromZ, toZ);
+
+            minBoundX = Math.min(minBoundX, minX);
+            minYBound = Math.min(minYBound, minY);
+            minBoundZ = Math.min(minBoundZ, minZ);
+            maxBoundX = Math.max(maxBoundX, maxX);
+            maxYBound = Math.max(maxYBound, maxY);
+            maxBoundZ = Math.max(maxBoundZ, maxZ);
 
             const sizeX = Math.abs(toX - fromX);
             const sizeY = Math.abs(toY - fromY);
@@ -1399,6 +1528,30 @@ class ModelConverter {
                         uvObj[face] = {
                             uv: [this.roundVal(u1), this.roundVal(v1)],
                             uv_size: [this.roundVal(u2 - u1), this.roundVal(v2 - v1)]
+                        };
+                        if (fData.texture) {
+                            uvObj[face].texture = fData.texture;
+                        }
+                    } else if (fData) {
+                        // Standard Java Edition default cubic UV calculation when uv array is omitted
+                        let u = 0, v = 0, du = sizeX, dv = sizeY;
+                        switch (face) {
+                            case 'down':
+                                u = minX; v = 16 - maxZ; du = sizeX; dv = sizeZ; break;
+                            case 'up':
+                                u = minX; v = minZ; du = sizeX; dv = sizeZ; break;
+                            case 'north':
+                                u = 16 - maxX; v = 16 - maxY; du = sizeX; dv = sizeY; break;
+                            case 'south':
+                                u = minX; v = 16 - maxY; du = sizeX; dv = sizeY; break;
+                            case 'west':
+                                u = minZ; v = 16 - maxY; du = sizeZ; dv = sizeY; break;
+                            case 'east':
+                                u = 16 - maxZ; v = 16 - maxY; du = sizeZ; dv = sizeY; break;
+                        }
+                        uvObj[face] = {
+                            uv: [this.roundVal(u), this.roundVal(v)],
+                            uv_size: [this.roundVal(du), this.roundVal(dv)]
                         };
                         if (fData.texture) {
                             uvObj[face].texture = fData.texture;
@@ -1459,7 +1612,225 @@ class ModelConverter {
             }
         }
 
+        // Attach parsed bounding boxes (normalized in Bedrock block coordinates)
+        if (minBoundX <= maxBoundX && minYBound <= maxYBound && minBoundZ <= maxBoundZ) {
+            geo.collision_box = {
+                origin: [this.roundVal(minBoundX - 8), this.roundVal(minYBound), this.roundVal(minBoundZ - 8)],
+                size: [this.roundVal(maxBoundX - minBoundX), this.roundVal(maxYBound - minYBound), this.roundVal(maxBoundZ - minBoundZ)]
+            };
+            geo.bounds = {
+                min: [minBoundX, minYBound, minBoundZ],
+                max: [maxBoundX, maxYBound, maxBoundZ]
+            };
+        }
+
         return geo;
+    }
+
+    /**
+     * Synthesizes 3D Bedrock geometry for standard Minecraft block model templates.
+     * Supports cube_all, cube, cube_column, cube_bottom_top, cross, stairs, slab,
+     * carpet, torch, lantern, fence_post, wall_post, orientable, button, pressure_plate.
+     */
+    static generateVanillaTemplateModel(parentPath, textures = {}, fallbackName = 'block') {
+        const cleanParent = (parentPath || '').replace(/^minecraft:/, '').toLowerCase();
+        const cleanId = fallbackName.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+
+        const texAll = textures.all || textures.texture || textures.cross || textures.top || Object.values(textures)[0] || cleanId;
+        const texTop = textures.top || textures.end || texAll;
+        const texBottom = textures.bottom || textures.end || texAll;
+        const texSide = textures.side || texAll;
+        const texFront = textures.front || texSide;
+
+        let elements = null;
+
+        if (cleanParent.includes('cross') || cleanParent.includes('plant') || cleanParent.includes('flower') || cleanParent.includes('crop') || cleanParent.includes('sapling') || cleanParent.includes('coral_fan')) {
+            // Cutout cross model (two intersecting diagonal planes)
+            elements = [
+                {
+                    from: [0.8, 0, 8],
+                    to: [15.2, 16, 8],
+                    rotation: { origin: [8, 8, 8], axis: 'y', angle: 45, rescale: true },
+                    faces: {
+                        north: { uv: [0, 0, 16, 16], texture: '#cross' },
+                        south: { uv: [0, 0, 16, 16], texture: '#cross' }
+                    }
+                },
+                {
+                    from: [0.8, 0, 8],
+                    to: [15.2, 16, 8],
+                    rotation: { origin: [8, 8, 8], axis: 'y', angle: -45, rescale: true },
+                    faces: {
+                        north: { uv: [0, 0, 16, 16], texture: '#cross' },
+                        south: { uv: [0, 0, 16, 16], texture: '#cross' }
+                    }
+                }
+            ];
+        } else if (cleanParent.includes('stairs')) {
+            elements = [
+                {
+                    from: [0, 0, 0],
+                    to: [16, 8, 16],
+                    faces: {
+                        down: { uv: [0, 0, 16, 16], texture: '#bottom' },
+                        up: { uv: [0, 0, 16, 16], texture: '#top' },
+                        north: { uv: [0, 8, 16, 16], texture: '#side' },
+                        south: { uv: [0, 8, 16, 16], texture: '#side' },
+                        west: { uv: [0, 8, 16, 16], texture: '#side' },
+                        east: { uv: [0, 8, 16, 16], texture: '#side' }
+                    }
+                },
+                {
+                    from: [0, 8, 8],
+                    to: [16, 16, 16],
+                    faces: {
+                        up: { uv: [0, 8, 16, 16], texture: '#top' },
+                        north: { uv: [0, 0, 16, 8], texture: '#side' },
+                        south: { uv: [0, 0, 16, 8], texture: '#side' },
+                        west: { uv: [8, 0, 16, 8], texture: '#side' },
+                        east: { uv: [0, 0, 8, 8], texture: '#side' }
+                    }
+                }
+            ];
+        } else if (cleanParent.includes('slab')) {
+            elements = [
+                {
+                    from: [0, 0, 0],
+                    to: [16, 8, 16],
+                    faces: {
+                        down: { uv: [0, 0, 16, 16], texture: '#bottom' },
+                        up: { uv: [0, 0, 16, 16], texture: '#top' },
+                        north: { uv: [0, 8, 16, 16], texture: '#side' },
+                        south: { uv: [0, 8, 16, 16], texture: '#side' },
+                        west: { uv: [0, 8, 16, 16], texture: '#side' },
+                        east: { uv: [0, 8, 16, 16], texture: '#side' }
+                    }
+                }
+            ];
+        } else if (cleanParent.includes('carpet')) {
+            elements = [
+                {
+                    from: [0, 0, 0],
+                    to: [16, 1, 16],
+                    faces: {
+                        down: { uv: [0, 0, 16, 16], texture: '#wool' },
+                        up: { uv: [0, 0, 16, 16], texture: '#wool' },
+                        north: { uv: [0, 15, 16, 16], texture: '#wool' },
+                        south: { uv: [0, 15, 16, 16], texture: '#wool' },
+                        west: { uv: [0, 15, 16, 16], texture: '#wool' },
+                        east: { uv: [0, 15, 16, 16], texture: '#wool' }
+                    }
+                }
+            ];
+        } else if (cleanParent.includes('torch')) {
+            elements = [
+                {
+                    from: [7, 0, 7],
+                    to: [9, 10, 9],
+                    faces: {
+                        down: { uv: [7, 7, 9, 9], texture: '#torch' },
+                        up: { uv: [7, 6, 9, 8], texture: '#torch' },
+                        north: { uv: [7, 6, 9, 16], texture: '#torch' },
+                        south: { uv: [7, 6, 9, 16], texture: '#torch' },
+                        west: { uv: [7, 6, 9, 16], texture: '#torch' },
+                        east: { uv: [7, 6, 9, 16], texture: '#torch' }
+                    }
+                }
+            ];
+        } else if (cleanParent.includes('lantern')) {
+            elements = [
+                {
+                    from: [5, 0, 5],
+                    to: [11, 7, 11],
+                    faces: {
+                        down: { uv: [5, 5, 11, 11], texture: '#lantern' },
+                        up: { uv: [5, 5, 11, 11], texture: '#lantern' },
+                        north: { uv: [5, 9, 11, 16], texture: '#lantern' },
+                        south: { uv: [5, 9, 11, 16], texture: '#lantern' },
+                        west: { uv: [5, 9, 11, 16], texture: '#lantern' },
+                        east: { uv: [5, 9, 11, 16], texture: '#lantern' }
+                    }
+                },
+                {
+                    from: [6, 7, 6],
+                    to: [10, 9, 10],
+                    faces: {
+                        up: { uv: [6, 6, 10, 10], texture: '#lantern' },
+                        north: { uv: [6, 7, 10, 9], texture: '#lantern' },
+                        south: { uv: [6, 7, 10, 9], texture: '#lantern' },
+                        west: { uv: [6, 7, 10, 9], texture: '#lantern' },
+                        east: { uv: [6, 7, 10, 9], texture: '#lantern' }
+                    }
+                }
+            ];
+        } else if (cleanParent.includes('fence')) {
+            elements = [
+                {
+                    from: [6, 0, 6],
+                    to: [10, 16, 10],
+                    faces: {
+                        down: { uv: [6, 6, 10, 10], texture: '#texture' },
+                        up: { uv: [6, 6, 10, 10], texture: '#texture' },
+                        north: { uv: [6, 0, 10, 16], texture: '#texture' },
+                        south: { uv: [6, 0, 10, 16], texture: '#texture' },
+                        west: { uv: [6, 0, 10, 16], texture: '#texture' },
+                        east: { uv: [6, 0, 10, 16], texture: '#texture' }
+                    }
+                }
+            ];
+        } else if (cleanParent.includes('button')) {
+            elements = [
+                {
+                    from: [5, 6, 14],
+                    to: [11, 10, 16],
+                    faces: {
+                        north: { uv: [5, 6, 11, 10], texture: '#texture' },
+                        south: { uv: [5, 6, 11, 10], texture: '#texture' },
+                        up: { uv: [5, 14, 11, 16], texture: '#texture' },
+                        down: { uv: [5, 14, 11, 16], texture: '#texture' },
+                        west: { uv: [14, 6, 16, 10], texture: '#texture' },
+                        east: { uv: [14, 6, 16, 10], texture: '#texture' }
+                    }
+                }
+            ];
+        } else {
+            // Default full cubic block (cube_all, cube, cube_column, cube_bottom_top, orientable, etc.)
+            elements = [
+                {
+                    from: [0, 0, 0],
+                    to: [16, 16, 16],
+                    faces: {
+                        down: { uv: [0, 0, 16, 16], texture: '#bottom' },
+                        up: { uv: [0, 0, 16, 16], texture: '#top' },
+                        north: { uv: [0, 0, 16, 16], texture: '#north' },
+                        south: { uv: [0, 0, 16, 16], texture: '#south' },
+                        west: { uv: [0, 0, 16, 16], texture: '#west' },
+                        east: { uv: [0, 0, 16, 16], texture: '#east' }
+                    }
+                }
+            ];
+        }
+
+        const modelJson = {
+            elements,
+            textures: Object.assign({
+                all: texAll,
+                top: texTop,
+                bottom: texBottom,
+                side: texSide,
+                north: texFront,
+                south: texSide,
+                east: texSide,
+                west: texSide,
+                torch: texAll,
+                lantern: texAll,
+                cross: texAll,
+                texture: texAll,
+                wool: texAll
+            }, textures)
+        };
+
+        return this.parseMinecraftJsonModel(modelJson, cleanId);
     }
 }
 

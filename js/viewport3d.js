@@ -456,10 +456,63 @@ class Viewport3D {
                     return this.project(px + rx, py + ry, pz + rz, cx, cy);
                 });
 
-                // UV calculations (Minecraft standard box unwrapping)
+                // UV calculations (supports both Minecraft standard box unwrapping and per-face UV maps)
+                const isPerFaceUv = (c.uv && typeof c.uv === 'object' && !Array.isArray(c.uv));
                 const u0 = Array.isArray(c.uv) ? c.uv[0] : 0;
                 const v0 = Array.isArray(c.uv) ? c.uv[1] : 0;
                 const sx = imgScaleX, sy = imgScaleY;
+
+                const getFaceUvs = (faceName, defaultUvs) => {
+                    if (!isPerFaceUv) return defaultUvs;
+                    const fData = c.uv[faceName];
+                    if (!fData) return defaultUvs;
+                    const fu = Array.isArray(fData.uv) ? fData.uv[0] : 0;
+                    const fv = Array.isArray(fData.uv) ? fData.uv[1] : 0;
+                    const fdu = (Array.isArray(fData.uv_size) ? fData.uv_size[0] : (faceName === 'up' || faceName === 'down' ? dx : (faceName === 'north' || faceName === 'south' ? dx : dz)));
+                    const fdv = (Array.isArray(fData.uv_size) ? fData.uv_size[1] : (faceName === 'up' || faceName === 'down' ? dz : dy));
+
+                    // Return 4 quad UV vertices matching the vertex ordering of cubeFaces
+                    switch (faceName) {
+                        case 'north':
+                            return [
+                                { u: (fu + fdu) * sx, v: (fv + fdv) * sy },
+                                { u: fu * sx, v: (fv + fdv) * sy },
+                                { u: fu * sx, v: fv * sy },
+                                { u: (fu + fdu) * sx, v: fv * sy }
+                            ];
+                        case 'south':
+                            return [
+                                { u: fu * sx, v: (fv + fdv) * sy },
+                                { u: (fu + fdu) * sx, v: (fv + fdv) * sy },
+                                { u: (fu + fdu) * sx, v: fv * sy },
+                                { u: fu * sx, v: fv * sy }
+                            ];
+                        case 'west':
+                        case 'east':
+                            return [
+                                { u: (fu + fdu) * sx, v: (fv + fdv) * sy },
+                                { u: fu * sx, v: (fv + fdv) * sy },
+                                { u: fu * sx, v: fv * sy },
+                                { u: (fu + fdu) * sx, v: fv * sy }
+                            ];
+                        case 'up':
+                            return [
+                                { u: fu * sx, v: (fv + fdv) * sy },
+                                { u: (fu + fdu) * sx, v: (fv + fdv) * sy },
+                                { u: (fu + fdu) * sx, v: fv * sy },
+                                { u: fu * sx, v: fv * sy }
+                            ];
+                        case 'down':
+                            return [
+                                { u: fu * sx, v: (fv + fdv) * sy },
+                                { u: (fu + fdu) * sx, v: (fv + fdv) * sy },
+                                { u: (fu + fdu) * sx, v: fv * sy },
+                                { u: fu * sx, v: fv * sy }
+                            ];
+                        default:
+                            return defaultUvs;
+                    }
+                };
 
                 // Faces with normal vector for lighting
                 // North (Z-), South (Z+), West (X-), East (X+), Up (Y+), Down (Y-)
@@ -468,67 +521,67 @@ class Viewport3D {
                         verts: [1, 0, 3, 2],
                         normal: 'north',
                         brightness: 0.85,
-                        uvs: [
+                        uvs: getFaceUvs('north', [
                             { u: (u0 + dz) * sx, v: (v0 + dz + dy) * sy },
                             { u: (u0 + dz + dx) * sx, v: (v0 + dz + dy) * sy },
                             { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy },
                             { u: (u0 + dz) * sx, v: (v0 + dz) * sy }
-                        ]
+                        ])
                     },
                     {
                         verts: [4, 5, 6, 7],
                         normal: 'south',
                         brightness: 0.85,
-                        uvs: [
+                        uvs: getFaceUvs('south', [
                             { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz + dy) * sy },
                             { u: (u0 + 2 * dz + 2 * dx) * sx, v: (v0 + dz + dy) * sy },
                             { u: (u0 + 2 * dz + 2 * dx) * sx, v: (v0 + dz) * sy },
                             { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz) * sy }
-                        ]
+                        ])
                     },
                     {
                         verts: [0, 4, 7, 3],
                         normal: 'west',
                         brightness: 0.75,
-                        uvs: [
+                        uvs: getFaceUvs('west', [
                             { u: u0 * sx, v: (v0 + dz + dy) * sy },
                             { u: (u0 + dz) * sx, v: (v0 + dz + dy) * sy },
                             { u: (u0 + dz) * sx, v: (v0 + dz) * sy },
                             { u: u0 * sx, v: (v0 + dz) * sy }
-                        ]
+                        ])
                     },
                     {
                         verts: [5, 1, 2, 6],
                         normal: 'east',
                         brightness: 0.75,
-                        uvs: [
+                        uvs: getFaceUvs('east', [
                             { u: (u0 + dz + dx) * sx, v: (v0 + dz + dy) * sy },
                             { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz + dy) * sy },
                             { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz) * sy },
                             { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }
-                        ]
+                        ])
                     },
                     {
                         verts: [3, 2, 6, 7],
                         normal: 'up',
                         brightness: 1.0,
-                        uvs: [
+                        uvs: getFaceUvs('up', [
                             { u: (u0 + dz) * sx, v: v0 * sy },
                             { u: (u0 + dz + dx) * sx, v: v0 * sy },
                             { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy },
                             { u: (u0 + dz) * sx, v: (v0 + dz) * sy }
-                        ]
+                        ])
                     },
                     {
                         verts: [4, 5, 1, 0],
                         normal: 'down',
                         brightness: 0.60,
-                        uvs: [
+                        uvs: getFaceUvs('down', [
                             { u: (u0 + dz + dx) * sx, v: v0 * sy },
                             { u: (u0 + dz + 2 * dx) * sx, v: v0 * sy },
                             { u: (u0 + dz + 2 * dx) * sx, v: (v0 + dz) * sy },
                             { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }
-                        ]
+                        ])
                     }
                 ];
 
@@ -622,6 +675,17 @@ class Viewport3D {
         if (textureImgOrUrl) {
             if (textureImgOrUrl instanceof Image || textureImgOrUrl instanceof HTMLCanvasElement) {
                 img = textureImgOrUrl;
+            } else if (typeof textureImgOrUrl === 'string') {
+                Viewport3D._thumbImgCache = Viewport3D._thumbImgCache || {};
+                const cached = Viewport3D._thumbImgCache[textureImgOrUrl];
+                if (cached && cached.complete && cached.naturalWidth > 0) {
+                    img = cached;
+                } else if (!cached) {
+                    const newImg = new Image();
+                    newImg.crossOrigin = 'anonymous';
+                    newImg.src = textureImgOrUrl;
+                    Viewport3D._thumbImgCache[textureImgOrUrl] = newImg;
+                }
             }
         }
 
@@ -650,16 +714,50 @@ class Viewport3D {
                     [ox, oy + dy, oz + dz]
                 ].map(([x, y, z]) => project(x, y, z));
 
+                const isPerFaceUv = (c.uv && typeof c.uv === 'object' && !Array.isArray(c.uv));
                 const u0 = Array.isArray(c.uv) ? c.uv[0] : 0;
                 const v0 = Array.isArray(c.uv) ? c.uv[1] : 0;
 
+                const getFaceUvs = (faceName, defaultUvs) => {
+                    if (!isPerFaceUv) return defaultUvs;
+                    const fData = c.uv[faceName];
+                    if (!fData) return defaultUvs;
+                    const fu = Array.isArray(fData.uv) ? fData.uv[0] : 0;
+                    const fv = Array.isArray(fData.uv) ? fData.uv[1] : 0;
+                    const fdu = (Array.isArray(fData.uv_size) ? fData.uv_size[0] : (faceName === 'up' || faceName === 'down' ? dx : (faceName === 'north' || faceName === 'south' ? dx : dz)));
+                    const fdv = (Array.isArray(fData.uv_size) ? fData.uv_size[1] : (faceName === 'up' || faceName === 'down' ? dz : dy));
+
+                    switch (faceName) {
+                        case 'north':
+                        case 'west':
+                        case 'east':
+                            return [
+                                { u: (fu + fdu) * sx, v: (fv + fdv) * sy },
+                                { u: fu * sx, v: (fv + fdv) * sy },
+                                { u: fu * sx, v: fv * sy },
+                                { u: (fu + fdu) * sx, v: fv * sy }
+                            ];
+                        case 'south':
+                        case 'up':
+                        case 'down':
+                            return [
+                                { u: fu * sx, v: (fv + fdv) * sy },
+                                { u: (fu + fdu) * sx, v: (fv + fdv) * sy },
+                                { u: (fu + fdu) * sx, v: fv * sy },
+                                { u: fu * sx, v: fv * sy }
+                            ];
+                        default:
+                            return defaultUvs;
+                    }
+                };
+
                 const cubeFaces = [
-                    { verts: [1, 0, 3, 2], brightness: 0.85, uvs: [{ u: (u0 + dz) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + dz) * sx, v: (v0 + dz) * sy }] },
-                    { verts: [4, 5, 6, 7], brightness: 0.85, uvs: [{ u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + 2 * dz + 2 * dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + 2 * dz + 2 * dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz) * sy }] },
-                    { verts: [0, 4, 7, 3], brightness: 0.75, uvs: [{ u: u0 * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + dz) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + dz) * sx, v: (v0 + dz) * sy }, { u: u0 * sx, v: (v0 + dz) * sy }] },
-                    { verts: [5, 1, 2, 6], brightness: 0.75, uvs: [{ u: (u0 + dz + dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }] },
-                    { verts: [3, 2, 6, 7], brightness: 1.0,  uvs: [{ u: (u0 + dz) * sx, v: v0 * sy }, { u: (u0 + dz + dx) * sx, v: v0 * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + dz) * sx, v: (v0 + dz) * sy }] },
-                    { verts: [4, 5, 1, 0], brightness: 0.60, uvs: [{ u: (u0 + dz + dx) * sx, v: v0 * sy }, { u: (u0 + dz + 2 * dx) * sx, v: v0 * sy }, { u: (u0 + dz + 2 * dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }] }
+                    { verts: [1, 0, 3, 2], brightness: 0.85, uvs: getFaceUvs('north', [{ u: (u0 + dz) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + dz) * sx, v: (v0 + dz) * sy }]) },
+                    { verts: [4, 5, 6, 7], brightness: 0.85, uvs: getFaceUvs('south', [{ u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + 2 * dz + 2 * dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + 2 * dz + 2 * dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz) * sy }]) },
+                    { verts: [0, 4, 7, 3], brightness: 0.75, uvs: getFaceUvs('west', [{ u: u0 * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + dz) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + dz) * sx, v: (v0 + dz) * sy }, { u: u0 * sx, v: (v0 + dz) * sy }]) },
+                    { verts: [5, 1, 2, 6], brightness: 0.75, uvs: getFaceUvs('east', [{ u: (u0 + dz + dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz + dy) * sy }, { u: (u0 + 2 * dz + dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }]) },
+                    { verts: [3, 2, 6, 7], brightness: 1.0,  uvs: getFaceUvs('up', [{ u: (u0 + dz) * sx, v: v0 * sy }, { u: (u0 + dz + dx) * sx, v: v0 * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + dz) * sx, v: (v0 + dz) * sy }]) },
+                    { verts: [4, 5, 1, 0], brightness: 0.60, uvs: getFaceUvs('down', [{ u: (u0 + dz + dx) * sx, v: v0 * sy }, { u: (u0 + dz + 2 * dx) * sx, v: v0 * sy }, { u: (u0 + dz + 2 * dx) * sx, v: (v0 + dz) * sy }, { u: (u0 + dz + dx) * sx, v: (v0 + dz) * sy }]) }
                 ];
 
                 for (const f of cubeFaces) {

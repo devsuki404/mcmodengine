@@ -431,7 +431,10 @@ async function exportSelectedAddon(type = 'mcaddon') {
         namespace: currentNamespace,
         packName: `${currentMod.displayName || currentNamespace} Addon`,
         items: selectedItems,
-        blocks: selectedBlocks
+        blocks: selectedBlocks,
+        recipes: currentMod.recipes || [],
+        entityLootTables: currentMod.entityLootTables || [],
+        blockLootTables: currentMod.blockLootTables || []
     };
 
     try {
@@ -543,7 +546,8 @@ async function exportSelectedItems(type = 'mcaddon') {
     const options = {
         namespace: currentNamespace,
         packName: `${currentMod.displayName || currentNamespace} Items`,
-        items: selectedItems
+        items: selectedItems,
+        recipes: currentMod.recipes || []
     };
 
     try {
@@ -728,7 +732,8 @@ function renderFilteredItems() {
         // Generate isometric 3D thumbnail if 3D item with geometry
         let thumbContent = '';
         if (item.is3D && item.geometry && typeof Viewport3D !== 'undefined') {
-            const thumbUrl = Viewport3D.renderThumbnail(item.geometry, null, 64, 64);
+            const thumbTex = item.textureUrl || item.textureData || null;
+            const thumbUrl = Viewport3D.renderThumbnail(item.geometry, thumbTex, 64, 64);
             thumbContent = `<img class="entity-thumb" src="${thumbUrl}" alt="${item.displayName}" style="object-fit: contain;">`;
         } else if (item.textureUrl) {
             thumbContent = `<img class="entity-thumb" src="${item.textureUrl}" alt="${item.displayName}">`;
@@ -738,8 +743,40 @@ function renderFilteredItems() {
 
         // Build feature badges
         const badges = [];
+        const iType = item.itemType || '';
+
+        // Specific Item Type Badges
+        if (iType === 'sword') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(239, 68, 68, 0.15); color: #ef4444;">⚔️ Sword</span>');
+        } else if (iType === 'bow') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(16, 185, 129, 0.15); color: #10b981;">🏹 Bow</span>');
+        } else if (iType === 'crossbow') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(16, 185, 129, 0.15); color: #10b981;">🏹 Crossbow</span>');
+        } else if (iType === 'shield') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(99, 102, 241, 0.15); color: #6366f1;">🛡️ Shield</span>');
+        } else if (iType === 'helmet') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(168, 85, 247, 0.15); color: #a855f7;">🪖 Helmet</span>');
+        } else if (iType === 'chestplate') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(168, 85, 247, 0.15); color: #a855f7;">🦺 Chestplate</span>');
+        } else if (iType === 'leggings') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(168, 85, 247, 0.15); color: #a855f7;">👖 Leggings</span>');
+        } else if (iType === 'boots') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(168, 85, 247, 0.15); color: #a855f7;">🥾 Boots</span>');
+        } else if (iType === 'pickaxe') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(245, 158, 11, 0.15); color: #f59e0b;">⛏️ Pickaxe</span>');
+        } else if (iType === 'axe') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(245, 158, 11, 0.15); color: #f59e0b;">🪓 Axe</span>');
+        } else if (iType === 'shovel') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(245, 158, 11, 0.15); color: #f59e0b;">🥄 Shovel</span>');
+        } else if (iType === 'hoe') {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(245, 158, 11, 0.15); color: #f59e0b;">🌾 Hoe</span>');
+        }
+
         if (item.is3D) {
             badges.push('<span class="badge badge-loader" style="font-size: 10px; background: rgba(59, 130, 246, 0.15); color: #3b82f6;">📦 3D Model</span>');
+        }
+        if (item.foil) {
+            badges.push('<span class="badge" style="font-size: 10px; background: rgba(236, 72, 153, 0.15); color: #ec4899;">✨ Foil</span>');
         }
         if (item.isFood && item.food) {
             const satPct = Math.round((item.food.saturation_modifier || 0.6) * 100);
@@ -751,6 +788,12 @@ function renderFilteredItems() {
         if (item.tool) {
             badges.push(`<span class="badge" style="font-size: 10px; background: rgba(245, 158, 11, 0.15); color: #f59e0b;">⚔️ +${item.tool.damage || 4} Dmg (Dur: ${item.tool.durability || 250})</span>`);
         }
+        if (item.armor) {
+            badges.push(`<span class="badge" style="font-size: 10px; background: rgba(168, 85, 247, 0.15); color: #a855f7;">🛡️ Prot: ${item.armor.protection || 3} (Dur: ${item.armor.durability || 250})</span>`);
+        }
+        if (item.recipes && item.recipes.length > 0) {
+            badges.push(`<span class="badge" style="font-size: 10px; background: rgba(14, 165, 233, 0.15); color: #0ea5e9;">📜 ${item.recipes.length} Recipe${item.recipes.length > 1 ? 's' : ''}</span>`);
+        }
         if (item.category === 'Egg') {
             badges.push('<span class="badge" style="font-size: 10px; background: rgba(234, 179, 8, 0.15); color: #eab308;">🥚 Throwable Egg</span>');
         }
@@ -759,9 +802,6 @@ function renderFilteredItems() {
         }
         if (item.category === 'Bucket') {
             badges.push('<span class="badge" style="font-size: 10px; background: rgba(100, 116, 139, 0.15); color: #94a3b8;">🪣 Bucket</span>');
-        }
-        if (item.category === 'Armor' || item.armor) {
-            badges.push('<span class="badge" style="font-size: 10px; background: rgba(168, 85, 247, 0.15); color: #a855f7;">🛡️ Wearable</span>');
         }
         if (item.category === 'Spawn Egg') {
             badges.push('<span class="badge badge-version" style="font-size: 10px;">🥚 Spawn Egg</span>');
@@ -782,7 +822,7 @@ function renderFilteredItems() {
                 </div>
             </div>
             <div class="entity-card-footer">
-                ${item.is3D && item.geometry ? `<button class="btn btn-secondary btn-sm btn-preview-item-3d" data-id="${item.id}">Inspect 3D</button>` : ''}
+                <button class="btn btn-secondary btn-sm btn-inspect-item" data-id="${item.id}">${item.is3D && item.geometry ? 'Inspect 3D' : 'Inspect Item'}</button>
                 <button class="btn btn-secondary btn-sm btn-view-item-json" data-id="${item.id}">View BP JSON</button>
                 <button class="btn btn-success btn-sm btn-export-single-item" data-id="${item.id}" title="Export 1-Click .mcaddon">Export</button>
             </div>
@@ -798,21 +838,15 @@ function renderFilteredItems() {
             updateItemsSelectionUI();
         });
 
-        // 3D Preview click
-        const btn3d = card.querySelector('.btn-preview-item-3d');
-        if (btn3d) {
-            btn3d.addEventListener('click', e => {
+        // Inspect Item / 3D Preview click
+        const btnInspect = card.querySelector('.btn-inspect-item');
+        if (btnInspect) {
+            btnInspect.addEventListener('click', e => {
                 e.stopPropagation();
-                openStandaloneEntity({
-                    id: item.id,
-                    name: item.displayName,
-                    modid: currentNamespace,
-                    type: 'item',
+                openStandaloneEntity(Object.assign({}, item, {
                     isItem: true,
-                    geometry: item.geometry,
-                    textureUrl: item.textureUrl,
-                    textureData: item.textureData
-                });
+                    type: 'item'
+                }));
             });
         }
 
@@ -995,8 +1029,9 @@ function renderFilteredBlocks() {
 
         // 3D or 2D thumbnail
         let thumbContent = '';
-        if (block.is3D && block.geometry && typeof Viewport3D !== 'undefined') {
-            const thumbUrl = Viewport3D.renderThumbnail(block.geometry, null, 64, 64);
+        if (block.geometry && typeof Viewport3D !== 'undefined') {
+            const thumbTex = block.textureUrl || block.textureData || null;
+            const thumbUrl = Viewport3D.renderThumbnail(block.geometry, thumbTex, 64, 64);
             thumbContent = `<img class="entity-thumb" src="${thumbUrl}" alt="${block.displayName}" style="object-fit: contain;">`;
         } else if (block.textureUrl) {
             thumbContent = `<img class="entity-thumb" src="${block.textureUrl}" alt="${block.displayName}">`;
@@ -1039,7 +1074,7 @@ function renderFilteredBlocks() {
                 </div>
             </div>
             <div class="entity-card-footer">
-                ${block.is3D && block.geometry ? `<button class="btn btn-secondary btn-sm btn-preview-block-3d" data-id="${block.id}">Inspect 3D</button>` : ''}
+                <button class="btn btn-secondary btn-sm btn-preview-block-3d" data-id="${block.id}">Inspect 3D</button>
                 <button class="btn btn-secondary btn-sm btn-view-block-json" data-id="${block.id}">View BP JSON</button>
                 <button class="btn btn-success btn-sm btn-export-single-block" data-id="${block.id}" title="Export 1-Click .mcaddon">Export</button>
             </div>
@@ -1290,6 +1325,120 @@ function openEntityModal(ent) {
         btnToggleAnim.style.display = isBlockOrItem ? 'none' : 'inline-block';
     }
 
+    // Toggle Block & Item Behavior Sections
+    const blockSec = document.getElementById('blockBehaviorSection');
+    const itemSec = document.getElementById('itemBehaviorSection');
+    if (blockSec) blockSec.style.display = isBlock ? 'block' : 'none';
+    if (itemSec) itemSec.style.display = isItem ? 'block' : 'none';
+
+    if (isBlock) {
+        if (document.getElementById('inputBlockHardness')) {
+            document.getElementById('inputBlockHardness').value = (ent.hardness != null) ? ent.hardness : 1.5;
+        }
+        if (document.getElementById('inputBlockResistance')) {
+            document.getElementById('inputBlockResistance').value = (ent.resistance != null) ? ent.resistance : 6.0;
+        }
+        if (document.getElementById('inputBlockLight')) {
+            document.getElementById('inputBlockLight').value = (ent.lightEmission != null) ? ent.lightEmission : 0;
+        }
+        if (document.getElementById('selectBlockSound')) {
+            document.getElementById('selectBlockSound').value = ent.soundType || 'stone';
+        }
+        if (document.getElementById('selectBlockRenderMethod')) {
+            document.getElementById('selectBlockRenderMethod').value = ent.isTransparent ? 'alpha_test' : 'opaque';
+        }
+        if (document.getElementById('selectBlockCollision')) {
+            document.getElementById('selectBlockCollision').value = ent.noCollision ? 'false' : 'true';
+        }
+    } else if (isItem) {
+        if (document.getElementById('inputItemStack')) {
+            document.getElementById('inputItemStack').value = ent.maxStackSize || 64;
+        }
+        if (document.getElementById('selectItemHandEquipped')) {
+            document.getElementById('selectItemHandEquipped').value = ent.is3D ? 'true' : 'false';
+        }
+        const itemTypeInfo = document.getElementById('itemTypeInfo');
+        if (itemTypeInfo) {
+            const foilTag = ent.foil ? '<span class="badge" style="background: rgba(236, 72, 153, 0.15); color: #ec4899; font-size: 10px;">✨ Foil Glint</span>' : '';
+            const typeLabel = (ent.itemType || ent.category || 'item').toUpperCase();
+            itemTypeInfo.innerHTML = `<strong>${typeLabel}</strong> ${foilTag}`;
+        }
+
+        // Item combat / durability stats
+        const combatStatsRow = document.getElementById('itemCombatStatsRow');
+        const labelStat1 = document.getElementById('labelItemStat1');
+        const inputStat1 = document.getElementById('inputItemCombatStat');
+        const inputDurability = document.getElementById('inputItemDurability');
+
+        if (ent.tool) {
+            if (combatStatsRow) combatStatsRow.style.display = 'grid';
+            if (labelStat1) labelStat1.textContent = 'Attack Damage';
+            if (inputStat1) inputStat1.value = ent.tool.damage || 4;
+            if (inputDurability) {
+                inputDurability.value = ent.tool.durability || 250;
+                inputDurability.parentElement.style.display = 'block';
+            }
+        } else if (ent.armor) {
+            if (combatStatsRow) combatStatsRow.style.display = 'grid';
+            if (labelStat1) labelStat1.textContent = 'Protection';
+            if (inputStat1) inputStat1.value = ent.armor.protection || 3;
+            if (inputDurability) {
+                inputDurability.value = ent.armor.durability || 250;
+                inputDurability.parentElement.style.display = 'block';
+            }
+        } else if (ent.isFood && ent.food) {
+            if (combatStatsRow) combatStatsRow.style.display = 'grid';
+            if (labelStat1) labelStat1.textContent = 'Nutrition (Points)';
+            if (inputStat1) inputStat1.value = ent.food.nutrition || 4;
+            if (inputDurability) {
+                inputDurability.value = Math.round((ent.food.saturation_modifier || 0.6) * 10);
+                inputDurability.parentElement.style.display = 'block';
+                inputDurability.previousElementSibling.textContent = 'Saturation (x10)';
+            }
+        } else {
+            if (combatStatsRow) combatStatsRow.style.display = 'none';
+        }
+
+        const item3DInfo = document.getElementById('item3DInfo');
+        if (item3DInfo) {
+            item3DInfo.innerHTML = ent.is3D
+                ? `<span style="color: #10b981; font-weight: 600;">&#10003; 3D Model Attached</span> &bull; <code>attachables/${ent.id}.json</code>`
+                : `<span>Standard 2D Icon</span> &bull; <code>items/${ent.id}.json</code>`;
+        }
+
+        // Render recipe preview in modal
+        renderRecipePreviewInModal(ent.recipes, ent);
+    }
+
+    // Show mob loot drops if available
+    const lootSec = document.getElementById('entityLootSection');
+    const lootList = document.getElementById('entityLootList');
+    const badgeLoot = document.getElementById('badgeLootCount');
+    if (lootSec && lootList) {
+        if (!isBlockOrItem && ent.lootDrops && ent.lootDrops.length > 0) {
+            lootSec.style.display = 'block';
+            if (badgeLoot) badgeLoot.textContent = `${ent.lootDrops.length} Drops`;
+            lootList.innerHTML = ent.lootDrops.map(d => {
+                const countStr = (d.min === d.max) ? `x${d.min}` : `x${d.min}-${d.max}`;
+                const chanceStr = (d.chance !== undefined && d.chance < 1.0) ? `<span class="badge" style="font-size: 9px; background: rgba(234, 179, 8, 0.15); color: #eab308;">${Math.round(d.chance * 100)}%</span>` : '';
+                const lootStr = d.looting ? `<span class="badge" style="font-size: 9px; background: rgba(168, 85, 247, 0.15); color: #a855f7;">Looting +${d.lootingBonus || 1}</span>` : '';
+                const playerStr = d.playerKillOnly ? `<span class="badge" style="font-size: 9px; background: rgba(239, 68, 68, 0.15); color: #ef4444;">Player Kill</span>` : '';
+                return `<div class="loot-drop-item">
+                    <span class="loot-drop-name">${d.item}</span>
+                    <div style="display: flex; gap: 4px; align-items: center;">
+                        <span class="loot-drop-count">${countStr}</span>
+                        ${chanceStr}
+                        ${lootStr}
+                        ${playerStr}
+                    </div>
+                </div>`;
+            }).join('');
+        } else {
+            lootSec.style.display = 'none';
+            lootList.innerHTML = '';
+        }
+    }
+
     // Show analyzed AI behaviors if available
     const behaviorSec = document.getElementById('aiBehaviorSection');
     const behaviorList = document.getElementById('aiBehaviorList');
@@ -1327,7 +1476,134 @@ function openStandaloneEntity(ent) {
     openEntityModal(ent);
 }
 
+/**
+ * Render visual crafting / smelting recipe preview card in entity/item modal
+ */
+function renderRecipePreviewInModal(recipes, item) {
+    const container = document.getElementById('itemRecipePreviewContainer');
+    const grid = document.getElementById('itemRecipeGrid');
+    const badge = document.getElementById('recipeTypeBadge');
+    if (!container || !grid) return;
 
+    if (!recipes || recipes.length === 0) {
+        container.style.display = 'none';
+        grid.innerHTML = '';
+        return;
+    }
+
+    container.style.display = 'block';
+    const rec = recipes[0];
+    const j = rec.json || {};
+    const rawType = (j.type || '').replace(/^minecraft:/, '');
+
+    if (badge) {
+        badge.textContent = rawType.replace(/_/g, ' ').toUpperCase();
+    }
+
+    let html = '';
+
+    if (rawType === 'crafting_shaped') {
+        const pattern = j.pattern || [];
+        const keys = j.key || {};
+        let slotsHtml = '';
+        for (let r = 0; r < 3; r++) {
+            for (let c = 0; c < 3; c++) {
+                const char = (pattern[r] && pattern[r][c]) ? pattern[r][c] : ' ';
+                let itemName = '';
+                let shortName = '';
+                if (char !== ' ' && keys[char]) {
+                    const ing = keys[char];
+                    const full = typeof ing === 'string' ? ing : (ing.item || ing.tag || '');
+                    itemName = full.split(':').pop().replace(/_/g, ' ');
+                    shortName = itemName.substring(0, 4);
+                }
+                slotsHtml += `<div class="crafting-slot ${itemName ? 'filled' : ''}" title="${itemName || 'Empty'}">${shortName}</div>`;
+            }
+        }
+
+        const resCount = (j.result && typeof j.result.count === 'number') ? j.result.count : 1;
+        html = `
+            <div class="crafting-recipe-card">
+                <div class="crafting-grid-container">
+                    <div class="crafting-grid-3x3">
+                        ${slotsHtml}
+                    </div>
+                    <div class="crafting-arrow">&rarr;</div>
+                    <div class="crafting-result-slot" title="${item.displayName} (x${resCount})">
+                        ${item.displayName.substring(0, 5)}
+                        ${resCount > 1 ? `<span class="crafting-result-count">${resCount}</span>` : ''}
+                    </div>
+                </div>
+                <div style="font-size: 10px; color: var(--text-secondary); margin-top: 6px; text-align: center;">
+                    Crafting Table Recipe &bull; ${item.displayName}
+                </div>
+            </div>
+        `;
+    } else if (rawType === 'crafting_shapeless') {
+        const ings = j.ingredients || [];
+        let slotsHtml = '';
+        for (let i = 0; i < 9; i++) {
+            const ing = ings[i];
+            let itemName = '';
+            let shortName = '';
+            if (ing) {
+                const full = typeof ing === 'string' ? ing : (ing.item || ing.tag || '');
+                itemName = full.split(':').pop().replace(/_/g, ' ');
+                shortName = itemName.substring(0, 4);
+            }
+            slotsHtml += `<div class="crafting-slot ${itemName ? 'filled' : ''}" title="${itemName || 'Empty'}">${shortName}</div>`;
+        }
+
+        const resCount = (j.result && typeof j.result.count === 'number') ? j.result.count : 1;
+        html = `
+            <div class="crafting-recipe-card">
+                <div class="crafting-grid-container">
+                    <div class="crafting-grid-3x3">
+                        ${slotsHtml}
+                    </div>
+                    <div class="crafting-arrow">&rarr;</div>
+                    <div class="crafting-result-slot" title="${item.displayName} (x${resCount})">
+                        ${item.displayName.substring(0, 5)}
+                        ${resCount > 1 ? `<span class="crafting-result-count">${resCount}</span>` : ''}
+                    </div>
+                </div>
+                <div style="font-size: 10px; color: var(--text-secondary); margin-top: 6px; text-align: center;">
+                    Shapeless Recipe &bull; ${ings.length} Ingredients
+                </div>
+            </div>
+        `;
+    } else if (/^(?:smelting|blasting|smoking|campfire_cooking)$/.test(rawType)) {
+        const ing = j.ingredient;
+        const full = typeof ing === 'string' ? ing : (ing ? (ing.item || ing.tag || '') : '');
+        const ingName = full.split(':').pop().replace(/_/g, ' ');
+        const ingShort = ingName.substring(0, 5);
+        const xp = j.experience || 0;
+        const time = j.cookingtime ? (j.cookingtime / 20).toFixed(1) : '10.0';
+
+        html = `
+            <div class="crafting-recipe-card">
+                <div class="furnace-preview-container">
+                    <div class="crafting-slot filled" title="${ingName}">${ingShort}</div>
+                    <div class="furnace-flame" title="Smelting (&plus;${xp} XP, ${time}s)">&#128293;</div>
+                    <div class="crafting-result-slot" title="${item.displayName}">
+                        ${item.displayName.substring(0, 5)}
+                    </div>
+                </div>
+                <div style="font-size: 10px; color: var(--text-secondary); margin-top: 6px; text-align: center;">
+                    Furnace / Blaster &bull; ${xp} XP &bull; ${time}s
+                </div>
+            </div>
+        `;
+    } else {
+        html = `<div style="font-size: 11px; color: var(--text-secondary); padding: 6px;">Special Recipe Type: <code>${rawType}</code></div>`;
+    }
+
+    if (recipes.length > 1) {
+        html += `<div style="font-size: 10px; color: var(--primary); margin-top: 4px; text-align: right;">+${recipes.length - 1} more recipe variation(s)</div>`;
+    }
+
+    grid.innerHTML = html;
+}
 
 /**
  * Export Bedrock Addon / Resource Pack / Behavior Pack (Single Entity, Item, or Block)
@@ -1353,8 +1629,47 @@ async function exportCurrentAddon(type = 'mcaddon') {
     try {
         let pkg;
         if (selectedEntity.isBlock || selectedEntity.type === 'block') {
+            if (document.getElementById('inputBlockHardness')) {
+                selectedEntity.hardness = parseFloat(document.getElementById('inputBlockHardness').value) || 1.5;
+            }
+            if (document.getElementById('inputBlockResistance')) {
+                selectedEntity.resistance = parseFloat(document.getElementById('inputBlockResistance').value) || 6.0;
+            }
+            if (document.getElementById('inputBlockLight')) {
+                selectedEntity.lightEmission = parseInt(document.getElementById('inputBlockLight').value) || 0;
+            }
+            if (document.getElementById('selectBlockSound')) {
+                selectedEntity.soundType = document.getElementById('selectBlockSound').value;
+            }
+            if (document.getElementById('selectBlockRenderMethod')) {
+                selectedEntity.isTransparent = document.getElementById('selectBlockRenderMethod').value !== 'opaque';
+            }
+            if (document.getElementById('selectBlockCollision')) {
+                selectedEntity.noCollision = document.getElementById('selectBlockCollision').value === 'false';
+            }
             pkg = await BedrockGenerator.generateBlockPackage(selectedEntity, options);
         } else if (selectedEntity.isItem || selectedEntity.type === 'item') {
+            if (document.getElementById('inputItemStack')) {
+                selectedEntity.maxStackSize = parseInt(document.getElementById('inputItemStack').value) || 64;
+            }
+            if (document.getElementById('selectItemHandEquipped')) {
+                selectedEntity.is3D = document.getElementById('selectItemHandEquipped').value === 'true';
+            }
+            const combatStat = document.getElementById('inputItemCombatStat');
+            const durStat = document.getElementById('inputItemDurability');
+            if (combatStat && durStat) {
+                const statVal = parseFloat(combatStat.value) || 0;
+                const durVal = parseInt(durStat.value) || 250;
+                if (selectedEntity.tool) {
+                    selectedEntity.tool.damage = statVal;
+                    selectedEntity.tool.durability = durVal;
+                } else if (selectedEntity.armor) {
+                    selectedEntity.armor.protection = statVal;
+                    selectedEntity.armor.durability = durVal;
+                } else if (selectedEntity.food) {
+                    selectedEntity.food.nutrition = statVal;
+                }
+            }
             pkg = await BedrockGenerator.generateItemPackage(selectedEntity, options);
         } else {
             pkg = await BedrockGenerator.generateAddonPackage(selectedEntity, options);

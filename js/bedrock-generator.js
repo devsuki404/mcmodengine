@@ -787,9 +787,10 @@ class BedrockGenerator {
                 name: entity.name
             };
         }
-        if (entity.lootTable) {
+        if (entity.lootTable || entity.lootTableId) {
+            const ltId = (entity.lootTableId || entityId).toLowerCase().replace(/[^a-z0-9_]/g, '_');
             components['minecraft:loot'] = {
-                table: `loot_tables/entities/${entity.lootTable}.json`
+                table: `loot_tables/entities/${ltId}.json`
             };
         }
         if (entity.abilities && Array.isArray(entity.abilities)) {
@@ -1113,11 +1114,23 @@ class BedrockGenerator {
             ]
         };
 
-        return {
+        const bpOutput = {
             'manifest.json': JSON.stringify(bpManifest, null, 2),
             [`entities/${entityId}.json`]: JSON.stringify(serverEntity, null, 2),
             ['texts/en_US.lang']: `entity.${fullId}.name=${entity.name || entityId}\n`
         };
+
+        if (entity.lootTable) {
+            const ltId = (entity.lootTableId || entityId).toLowerCase().replace(/[^a-z0-9_]/g, '_');
+            const conv = typeof entity.lootTable === 'object'
+                ? BedrockGenerator.convertLootTable(entity.lootTable, modId)
+                : null;
+            if (conv) {
+                bpOutput[`loot_tables/entities/${ltId}.json`] = JSON.stringify(conv, null, 2);
+            }
+        }
+
+        return bpOutput;
     }
 
     /**
@@ -1267,36 +1280,51 @@ class BedrockGenerator {
         let category = 'items';
         let group = 'itemGroup.name.misc';
 
+        const iType = item.itemType || '';
+
         if (item.isFood) {
             category = 'nature';
             group = 'itemGroup.name.miscFood';
-        } else if (item.category === 'Egg') {
+        } else if (item.category === 'Egg' || iType === 'throwable') {
             category = 'nature';
             group = 'itemGroup.name.egg';
-        } else if (item.category === 'Spawn Egg') {
+        } else if (item.category === 'Spawn Egg' || iType === 'spawn_egg') {
             category = 'nature';
             group = 'itemGroup.name.spawnEgg';
-        } else if (item.category === 'Drink') {
+        } else if (item.category === 'Drink' || iType === 'drink') {
             category = 'items';
             group = 'itemGroup.name.potion';
-        } else if (item.category === 'Weapon') {
+        } else if (iType === 'bow') {
+            category = 'equipment';
+            group = 'itemGroup.name.bow';
+        } else if (iType === 'crossbow') {
+            category = 'equipment';
+            group = 'itemGroup.name.crossbow';
+        } else if (iType === 'shield') {
+            category = 'equipment';
+            group = 'itemGroup.name.shield';
+        } else if (item.category === 'Weapon' || iType === 'sword' || iType === 'dagger' || iType === 'trident') {
             category = 'equipment';
             group = 'itemGroup.name.sword';
-        } else if (item.category === 'Tool') {
+        } else if (item.category === 'Tool' || iType === 'pickaxe' || iType === 'axe' || iType === 'shovel' || iType === 'hoe' || iType === 'shears' || iType === 'fishing_rod') {
             category = 'equipment';
-            group = cleanId.includes('axe') ? 'itemGroup.name.axe' :
-                    cleanId.includes('pickaxe') ? 'itemGroup.name.pickaxe' :
-                    cleanId.includes('shovel') ? 'itemGroup.name.shovel' :
-                    cleanId.includes('hoe') ? 'itemGroup.name.hoe' : 'itemGroup.name.misc';
-        } else if (item.isBlock || item.category === '3D Block Item' || item.category === 'Block') {
+            group = iType === 'axe' || cleanId.includes('axe') ? 'itemGroup.name.axe' :
+                    iType === 'pickaxe' || cleanId.includes('pickaxe') ? 'itemGroup.name.pickaxe' :
+                    iType === 'shovel' || cleanId.includes('shovel') ? 'itemGroup.name.shovel' :
+                    iType === 'hoe' || cleanId.includes('hoe') ? 'itemGroup.name.hoe' : 'itemGroup.name.misc';
+        } else if (item.isBlock || item.category === '3D Block Item' || item.category === 'Block' || iType === 'block_item') {
             category = 'construction';
             group = 'itemGroup.name.construction';
-        } else if (item.category === 'Armor' || item.armor) {
+        } else if (item.category === 'Armor' || item.armor || iType === 'helmet' || iType === 'chestplate' || iType === 'leggings' || iType === 'boots') {
             category = 'equipment';
-            group = item.armor && item.armor.slot === 'slot.armor.head' ? 'itemGroup.name.helmet' :
-                    item.armor && item.armor.slot === 'slot.armor.legs' ? 'itemGroup.name.leggings' :
-                    item.armor && item.armor.slot === 'slot.armor.feet' ? 'itemGroup.name.boots' :
+            const slot = (item.armor && item.armor.slot) || item.wearableSlot || '';
+            group = slot === 'slot.armor.head' || iType === 'helmet' ? 'itemGroup.name.helmet' :
+                    slot === 'slot.armor.legs' || iType === 'leggings' ? 'itemGroup.name.leggings' :
+                    slot === 'slot.armor.feet' || iType === 'boots' ? 'itemGroup.name.boots' :
                     'itemGroup.name.chestplate';
+        } else if (iType === 'arrow') {
+            category = 'items';
+            group = 'itemGroup.name.arrow';
         }
 
         const bpItem = {
@@ -1317,12 +1345,17 @@ class BedrockGenerator {
                         value: displayName
                     },
                     'minecraft:max_stack_size': item.maxStackSize || (item.isFood ? 64 : item.tool ? 1 : 64),
-                    'minecraft:hand_equipped': !!(item.is3D || item.tool || item.category === 'Weapon' || item.category === 'Tool' || item.isBlock || item.category === '3D Block Item' || item.category === 'Block')
+                    'minecraft:hand_equipped': !!(item.is3D || item.tool || item.category === 'Weapon' || item.category === 'Tool' || item.isBlock || item.category === '3D Block Item' || item.category === 'Block' || iType === 'sword' || iType === 'axe' || iType === 'pickaxe' || iType === 'shovel' || iType === 'hoe' || iType === 'bow' || iType === 'crossbow' || iType === 'shield')
                 }
             }
         };
 
         const comps = bpItem['minecraft:item'].components;
+
+        // Enchanted glint
+        if (item.foil) {
+            comps['minecraft:foil'] = true;
+        }
 
         // 1. Food Properties
         if (item.isFood && item.food) {
@@ -1331,7 +1364,12 @@ class BedrockGenerator {
                 saturation_modifier: typeof item.food.saturation_modifier === 'number' ? item.food.saturation_modifier : 0.6,
                 can_always_eat: !!item.food.canAlwaysEat
             };
-            comps['minecraft:use_animation'] = 'eat';
+            if (cleanId.includes('stew') || cleanId.includes('soup')) {
+                comps['minecraft:food'].using_converts_to = 'minecraft:bowl';
+            } else if (cleanId.includes('bottle') || cleanId.includes('flask') || cleanId.includes('ambrosia')) {
+                comps['minecraft:food'].using_converts_to = 'minecraft:glass_bottle';
+            }
+            comps['minecraft:use_animation'] = (item.category === 'Drink' || iType === 'drink') ? 'drink' : 'eat';
             comps['minecraft:use_modifiers'] = {
                 use_duration: item.food.fast ? 0.8 : 1.6,
                 movement_modifier: 0.35
@@ -1342,7 +1380,7 @@ class BedrockGenerator {
         }
 
         // 2. Drink Properties
-        if (item.category === 'Drink') {
+        if (item.category === 'Drink' || iType === 'drink') {
             comps['minecraft:use_animation'] = 'drink';
             if (!comps['minecraft:use_modifiers']) {
                 comps['minecraft:use_modifiers'] = {
@@ -1352,8 +1390,37 @@ class BedrockGenerator {
             }
         }
 
-        // 3. Throwable Egg Properties
-        if (item.category === 'Egg') {
+        // 3. Ranged Weapons: Bow, Crossbow, Shield
+        if (iType === 'bow') {
+            comps['minecraft:use_animation'] = 'bow';
+            comps['minecraft:use_modifiers'] = { use_duration: 1.0, movement_modifier: 0.35 };
+            comps['minecraft:shooter'] = {
+                charge_on_draw: true,
+                max_draw_duration: 1.0,
+                scale_power_by_draw_duration: true,
+                ammunition: [
+                    { item: 'minecraft:arrow', use_offhand: true, search_inventory: true }
+                ]
+            };
+        } else if (iType === 'crossbow') {
+            comps['minecraft:use_animation'] = 'cross_bow';
+            comps['minecraft:use_modifiers'] = { use_duration: 1.25, movement_modifier: 0.25 };
+            comps['minecraft:shooter'] = {
+                charge_on_draw: true,
+                max_draw_duration: 1.25,
+                scale_power_by_draw_duration: true,
+                ammunition: [
+                    { item: 'minecraft:arrow', use_offhand: true, search_inventory: true }
+                ]
+            };
+        } else if (iType === 'shield') {
+            comps['minecraft:wearable'] = { slot: 'slot.weapon.offhand' };
+            comps['minecraft:use_animation'] = 'block';
+            comps['minecraft:use_modifiers'] = { use_duration: 72000.0, movement_modifier: 0.35 };
+        }
+
+        // 4. Throwable Properties
+        if (item.category === 'Egg' || iType === 'throwable') {
             comps['minecraft:throwable'] = {
                 do_swing: true,
                 max_draw_duration: 0.0,
@@ -1369,15 +1436,15 @@ class BedrockGenerator {
             };
         }
 
-        // 4. Spawn Egg Properties
-        if (item.category === 'Spawn Egg') {
+        // 5. Spawn Egg Properties
+        if (item.category === 'Spawn Egg' || iType === 'spawn_egg') {
             const spawnedEntId = cleanId.endsWith('_spawn_egg') ? cleanId.replace(/_spawn_egg$/, '') : cleanId;
             comps['minecraft:entity_placer'] = {
                 entity: `${namespace}:${spawnedEntId}`
             };
         }
 
-        // 5. Weapon / Tool Properties
+        // 6. Weapon / Tool Properties
         if (item.tool) {
             if (item.tool.damage) {
                 comps['minecraft:damage'] = item.tool.damage;
@@ -1389,23 +1456,34 @@ class BedrockGenerator {
             }
         }
 
-        // 6. Armor Properties
+        // 7. Armor Properties
         if (item.armor) {
             comps['minecraft:wearable'] = {
-                slot: item.armor.slot || 'slot.armor.chest'
+                slot: item.armor.slot || item.wearableSlot || 'slot.armor.chest',
+                dispensable: true
             };
             if (item.armor.protection) {
                 comps['minecraft:armor'] = {
                     protection: item.armor.protection
                 };
             }
+            if (item.armor.durability && !comps['minecraft:durability']) {
+                comps['minecraft:durability'] = {
+                    max_durability: item.armor.durability
+                };
+            }
         }
 
-        // 7. Block Placer (for items that place blocks)
-        if (item.isBlock || item.category === '3D Block Item' || item.category === 'Block') {
+        // 8. Block Placer (for items that place blocks)
+        if (item.isBlock || item.category === '3D Block Item' || item.category === 'Block' || iType === 'block_item') {
             comps['minecraft:block_placer'] = {
                 block: identifier
             };
+        }
+
+        // 9. Cooldown
+        if (item.cooldown) {
+            comps['minecraft:cooldown'] = item.cooldown;
         }
 
         const bpFiles = {};
@@ -1686,11 +1764,47 @@ class BedrockGenerator {
             rpFiles['blocks.json'] = JSON.stringify(blocksJson, null, 2);
         }
 
+        // 4. Convert & Package Recipes
+        const recipeList = Array.isArray(options.recipes) ? options.recipes : [];
+        for (const recipe of recipeList) {
+            try {
+                const conv = this.convertRecipe(recipe, namespace);
+                if (conv && conv.path && conv.content) {
+                    bpFiles[conv.path] = conv.content;
+                }
+            } catch (e) {}
+        }
+
+        // 5. Convert & Package Entity & Block Loot Tables
+        const entityLootList = Array.isArray(options.entityLootTables) ? options.entityLootTables : [];
+        for (const lt of entityLootList) {
+            try {
+                const cleanId = (lt.name || 'loot').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                const conv = this.convertLootTable(lt.json, namespace);
+                if (conv) {
+                    bpFiles[`loot_tables/entities/${cleanId}.json`] = JSON.stringify(conv, null, 2);
+                }
+            } catch (e) {}
+        }
+
+        const blockLootList = Array.isArray(options.blockLootTables) ? options.blockLootTables : [];
+        for (const bl of blockLootList) {
+            try {
+                const cleanId = (bl.name || 'loot').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                const conv = this.convertLootTable(bl.json, namespace);
+                if (conv) {
+                    bpFiles[`loot_tables/blocks/${cleanId}.json`] = JSON.stringify(conv, null, 2);
+                }
+            } catch (e) {}
+        }
+
         // Unified RP Manifest
         const descParts = [];
         if (entityList.length > 0) descParts.push(`${entityList.length} entities`);
         if (itemList.length > 0) descParts.push(`${itemList.length} items`);
         if (blockList.length > 0) descParts.push(`${blockList.length} blocks`);
+        if (recipeList.length > 0) descParts.push(`${recipeList.length} recipes`);
+        if (entityLootList.length > 0) descParts.push(`${entityLootList.length} loot tables`);
         const descSummary = descParts.join(', ');
 
         const rpManifest = {
@@ -1813,6 +1927,18 @@ class BedrockGenerator {
             }
         };
 
+        // Determine collision and selection boxes
+        let collisionBox = { origin: [-8, 0, -8], size: [16, 16, 16] };
+        let selectionBox = { origin: [-8, 0, -8], size: [16, 16, 16] };
+
+        if (block.collisionBox) {
+            collisionBox = block.collisionBox;
+            selectionBox = block.collisionBox;
+        } else if (block.is3D && block.geometry && block.geometry.collision_box) {
+            collisionBox = block.geometry.collision_box;
+            selectionBox = block.geometry.collision_box;
+        }
+
         const components = {
             'minecraft:destructible_by_mining': {
                 seconds_to_destroy: block.hardness != null ? block.hardness : 1.5
@@ -1820,24 +1946,24 @@ class BedrockGenerator {
             'minecraft:destructible_by_explosion': {
                 explosion_resistance: block.resistance != null ? block.resistance : 6.0
             },
-            'minecraft:friction': 0.6,
+            'minecraft:friction': block.friction != null ? block.friction : 0.6,
+            'minecraft:light_dampening': block.isTransparent ? 0 : 15,
             'minecraft:loot': `loot_tables/blocks/${cleanId}.json`,
             'minecraft:geometry': {
                 identifier: geoId
             },
             'minecraft:material_instances': materialInstances,
-            'minecraft:collision_box': {
-                origin: [-8, 0, -8],
-                size: [16, 16, 16]
-            },
-            'minecraft:selection_box': {
-                origin: [-8, 0, -8],
-                size: [16, 16, 16]
-            }
+            'minecraft:selection_box': selectionBox
         };
 
+        if (block.noCollision) {
+            components['minecraft:collision_box'] = false;
+        } else {
+            components['minecraft:collision_box'] = collisionBox;
+        }
+
         if (block.lightEmission && block.lightEmission > 0) {
-            components['minecraft:light_emission'] = block.lightEmission;
+            components['minecraft:light_emission'] = Math.min(15, Math.max(1, block.lightEmission));
         }
 
         const bpBlock = {
@@ -1921,9 +2047,17 @@ class BedrockGenerator {
             texture_data: atlasData
         }, null, 2);
 
-        // Texture PNG
+        // Texture PNG (Uint8Array or Data URI)
         if (block.textureData) {
             rpFiles[`textures/blocks/${cleanId}.png`] = block.textureData;
+        } else if (block.textureUrl && block.textureUrl.startsWith('data:image/png;base64,')) {
+            try {
+                const b64 = block.textureUrl.replace(/^data:image\/png;base64,/, '');
+                const binStr = atob(b64);
+                const bytes = new Uint8Array(binStr.length);
+                for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+                rpFiles[`textures/blocks/${cleanId}.png`] = bytes;
+            } catch (e) {}
         }
 
         // 3D geometry (for custom block models)
@@ -1945,6 +2079,271 @@ class BedrockGenerator {
         rpFiles['texts/en_US.lang'] = `tile.${identifier}.name=${displayName}\n`;
 
         return rpFiles;
+    }
+
+    /**
+     * Converts a Java shaped, shapeless, or furnace recipe into a Bedrock 1.20+ recipe definition.
+     */
+    static convertRecipe(recipe, namespace = 'custom') {
+        if (!recipe || !recipe.json) return null;
+        const j = recipe.json;
+        const rawType = (j.type || '').replace(/^minecraft:/, '');
+        const cleanId = (recipe.name || 'recipe').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const identifier = `${namespace}:${cleanId}`;
+
+        // Helper to translate Java items / tags to Bedrock items
+        const translateIngredient = (ing) => {
+            if (!ing) return 'minecraft:air';
+            let itemStr = null;
+            if (typeof ing === 'string') {
+                itemStr = ing;
+            } else if (ing.item) {
+                itemStr = ing.item;
+            } else if (ing.tag) {
+                const tag = ing.tag.toLowerCase();
+                const tagMap = {
+                    'forge:rods/wooden': 'minecraft:stick',
+                    'forge:rods/wood': 'minecraft:stick',
+                    'c:wooden_rods': 'minecraft:stick',
+                    'forge:ingots/iron': 'minecraft:iron_ingot',
+                    'c:iron_ingots': 'minecraft:iron_ingot',
+                    'forge:ingots/gold': 'minecraft:gold_ingot',
+                    'c:gold_ingots': 'minecraft:gold_ingot',
+                    'forge:ingots/copper': 'minecraft:copper_ingot',
+                    'c:copper_ingots': 'minecraft:copper_ingot',
+                    'forge:ingots/netherite': 'minecraft:netherite_ingot',
+                    'c:netherite_ingots': 'minecraft:netherite_ingot',
+                    'forge:gems/diamond': 'minecraft:diamond',
+                    'c:diamonds': 'minecraft:diamond',
+                    'forge:gems/emerald': 'minecraft:emerald',
+                    'c:emeralds': 'minecraft:emerald',
+                    'forge:gems/amethyst': `${namespace}:amythest_gem`,
+                    'c:amethysts': `${namespace}:amythest_gem`,
+                    'forge:storage_blocks/amethyst': `${namespace}:amythest_block`,
+                    'forge:leather': 'minecraft:leather',
+                    'c:leather': 'minecraft:leather',
+                    'forge:bones': 'minecraft:bone',
+                    'c:bones': 'minecraft:bone',
+                    'forge:feathers': 'minecraft:feather',
+                    'c:feathers': 'minecraft:feather',
+                    'forge:string': 'minecraft:string',
+                    'c:string': 'minecraft:string',
+                    'forge:cobblestone': 'minecraft:cobblestone',
+                    'c:cobblestone': 'minecraft:cobblestone',
+                    'forge:stone': 'minecraft:stone',
+                    'c:stone': 'minecraft:stone',
+                    'forge:glass': 'minecraft:glass',
+                    'c:glass': 'minecraft:glass',
+                    'forge:obsidian': 'minecraft:obsidian',
+                    'c:obsidian': 'minecraft:obsidian',
+                    'minecraft:planks': 'minecraft:planks',
+                    'minecraft:logs': 'minecraft:log',
+                    'minecraft:wool': 'minecraft:wool'
+                };
+                if (tagMap[tag]) return tagMap[tag];
+                const tagLeaf = tag.split('/').pop().split(':').pop();
+                return `${namespace}:${tagLeaf}`;
+            } else if (Array.isArray(ing) && ing.length > 0) {
+                return translateIngredient(ing[0]);
+            }
+            if (!itemStr) return 'minecraft:air';
+            if (itemStr.startsWith('minecraft:')) return itemStr;
+            const leaf = itemStr.split(':').pop().toLowerCase();
+            return `${namespace}:${leaf}`;
+        };
+
+        const translateResult = (res) => {
+            let resItem = 'minecraft:air';
+            let count = 1;
+            if (typeof res === 'string') {
+                resItem = res;
+            } else if (res && res.item) {
+                resItem = res.item;
+                if (typeof res.count === 'number') count = res.count;
+            }
+            if (!resItem.startsWith('minecraft:')) {
+                const leaf = resItem.split(':').pop().toLowerCase();
+                resItem = `${namespace}:${leaf}`;
+            }
+            return { item: resItem, count };
+        };
+
+        // 1. Shaped Crafting Recipe
+        if (rawType === 'crafting_shaped') {
+            if (!Array.isArray(j.pattern) || !j.key || !j.result) return null;
+            const bedrockKey = {};
+            for (const [k, v] of Object.entries(j.key)) {
+                bedrockKey[k] = { item: translateIngredient(v) };
+            }
+            const res = translateResult(j.result);
+            return {
+                path: `recipes/${cleanId}.json`,
+                content: JSON.stringify({
+                    format_version: '1.20.80',
+                    'minecraft:recipe_shaped': {
+                        description: { identifier },
+                        tags: ['crafting_table'],
+                        pattern: j.pattern,
+                        key: bedrockKey,
+                        result: res
+                    }
+                }, null, 2)
+            };
+        }
+
+        // 2. Shapeless Crafting Recipe
+        if (rawType === 'crafting_shapeless') {
+            if (!Array.isArray(j.ingredients) || !j.result) return null;
+            const ingredients = j.ingredients.map(ing => ({ item: translateIngredient(ing) }));
+            const res = translateResult(j.result);
+            return {
+                path: `recipes/${cleanId}.json`,
+                content: JSON.stringify({
+                    format_version: '1.20.80',
+                    'minecraft:recipe_shapeless': {
+                        description: { identifier },
+                        tags: ['crafting_table'],
+                        ingredients,
+                        result: res
+                    }
+                }, null, 2)
+            };
+        }
+
+        // 3. Furnace / Smelting / Blasting / Smoking Recipe
+        if (rawType === 'smelting' || rawType === 'blasting' || rawType === 'smoking' || rawType === 'campfire_cooking') {
+            if (!j.ingredient || !j.result) return null;
+            const inputItem = translateIngredient(j.ingredient);
+            const res = translateResult(j.result);
+            const tags = rawType === 'blasting' ? ['blast_furnace', 'furnace'] :
+                         rawType === 'smoking' ? ['smoker'] :
+                         rawType === 'campfire_cooking' ? ['campfire'] : ['furnace'];
+            return {
+                path: `recipes/${cleanId}.json`,
+                content: JSON.stringify({
+                    format_version: '1.20.80',
+                    'minecraft:recipe_furnace': {
+                        description: { identifier },
+                        tags,
+                        input: inputItem,
+                        output: res.item
+                    }
+                }, null, 2)
+            };
+        }
+
+        return null;
+    }
+
+    /**
+     * Converts a Java entity or block loot table JSON into Bedrock 1.20+ format.
+     */
+    static convertLootTable(lootJson, namespace = 'custom') {
+        if (!lootJson || !Array.isArray(lootJson.pools)) return null;
+
+        const translateItemName = (rawName) => {
+            if (!rawName) return 'minecraft:air';
+            if (rawName.startsWith('minecraft:')) return rawName;
+            const leaf = rawName.split(':').pop().toLowerCase();
+            return `${namespace}:${leaf}`;
+        };
+
+        const bedrockPools = [];
+
+        for (const pool of lootJson.pools) {
+            let rolls = 1;
+            if (typeof pool.rolls === 'number') {
+                rolls = pool.rolls;
+            } else if (pool.rolls && typeof pool.rolls === 'object') {
+                rolls = {
+                    min: pool.rolls.min != null ? pool.rolls.min : 1,
+                    max: pool.rolls.max != null ? pool.rolls.max : 1
+                };
+            }
+
+            const entries = [];
+            if (Array.isArray(pool.entries)) {
+                for (const entry of pool.entries) {
+                    const rawType = (entry.type || '').replace(/^minecraft:/, '');
+                    if (rawType === 'item' || rawType === 'tag') {
+                        const itemName = translateItemName(entry.name || entry.item);
+                        const bEntry = {
+                            type: 'item',
+                            name: itemName,
+                            weight: typeof entry.weight === 'number' ? entry.weight : 1
+                        };
+
+                        if (Array.isArray(entry.functions)) {
+                            const functions = [];
+                            for (const fn of entry.functions) {
+                                const fnType = (fn.function || '').replace(/^minecraft:/, '');
+                                if (fnType === 'set_count') {
+                                    let countObj = 1;
+                                    if (typeof fn.count === 'number') countObj = fn.count;
+                                    else if (fn.count && typeof fn.count === 'object') {
+                                        countObj = {
+                                            min: fn.count.min != null ? fn.count.min : 1,
+                                            max: fn.count.max != null ? fn.count.max : 1
+                                        };
+                                    }
+                                    functions.push({
+                                        function: 'set_count',
+                                        count: countObj
+                                    });
+                                } else if (fnType === 'looting_enchant') {
+                                    let countObj = { min: 0, max: 1 };
+                                    if (typeof fn.count === 'number') countObj = { min: 0, max: fn.count };
+                                    else if (fn.count && typeof fn.count === 'object') {
+                                        countObj = {
+                                            min: fn.count.min != null ? fn.count.min : 0,
+                                            max: fn.count.max != null ? fn.count.max : 1
+                                        };
+                                    }
+                                    functions.push({
+                                        function: 'looting_enchant',
+                                        count: countObj
+                                    });
+                                }
+                            }
+                            if (functions.length > 0) bEntry.functions = functions;
+                        }
+                        entries.push(bEntry);
+                    }
+                }
+            }
+
+            const conditions = [];
+            if (Array.isArray(pool.conditions)) {
+                for (const cond of pool.conditions) {
+                    const cType = (cond.condition || '').replace(/^minecraft:/, '');
+                    if (cType === 'killed_by_player') {
+                        conditions.push({ condition: 'killed_by_player' });
+                    } else if (cType === 'random_chance') {
+                        conditions.push({
+                            condition: 'random_chance',
+                            chance: cond.chance != null ? cond.chance : 0.5
+                        });
+                    } else if (cType === 'random_chance_with_looting') {
+                        conditions.push({
+                            condition: 'random_chance_with_looting',
+                            chance: cond.chance != null ? cond.chance : 0.5,
+                            looting_multiplier: cond.looting_multiplier != null ? cond.looting_multiplier : 0.1
+                        });
+                    }
+                }
+            }
+
+            const bPool = {
+                rolls,
+                entries
+            };
+            if (conditions.length > 0) bPool.conditions = conditions;
+            bedrockPools.push(bPool);
+        }
+
+        return {
+            pools: bedrockPools
+        };
     }
 
     /**
@@ -1988,7 +2387,9 @@ class BedrockGenerator {
     static async generateItemPackage(item, options = {}) {
         const namespace = options.namespace || 'custom';
         const cleanId = (item.id || 'item').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const pkg = await this.generateMultiAddonPackage([], Object.assign({}, options, {
+        const pkg = await this.generateMultiAddonPackage([], Object.assign({
+            recipes: item.recipes || []
+        }, options, {
             items: [item],
             packName: options.packName || `${namespace.toUpperCase()} ${item.displayName || cleanId}`
         }));
@@ -2005,7 +2406,10 @@ class BedrockGenerator {
      */
     static async generateMultiItemPackage(items = [], options = {}) {
         const namespace = options.namespace || 'custom';
-        const pkg = await this.generateMultiAddonPackage([], Object.assign({}, options, {
+        const allItemRecipes = options.recipes || items.flatMap(i => i.recipes || []);
+        const pkg = await this.generateMultiAddonPackage([], Object.assign({
+            recipes: allItemRecipes
+        }, options, {
             items,
             packName: options.packName || `${namespace.toUpperCase()} Items Addon`
         }));
@@ -2013,6 +2417,29 @@ class BedrockGenerator {
             mcaddon: `${namespace}_items_addon.mcaddon`,
             rp: `${namespace}_items_RP.mcpack`,
             bp: `${namespace}_items_BP.mcpack`
+        };
+        return pkg;
+    }
+
+    /**
+     * High-level helper to generate a complete Bedrock Addon package (.mcaddon) from a parsed mod.
+     */
+    static async generateAddon(mod, options = {}) {
+        const namespace = (options.namespace || mod.modId || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const pkg = await this.generateMultiAddonPackage(mod.entities || [], Object.assign({
+            namespace,
+            packName: options.packName || `${mod.displayName || namespace} Addon`,
+            description: options.description || mod.description || 'Converted with Java to Bedrock Mod Engine',
+            items: mod.items || [],
+            blocks: mod.blocks || [],
+            recipes: mod.recipes || [],
+            entityLootTables: mod.entityLootTables || [],
+            blockLootTables: mod.blockLootTables || []
+        }, options));
+        pkg.filenames = {
+            mcaddon: `${namespace}_addon.mcaddon`,
+            rp: `${namespace}_RP.mcpack`,
+            bp: `${namespace}_BP.mcpack`
         };
         return pkg;
     }

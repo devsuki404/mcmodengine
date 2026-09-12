@@ -319,6 +319,121 @@
                         <input type="number" id="inputAttackDmg" class="form-input" value="5" min="1" max="100">
                     </div>
 
+                    <!-- Block Behavior Options (shown when block is selected) -->
+                    <div id="blockBehaviorSection" style="display: none;">
+                        <div class="sidebar-section-title">Block Properties & Behavior</div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                            <div class="form-group">
+                                <label class="form-label">Hardness (s)</label>
+                                <input type="number" id="inputBlockHardness" class="form-input" value="1.5" step="0.1" min="0" max="100">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Resistance</label>
+                                <input type="number" id="inputBlockResistance" class="form-input" value="6.0" step="0.5" min="0" max="2000">
+                            </div>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                            <div class="form-group">
+                                <label class="form-label">Light (0-15)</label>
+                                <input type="number" id="inputBlockLight" class="form-input" value="0" min="0" max="15">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Sound Type</label>
+                                <select id="selectBlockSound" class="form-input">
+                                    <option value="stone">Stone</option>
+                                    <option value="wood">Wood</option>
+                                    <option value="metal">Metal</option>
+                                    <option value="glass">Glass</option>
+                                    <option value="gravel">Gravel / Dirt</option>
+                                    <option value="grass">Grass / Leaves</option>
+                                    <option value="sand">Sand</option>
+                                    <option value="cloth">Wool / Cloth</option>
+                                    <option value="snow">Snow</option>
+                                    <option value="bone_block">Bone Block</option>
+                                    <option value="coral">Coral</option>
+                                    <option value="copper">Copper</option>
+                                    <option value="deepslate">Deepslate</option>
+                                    <option value="lantern">Lantern</option>
+                                    <option value="amethyst">Amethyst</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                            <div class="form-group">
+                                <label class="form-label">Render Method</label>
+                                <select id="selectBlockRenderMethod" class="form-input">
+                                    <option value="opaque">Opaque</option>
+                                    <option value="alpha_test">Alpha Test (Cutout)</option>
+                                    <option value="blend">Blend (Translucent)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Collision</label>
+                                <select id="selectBlockCollision" class="form-input">
+                                    <option value="true">Solid Collision</option>
+                                    <option value="false">No Collision</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Item Behavior Options (shown when item is selected) -->
+                    <div id="itemBehaviorSection" style="display: none;">
+                        <div class="sidebar-section-title">Item Properties & Behavior</div>
+                        <div class="form-group">
+                            <label class="form-label">Item Type & Classification</label>
+                            <div style="font-size: 11px; color: var(--text-secondary); background: var(--bg-subtle); padding: 6px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;" id="itemTypeInfo">
+                                <span>Standard Item</span>
+                            </div>
+                        </div>
+                        <div id="itemCombatStatsRow" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
+                            <div class="form-group">
+                                <label class="form-label" id="labelItemStat1">Damage / Prot</label>
+                                <input type="number" id="inputItemCombatStat" class="form-input" value="6" min="0" max="100">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Durability</label>
+                                <input type="number" id="inputItemDurability" class="form-input" value="250" min="0" max="10000">
+                            </div>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                            <div class="form-group">
+                                <label class="form-label">Max Stack</label>
+                                <input type="number" id="inputItemStack" class="form-input" value="64" min="1" max="64">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Hand Equipped</label>
+                                <select id="selectItemHandEquipped" class="form-input">
+                                    <option value="true">Yes (3D Hand)</option>
+                                    <option value="false">No (Normal)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group" style="margin-top: 8px;">
+                            <label class="form-label">3D Attachment</label>
+                            <div style="font-size: 11px; color: var(--text-secondary); background: var(--bg-subtle); padding: 6px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);" id="item3DInfo">
+                                Attachable Handheld Model &bull; Player Context
+                            </div>
+                        </div>
+                        <!-- Recipe Crafting Preview -->
+                        <div id="itemRecipePreviewContainer" style="display: none; margin-top: 10px;">
+                            <div class="sidebar-section-title" style="display: flex; justify-content: space-between; align-items: center;">
+                                <span>Crafting / Smelting Recipe</span>
+                                <span class="badge badge-loader" id="recipeTypeBadge" style="font-size: 9px;">Recipe</span>
+                            </div>
+                            <div id="itemRecipeGrid" style="margin-top: 6px;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Entity Loot Drops (shown when mob with loot table is selected) -->
+                    <div id="entityLootSection" style="margin-top: 10px; display: none;">
+                        <div class="sidebar-section-title" style="display: flex; justify-content: space-between; align-items: center;">
+                            <span>Mob Loot Drops</span>
+                            <span class="badge badge-count" id="badgeLootCount" style="font-size: 10px;">0 Drops</span>
+                        </div>
+                        <div id="entityLootList" style="font-size: 11px; max-height: 120px; overflow-y: auto; background: var(--bg-subtle); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 6px; margin-bottom: 8px; font-family: var(--font-mono);"></div>
+                    </div>
+
                     <div id="aiBehaviorSection" style="margin-top: 10px; display: none;">
                         <div class="sidebar-section-title" style="display: flex; justify-content: space-between; align-items: center;">
                             <span>Analyzed AI Goals</span>

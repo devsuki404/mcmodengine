@@ -25,13 +25,23 @@ class ModParser {
         let currentMod = null;
 
         const lines = tomlStr.split(/\r?\n/);
-        for (let line of lines) {
-            line = line.trim();
+        for (let rawLine of lines) {
+            let line = rawLine.trim();
             if (!line || line.startsWith('#')) continue;
 
-            const sectionMatch = line.match(/^\[\[(.*?)\]\]$/);
+            // Strip trailing inline comments if not inside quotes
+            const commentIdx = line.indexOf('#');
+            if (commentIdx > 0) {
+                const pre = line.substring(0, commentIdx);
+                const quoteCount = (pre.match(/"/g) || []).length + (pre.match(/'/g) || []).length;
+                if (quoteCount % 2 === 0) {
+                    line = pre.trim();
+                }
+            }
+
+            const sectionMatch = line.match(/^\[\[(.*?)\]\]/);
             if (sectionMatch) {
-                currentSection = sectionMatch[1];
+                currentSection = sectionMatch[1].trim();
                 if (currentSection === 'mods') {
                     currentMod = {};
                     result.mods.push(currentMod);
@@ -45,6 +55,8 @@ class ModParser {
             if (kvMatch && currentMod) {
                 const key = kvMatch[1].trim();
                 let val = kvMatch[2].trim();
+                // Strip multiline string markers (''' or """)
+                val = val.replace(/^('{3}|"{3})/, '').replace(/('{3}|"{3})$/, '');
                 if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
                     val = val.slice(1, -1);
                 }
@@ -128,9 +140,13 @@ class ModParser {
                 const m0 = parsed.mods[0];
                 if (m0.modId) modInfo.modId = m0.modId;
                 if (m0.displayName) modInfo.displayName = m0.displayName;
-                if (m0.version) modInfo.version = m0.version;
+                if (m0.version && !m0.version.includes('${')) modInfo.version = m0.version;
                 if (m0.description) modInfo.description = m0.description;
                 if (m0.authors) modInfo.authors = m0.authors;
+            }
+            if (!modInfo.version || modInfo.version.includes('${')) {
+                const fnMatch = (fileOrBlob.name || '').match(/[-_]([0-9]+(?:\.[0-9]+)+(?:[-_][a-zA-Z0-9_.]+)?)\.jar$/i);
+                if (fnMatch) modInfo.version = fnMatch[1];
             }
         } else if (metaFabric) {
             modInfo.loader = 'Fabric';
@@ -268,8 +284,8 @@ class ModParser {
             // Track raw file tree
             modInfo.rawFiles.push({ path, size: entry._data ? entry._data.uncompressedSize : 0 });
 
-            // Entity Textures (supports Forge, NeoForge, Fabric, Quilt, and GeckoLib paths)
-            if (/assets\/[^/]+\/textures\/(?:models?\/)?entit(?:y|ies)\/.*\.png$/i.test(lower)) {
+            // Entity Textures (supports Forge, NeoForge, Fabric, Quilt, GeckoLib, and custom models/*/ paths)
+            if (/assets\/[^/]+\/textures\/(?:models?\/(?!armor\/|gui\/|block|item)|entit(?:y|ies)\/|mobs?\/).*\.png$/i.test(lower)) {
                 const blob = await entry.async('blob');
                 const arrayBuffer = await entry.async('arraybuffer');
                 const url = URL.createObjectURL(blob);
@@ -288,8 +304,10 @@ class ModParser {
                 const baseKey = basename.toLowerCase().replace(/\.png$/i, '');
                 textureMap[baseKey] = texObj;
                 textureMap[basename.toLowerCase()] = texObj;
-                if (parentFolder && !/entit(?:y|ies)/i.test(parentFolder)) {
-                    textureMap[`${parentFolder}_${baseKey}`] = texObj;
+                if (parentFolder && !/^(?:entit(?:y|ies)|models?|textures)$/i.test(parentFolder)) {
+                    const cleanParent = parentFolder.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                    textureMap[cleanParent] = texObj;
+                    textureMap[`${cleanParent}_${baseKey}`] = texObj;
                 }
             }
             // Block Textures
@@ -318,8 +336,8 @@ class ModParser {
                     blob
                 });
             }
-            // Standalone Textures (e.g. icon.png, banners, logos, ui)
-            else if (/\.(png|jpg|jpeg)$/i.test(lower)) {
+            // Standalone Textures (armor, gui, etc.)
+            else if (/\.png$/i.test(lower)) {
                 const blob = await entry.async('blob');
                 const arrayBuffer = await entry.async('arraybuffer');
                 const url = URL.createObjectURL(blob);
@@ -344,6 +362,32 @@ class ModParser {
                     }
                 } catch (e) {}
             }
+            // Tabula Model Archives (.tbl)
+            else if (/\.tbl$/i.test(lower) || /assets\/[^/]+\/models\/tabula\/.*\.tbl$/i.test(lower)) {
+                try {
+                    const arrayBuffer = await entry.async('arraybuffer');
+                    if (typeof JSZip !== 'undefined') {
+                        const tblZip = await JSZip.loadAsync(arrayBuffer);
+                        const modelEntry = tblZip.file('model.json') || Object.values(tblZip.files).find(f => f.name && f.name.endsWith('.json'));
+                        if (modelEntry) {
+                            const modelJson = await modelEntry.async('text');
+                            const cleanName = basename.replace(/\.tbl$/i, '').toLowerCase();
+                            const MC = typeof ModelConverter !== 'undefined' ? ModelConverter : null;
+                            if (MC && MC.parseTabula) {
+                                const geo = MC.parseTabula(modelJson, cleanName);
+                                if (geo && geo.bones && geo.bones.length > 0) {
+                                    modInfo.geoModels.push({
+                                        path,
+                                        name: `${cleanName}.geo.json`,
+                                        content: JSON.stringify(geo),
+                                        geometry: geo
+                                    });
+                                }
+                            }
+                        }
+                    }
+                } catch (e) {}
+            }
             // GeckoLib / Bedrock Animation JSON
             else if (/assets\/[^/]+\/animations?\/.*\.json$/i.test(lower) || /\.animation\.json$/i.test(lower) || (/\.json$/i.test(lower) && lower.includes('anim'))) {
                 const text = await entry.async('text');
@@ -361,6 +405,10 @@ class ModParser {
                 if (text.includes('goalSelector') || text.includes('targetSelector') || text.includes('registerGoals') || text.includes('initGoals') || lower.includes('entity') || text.includes('extends Goal') || text.includes('implements Goal')) {
                     modInfo.entityBehaviorSources.push({ path, name: basename, content: text });
                 }
+                if (lower.includes('block') || text.includes('FabricBlockSettings') || text.includes('BlockBehaviour.Properties') || text.includes('Block.Properties') || text.includes('extends Block')) {
+                    modInfo.blockJavaSources = modInfo.blockJavaSources || [];
+                    modInfo.blockJavaSources.push({ path, name: basename, content: text });
+                }
             }
             // Java class models (*.class) & entity/item/block behavior classes
             else if (/\.class$/i.test(lower)) {
@@ -371,6 +419,10 @@ class ModParser {
                     }
                     if (lower.includes('block')) {
                         modInfo.blockClasses.push({ path, name: basename, data });
+                    }
+                    if (lower.includes('render') && (lower.includes('block') || lower.includes('tile'))) {
+                        modInfo.blockRenderers = modInfo.blockRenderers || [];
+                        modInfo.blockRenderers.push({ path, name: basename, data });
                     }
                     if (lower.includes('model') || lower.includes('entity') || lower.includes('render') || lower.includes('mob') || lower.includes('goal')) {
                         const isNonBehavior = /[\/\\](?:animations?|render(?:ers?|ing)?|client|mixin|items?|models?)[\/\\]/i.test(lower);
@@ -756,20 +808,62 @@ class ModParser {
         // Pass 4: Translation keys entity.<modid>.<name>
         for (const [k, v] of Object.entries(modInfo.translations)) {
             if (k.startsWith(`entity.${modInfo.modId}.`)) {
-                const cleanId = k.replace(`entity.${modInfo.modId}.`, '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                const subKey = k.replace(`entity.${modInfo.modId}.`, '').toLowerCase();
+                // Ignore sub-variant translation keys like entity.iceandfire.hippogryph.black
+                if (subKey.includes('.')) continue;
+                const cleanId = subKey.replace(/[^a-z0-9_]/g, '_');
                 if (!entityRegistry[cleanId]) {
-                    const procTex = this.generateProceduralTexture('eldritch', cleanId, cleanId);
+                    const cleanNorm = cleanId.replace(/[^a-z0-9]/g, '');
+
+                    // 1. Look for matching texture
+                    const matchedTex = textureMap[cleanId] ||
+                                       textureMap[cleanNorm] ||
+                                       textureMap[cleanId.replace(/_dragon$/, 'dragon')] ||
+                                       (modInfo.entityTextures || []).find(t => {
+                                           const tn = (t.name || '').toLowerCase();
+                                           const tp = (t.parentFolder || '').toLowerCase();
+                                           return tn.includes(cleanId) || tn.includes(cleanNorm) || tp === cleanId || tp === cleanNorm;
+                                       });
+
+                    // 2. Look for matching Geo model (GeckoLib or Tabula)
+                    let matchedGeo = null;
+                    for (const gm of modInfo.geoModels || []) {
+                        const gn = gm.name.toLowerCase();
+                        if (gn.includes(cleanId) || gn.includes(cleanNorm)) {
+                            try {
+                                matchedGeo = ModelConverter.parseBedrockOrGecko(gm.content);
+                                if (matchedGeo) break;
+                            } catch (e) {}
+                        }
+                    }
+
+                    // 3. Look for matching Class model
+                    let matchedClass = null;
+                    if (!matchedGeo) {
+                        for (const cm of modInfo.classModels || []) {
+                            const cn = cm.className.toLowerCase().replace(/model$/i, '').replace(/[^a-z0-9]/g, '');
+                            if (cn === cleanNorm || cn.includes(cleanNorm) || cleanNorm.includes(cn)) {
+                                matchedClass = cm.geometry;
+                                if (matchedClass) break;
+                            }
+                        }
+                    }
+
+                    const finalGeo = matchedGeo || matchedClass || this.createModelForMob(cleanId, cleanId);
+                    const procTex = !matchedTex ? this.generateProceduralTexture('eldritch', cleanId, cleanId) : null;
+
                     entityRegistry[cleanId] = {
                         id: cleanId,
                         name: v || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
                         modid: modInfo.modId || 'convertedmod',
                         vanillaMob: cleanId,
                         archetype: (typeof BedrockGenerator !== 'undefined') ? BedrockGenerator.detectMobArchetype(cleanId, v) : 'passive',
-                        geometry: this.createModelForMob(cleanId, cleanId),
-                        modelSource: 'Localization Definition',
+                        geometry: finalGeo,
+                        modelSource: matchedGeo ? 'Tabula / Geo Model' : (matchedClass ? 'Java Class Model' : 'Procedural Base Model'),
                         hasModel: true,
-                        textureUrl: procTex.url,
-                        textureData: procTex.data,
+                        textureUrl: matchedTex ? matchedTex.url : (procTex ? procTex.url : null),
+                        textureData: matchedTex ? matchedTex.data : (procTex ? procTex.data : null),
+                        texturePath: matchedTex ? matchedTex.path : `textures/entity/${cleanId}.png`,
                         hasAnimation: true
                     };
                 }
@@ -877,13 +971,13 @@ class ModParser {
                     for (const cls of modInfo.entityBehaviorClasses) {
                         const cName = cls.name.toLowerCase().replace(/\.class$/i, '');
                         const cClean = cName.replace(/[^a-z0-9]/g, '');
-                        const cStrip = cClean.replace(/entity$/i, '');
-                        const isExactEntityCls = cClean === `${idAlpha}entity` || cClean === idAlpha;
+                        const cStrip = cClean.replace(/^entity/i, '').replace(/entity$/i, '');
+                        const isExactEntityCls = cClean === `entity${idAlpha}` || cClean === `${idAlpha}entity` || cClean === idAlpha || cStrip === idAlpha;
 
                         const matches = isExactEntityCls || cClean.includes(idAlpha) || idAlpha.includes(cClean) ||
-                            idAlpha.startsWith(cStrip) || (cStrip.length >= 4 && idAlpha.includes(cStrip)) ||
-                            (targetAlpha && (cClean.includes(targetAlpha) || targetAlpha.includes(cClean) || targetAlpha.startsWith(cStrip))) ||
-                            (entName && (cClean.includes(entName) || entName.includes(cClean) || entName.startsWith(cStrip)));
+                            cStrip === idAlpha || (cStrip.length >= 4 && (idAlpha.includes(cStrip) || cStrip.includes(idAlpha))) ||
+                            (targetAlpha && (cClean.includes(targetAlpha) || targetAlpha.includes(cClean) || cStrip === targetAlpha)) ||
+                            (entName && (cClean.includes(entName) || entName.includes(cClean) || cStrip === entName));
 
                         if (matches) {
                             try {
@@ -1061,16 +1155,87 @@ class ModParser {
 
         modInfo.entities = Object.values(entityRegistry);
 
-        // Pass 6: Extract and convert all Forge, Fabric, and NeoForge Items
-        onProgress({ phase: 'items', message: 'Analyzing & converting mod items and food properties...' });
-        modInfo.items = this.parseItems(modInfo, zip);
+        // Pass 5.5: Match & Attach Entity Loot Tables & Drops
+        for (const ent of modInfo.entities) {
+            const entId = (ent.id || '').toLowerCase();
+            const cleanNoMod = entId.replace(new RegExp(`^${modInfo.modId}_`), '');
+            const matchedLoot = (modInfo.entityLootTables || []).find(lt => {
+                const ltName = lt.name.toLowerCase();
+                const ltPath = lt.path ? lt.path.toLowerCase() : '';
+                return ltName === entId || ltName === cleanNoMod ||
+                       ltPath.endsWith(`/${entId}.json`) ||
+                       ltPath.endsWith(`/${cleanNoMod}.json`) ||
+                       ltPath.endsWith(`/${entId}_female.json`) ||
+                       ltPath.endsWith(`/${cleanNoMod}_female.json`) ||
+                       (entId.includes('dragon') && ltPath.includes(cleanNoMod));
+            });
 
-        // Pass 7: Extract and convert all custom Blocks (generic, modular)
-        onProgress({ phase: 'blocks', message: 'Analyzing & converting mod blocks...' });
+            if (matchedLoot) {
+                ent.lootTable = matchedLoot.json;
+                ent.lootTableId = matchedLoot.name;
+                ent.lootTablePath = matchedLoot.path;
+                ent.lootDrops = ModParser.summarizeLootDrops(matchedLoot.json, modInfo.modId);
+            }
+        }
+
+        // Pass 6: Extract and convert all custom Blocks (3D models, behaviors, materials)
+        onProgress({ phase: 'blocks', message: 'Analyzing & converting mod blocks and 3D models...' });
         modInfo.blocks = this.parseBlocks(modInfo, zip);
+
+        // Pass 7: Extract and convert all Forge, Fabric, and NeoForge Items (including 3D items and block items)
+        onProgress({ phase: 'items', message: 'Analyzing & converting mod items, 3D items, and food properties...' });
+        modInfo.items = this.parseItems(modInfo, zip);
 
         onProgress({ phase: 'complete', message: `Found ${modInfo.entities.length} entities, ${modInfo.items.length} items, ${modInfo.blocks.length} blocks, and ${modInfo.entityTextures.length} textures!` });
         return modInfo;
+    }
+
+    /**
+     * Extracts a concise, human-readable summary of drops from a Java or Bedrock loot table JSON.
+     */
+    static summarizeLootDrops(lootJson, modId) {
+        const drops = [];
+        if (!lootJson || !Array.isArray(lootJson.pools)) return drops;
+
+        for (const pool of lootJson.pools) {
+            let conditionText = '';
+            if (Array.isArray(pool.conditions)) {
+                for (const cond of pool.conditions) {
+                    const c = (cond.condition || '').replace(/^minecraft:/, '');
+                    if (c === 'killed_by_player') {
+                        conditionText = 'Player Kill Only';
+                    } else if (c === 'random_chance') {
+                        conditionText = `${Math.round((cond.chance || 0) * 100)}% Chance`;
+                    } else if (c === 'random_chance_with_looting') {
+                        conditionText = `${Math.round((cond.chance || 0) * 100)}% (+${Math.round((cond.looting_multiplier || 0) * 100)}% Looting)`;
+                    }
+                }
+            }
+
+            if (Array.isArray(pool.entries)) {
+                for (const entry of pool.entries) {
+                    const rawName = entry.name || entry.item || 'Unknown Item';
+                    let min = 1, max = 1;
+                    if (Array.isArray(entry.functions)) {
+                        for (const fn of entry.functions) {
+                            const fnType = (fn.function || '').replace(/^minecraft:/, '');
+                            if (fnType === 'set_count') {
+                                if (typeof fn.count === 'number') { min = fn.count; max = fn.count; }
+                                else if (fn.count && typeof fn.count.min === 'number') { min = fn.count.min; max = fn.count.max; }
+                            }
+                        }
+                    }
+                    const cleanName = rawName.split(':').pop().replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+                    drops.push({
+                        item: rawName,
+                        cleanName,
+                        count: min === max ? `${min}` : `${min}-${max}`,
+                        condition: conditionText || 'Normal Drop'
+                    });
+                }
+            }
+        }
+        return drops;
     }
 
     /**
@@ -2621,6 +2786,22 @@ class ModParser {
             } catch (e) {}
         }
 
+        // Pre-index recipes by result item
+        const recipesByResult = {};
+        for (const rec of modInfo.recipes || []) {
+            if (!rec.json) continue;
+            let resultItem = null;
+            if (rec.json.result) {
+                if (typeof rec.json.result === 'string') resultItem = rec.json.result;
+                else if (rec.json.result.item) resultItem = rec.json.result.item;
+            }
+            if (resultItem) {
+                const cleanResult = resultItem.split(':').pop().toLowerCase();
+                if (!recipesByResult[cleanResult]) recipesByResult[cleanResult] = [];
+                recipesByResult[cleanResult].push(rec);
+            }
+        }
+
         // Pre-build egg color lookup from parsed entities
         const entityEggColors = {};
         for (const ent of modInfo.entities || []) {
@@ -2707,6 +2888,20 @@ class ModParser {
                 if (parentModel && parentModel.json && Array.isArray(parentModel.json.elements) && parentModel.json.elements.length > 0) {
                     is3D = true;
                     geometry = ModelConverter.parseMinecraftJsonModel(parentModel.json, cleanId);
+                } else {
+                    // Check if parent references a converted block model
+                    const blockRef = parentPath.split('/').pop().toLowerCase();
+                    const matchedBlock = (modInfo.blocks || []).find(b => b.id === blockRef || b.id === cleanId || b.name.toLowerCase() === blockRef);
+                    if (matchedBlock && matchedBlock.is3D && matchedBlock.geometry) {
+                        is3D = true;
+                        geometry = matchedBlock.geometry;
+                    } else if (json.parent.startsWith('minecraft:block/') || json.parent.startsWith('minecraft:item/')) {
+                        const tmplGeo = ModelConverter.generateVanillaTemplateModel(json.parent, json.textures || {}, cleanId);
+                        if (tmplGeo) {
+                            is3D = true;
+                            geometry = tmplGeo;
+                        }
+                    }
                 }
             }
 
@@ -2777,10 +2972,11 @@ class ModParser {
                 }
             }
 
-            // 3. Universal Minecraft naming conventions for cooked / raw foods
+            // 3. Universal Minecraft naming conventions for cooked / raw / mod foods
             if (!food) {
                 const isCooked = cleanId.startsWith('cooked_');
                 const isRaw = cleanId.startsWith('raw_');
+                const isFoodWord = /(?:^|_)(flesh|stew|soup|meal|meat|pie|cake|apple|cookie|ambrosia|bread|berry|berries)(?:$|_)/i.test(cleanId);
                 const isOreOrBlock = /(?:^|_)(ore|block|ingot|nugget|dust|gear|plate|chunk|crystal|gem|metal)(?:$|_)/i.test(cleanId);
 
                 if (!isOreOrBlock) {
@@ -2788,6 +2984,14 @@ class ModParser {
                         food = { nutrition: 6, saturation_modifier: 0.8, isMeat: true, canAlwaysEat: false, fast: false };
                     } else if (isRaw) {
                         food = { nutrition: 2, saturation_modifier: 0.3, isMeat: true, canAlwaysEat: false, fast: false };
+                    } else if (isFoodWord) {
+                        food = {
+                            nutrition: /flesh|meat/i.test(cleanId) ? 4 : 6,
+                            saturation_modifier: 0.6,
+                            isMeat: /flesh|meat/i.test(cleanId),
+                            canAlwaysEat: /ambrosia|meal|stew/i.test(cleanId),
+                            fast: false
+                        };
                     }
                 }
             }
@@ -2808,17 +3012,140 @@ class ModParser {
                             cleanId.endsWith('_flask') || cleanId.endsWith('_bottle') || cleanId.endsWith('_drink');
             const isCarpet = /(?:^|_)(carpet)(?:$|_)/i.test(cleanId) || cleanId.endsWith('_carpet');
 
-            // Category determination
+            // Fine-grained Item Type & Category classification
+            let itemType = 'item';
             let category = 'Item';
-            if (isSpawnEgg) category = 'Spawn Egg';
-            else if (food) category = 'Food';
-            else if ((stats.damage && !isNonWeapon) || isWeaponName) category = 'Weapon';
-            else if (isToolName) category = 'Tool';
-            else if (stats.armor || /helmet|chestplate|leggings|boots|armor/i.test(cleanId) || isCarpet) category = 'Armor';
-            else if (isEgg) category = 'Egg';
-            else if (isBucket) category = 'Bucket';
-            else if (isDrink) category = 'Drink';
-            else if (is3D) category = '3D Item';
+            let wearableSlot = null;
+
+            if (isSpawnEgg) {
+                itemType = 'spawn_egg';
+                category = 'Spawn Egg';
+            } else if (food) {
+                itemType = 'food';
+                category = 'Food';
+            } else if (isDrink) {
+                itemType = 'drink';
+                category = 'Drink';
+            } else if (cleanId.includes('shield')) {
+                itemType = 'shield';
+                wearableSlot = 'slot.weapon.offhand';
+                category = 'Armor';
+            } else if (cleanId.includes('crossbow')) {
+                itemType = 'crossbow';
+                category = 'Weapon';
+            } else if (cleanId.includes('bow') && !cleanId.includes('bowl')) {
+                itemType = 'bow';
+                category = 'Weapon';
+            } else if (/(?:^|_)(sword|blade|katana|mace|halberd|warhammer|scythe|club)(?:$|_)/i.test(cleanId) || (stats.damage && !isNonWeapon)) {
+                itemType = 'sword';
+                category = 'Weapon';
+            } else if (/(?:^|_)(spear|trident|pike|lance)(?:$|_)/i.test(cleanId)) {
+                itemType = 'trident';
+                category = 'Weapon';
+            } else if (/(?:^|_)(dagger|knife)(?:$|_)/i.test(cleanId)) {
+                itemType = 'dagger';
+                category = 'Weapon';
+            } else if (cleanId.includes('pickaxe')) {
+                itemType = 'pickaxe';
+                category = 'Tool';
+            } else if (cleanId.includes('axe') && !cleanId.includes('pickaxe')) {
+                itemType = 'axe';
+                category = 'Tool';
+            } else if (cleanId.includes('shovel') || cleanId.includes('spade')) {
+                itemType = 'shovel';
+                category = 'Tool';
+            } else if (cleanId.includes('hoe') || cleanId.includes('mattock') || cleanId.includes('sickle')) {
+                itemType = 'hoe';
+                category = 'Tool';
+            } else if (cleanId.includes('shears')) {
+                itemType = 'shears';
+                category = 'Tool';
+            } else if (cleanId.includes('fishing_rod')) {
+                itemType = 'fishing_rod';
+                category = 'Tool';
+            } else if (/helmet|hood|cap|mask|crown|coif/i.test(cleanId) || (stats.armor && stats.armor.slot === 'slot.armor.head')) {
+                itemType = 'helmet';
+                wearableSlot = 'slot.armor.head';
+                category = 'Armor';
+            } else if (/chestplate|tunic|robe|hauberk|cuirass|jacket|vest/i.test(cleanId) || (stats.armor && stats.armor.slot === 'slot.armor.chest') || isCarpet) {
+                itemType = 'chestplate';
+                wearableSlot = 'slot.armor.chest';
+                category = 'Armor';
+            } else if (/leggings|pants|greaves|trousers/i.test(cleanId) || (stats.armor && stats.armor.slot === 'slot.armor.legs')) {
+                itemType = 'leggings';
+                wearableSlot = 'slot.armor.legs';
+                category = 'Armor';
+            } else if (/boots|shoes|sabaton/i.test(cleanId) || (stats.armor && stats.armor.slot === 'slot.armor.feet')) {
+                itemType = 'boots';
+                wearableSlot = 'slot.armor.feet';
+                category = 'Armor';
+            } else if (/(?:^|_)(arrow|bolt)(?:$|_)/i.test(cleanId)) {
+                itemType = 'arrow';
+                category = 'Item';
+            } else if (isEgg || /(?:^|_)(snowball|pearl|bomb)(?:$|_)/i.test(cleanId)) {
+                itemType = 'throwable';
+                category = 'Item';
+            } else if (isBucket) {
+                itemType = 'bucket';
+                category = 'Item';
+            } else if (is3D) {
+                itemType = '3d_item';
+                category = '3D Item';
+            }
+
+            // Material-tiered durability and stats heuristics if not explicitly extracted
+            let durability = stats.durability;
+            let damage = stats.damage;
+            let protection = stats.armor ? stats.armor.protection : null;
+
+            const isDragonsteel = /dragonsteel/i.test(cleanId);
+            const isDragonbone = /dragonbone|dragon_bone/i.test(cleanId);
+            const isTideOrSeaSerpent = /sea_serpent|tide/i.test(cleanId);
+            const isMyrmex = /myrmex/i.test(cleanId);
+            const isSilverOrCopper = /silver|copper/i.test(cleanId);
+            const isGhost = /ghost/i.test(cleanId);
+            const isDread = /dread/i.test(cleanId);
+
+            if (!durability) {
+                if (isDragonsteel) durability = 3000;
+                else if (isDragonbone) durability = 1650;
+                else if (isTideOrSeaSerpent) durability = 1200;
+                else if (isDread) durability = 1500;
+                else if (isGhost) durability = 1000;
+                else if (isMyrmex) durability = 800;
+                else if (isSilverOrCopper) durability = 350;
+                else if (category === 'Weapon' || category === 'Tool') durability = 250;
+                else if (category === 'Armor') durability = itemType === 'chestplate' ? 320 : itemType === 'leggings' ? 280 : 200;
+            }
+
+            if (category === 'Weapon') {
+                if (!damage) {
+                    if (isDragonsteel) damage = 12;
+                    else if (isDragonbone) damage = 8;
+                    else if (isGhost) damage = 9;
+                    else if (isDread) damage = 7.5;
+                    else if (isTideOrSeaSerpent) damage = 7;
+                    else if (isMyrmex) damage = 6.5;
+                    else if (isSilverOrCopper) damage = 5.5;
+                    else damage = itemType === 'sword' ? 6 : itemType === 'dagger' ? 4 : 5;
+                }
+            } else if (category === 'Tool') {
+                if (!damage) {
+                    damage = itemType === 'axe' ? 7 : itemType === 'pickaxe' ? 4 : itemType === 'shovel' ? 3 : 2;
+                }
+            }
+
+            if (category === 'Armor') {
+                if (!protection) {
+                    if (isDragonsteel) protection = itemType === 'chestplate' ? 9 : itemType === 'leggings' ? 7 : itemType === 'helmet' ? 4 : 4;
+                    else if (isDragonbone || isTideOrSeaSerpent || isDread) protection = itemType === 'chestplate' ? 7 : itemType === 'leggings' ? 6 : itemType === 'helmet' ? 3 : 3;
+                    else if (isSilverOrCopper) protection = itemType === 'chestplate' ? 5 : itemType === 'leggings' ? 4 : itemType === 'helmet' ? 2 : 2;
+                    else protection = itemType === 'chestplate' ? 6 : itemType === 'leggings' ? 5 : itemType === 'helmet' ? 3 : 2;
+                }
+            }
+
+            const hasFoil = /(?:dragonsteel|magic|enchanted|fire_sword|ice_sword|lightning_sword|gorgon_head|dragon_heart|troll_weapon|amphithere_macuahuitl|ghost_sword)/i.test(cleanId);
+            const itemRecipes = recipesByResult[cleanId] || [];
 
             const itemObj = {
                 id: cleanId,
@@ -2831,13 +3158,22 @@ class ModParser {
                 textureData: matchedTex ? matchedTex.data : null,
                 textureName: matchedTex ? matchedTex.name.replace(/\.png$/i, '') : cleanId,
                 category: category,
+                itemType: itemType,
+                wearableSlot: wearableSlot,
+                foil: hasFoil,
+                recipes: itemRecipes,
+                hasRecipe: itemRecipes.length > 0,
                 isFood: !!food,
                 food: food,
-                tool: ((stats.damage && !isNonWeapon) || isWeaponName || isToolName) ? {
-                    damage: stats.damage || (isWeaponName ? 6 : cleanId.includes('axe') ? 7 : 3),
-                    durability: stats.durability || 250
+                tool: (category === 'Weapon' || category === 'Tool') ? {
+                    damage: damage || 4,
+                    durability: durability || 250
                 } : null,
-                armor: stats.armor ? stats.armor : (isCarpet ? { slot: 'slot.armor.chest', protection: 1 } : null),
+                armor: (category === 'Armor') ? {
+                    slot: wearableSlot || 'slot.armor.chest',
+                    protection: protection || 3,
+                    durability: durability || 250
+                } : null,
                 maxStackSize: stats.maxStackSize || (
                     isBucket || category === 'Tool' || category === 'Weapon' || (category === 'Armor' && !isCarpet) || isDrink ? 1 :
                     isEgg || isSpawnEgg ? 16 : 64
@@ -2867,6 +3203,7 @@ class ModParser {
                     const matchedTex = findItemTexture(cleanId, cleanId);
                     const langKey = `block.${modInfo.modId}.${cleanId}`;
                     const displayName = modInfo.translations[langKey] || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+                    const itemRecipes = recipesByResult[cleanId] || [];
 
                     const blockItem = {
                         id: cleanId,
@@ -2879,6 +3216,11 @@ class ModParser {
                         textureData: matchedTex ? matchedTex.data : null,
                         textureName: matchedTex ? matchedTex.name.replace(/\.png$/i, '') : cleanId,
                         category: '3D Block Item',
+                        itemType: 'block_item',
+                        wearableSlot: null,
+                        foil: false,
+                        recipes: itemRecipes,
+                        hasRecipe: itemRecipes.length > 0,
                         isFood: false,
                         food: null,
                         tool: null,
@@ -2896,34 +3238,327 @@ class ModParser {
     }
 
     /**
+     * Parses block behaviors (hardness, resistance, light emission, sound, transparency, collision)
+     * from Forge, NeoForge, and Fabric compiled class bytecode and Java source code.
+     */
+    static parseBlockBehaviors(modInfo) {
+        const behaviors = {};
+
+        const vanillaCatalog = {
+            bone_block: { hardness: 2.0, resistance: 2.0, soundType: 'bone_block' },
+            bone: { hardness: 2.0, resistance: 2.0, soundType: 'bone_block' },
+            stone: { hardness: 1.5, resistance: 6.0, soundType: 'stone' },
+            cobblestone: { hardness: 2.0, resistance: 6.0, soundType: 'stone' },
+            mossy_cobblestone: { hardness: 2.0, resistance: 6.0, soundType: 'stone' },
+            deepslate: { hardness: 3.0, resistance: 6.0, soundType: 'deepslate' },
+            oak_planks: { hardness: 2.0, resistance: 3.0, soundType: 'wood' },
+            wood: { hardness: 2.0, resistance: 3.0, soundType: 'wood' },
+            oak_log: { hardness: 2.0, resistance: 2.0, soundType: 'wood' },
+            log: { hardness: 2.0, resistance: 2.0, soundType: 'wood' },
+            glass: { hardness: 0.3, resistance: 0.3, soundType: 'glass', isTransparent: true },
+            iron_block: { hardness: 5.0, resistance: 6.0, soundType: 'metal' },
+            gold_block: { hardness: 3.0, resistance: 6.0, soundType: 'metal' },
+            diamond_block: { hardness: 5.0, resistance: 6.0, soundType: 'metal' },
+            netherite_block: { hardness: 50.0, resistance: 1200.0, soundType: 'metal' },
+            obsidian: { hardness: 50.0, resistance: 1200.0, soundType: 'stone' },
+            dirt: { hardness: 0.5, resistance: 0.5, soundType: 'gravel' },
+            farmland: { hardness: 0.6, resistance: 0.6, soundType: 'gravel' },
+            grass_block: { hardness: 0.6, resistance: 0.6, soundType: 'grass' },
+            sand: { hardness: 0.5, resistance: 0.5, soundType: 'sand' },
+            gravel: { hardness: 0.6, resistance: 0.6, soundType: 'gravel' },
+            wool: { hardness: 0.8, resistance: 0.8, soundType: 'cloth' },
+            snow_block: { hardness: 0.2, resistance: 0.2, soundType: 'snow' },
+            ice: { hardness: 0.5, resistance: 0.5, soundType: 'glass', friction: 0.98, isTransparent: true },
+            lantern: { hardness: 3.5, resistance: 3.5, soundType: 'lantern', lightEmission: 15, isTransparent: true },
+            torch: { hardness: 0.0, resistance: 0.0, soundType: 'wood', lightEmission: 14, isTransparent: true, noCollision: true },
+            coral_block: { hardness: 1.5, resistance: 6.0, soundType: 'coral' },
+            copper_block: { hardness: 3.0, resistance: 6.0, soundType: 'copper' },
+            amethyst_block: { hardness: 1.5, resistance: 1.5, soundType: 'amethyst' }
+        };
+
+        const mapSoundName = (raw) => {
+            const s = (raw || '').toLowerCase();
+            if (s.includes('bone')) return 'bone_block';
+            if (s.includes('wood') || s.includes('bamboo') || s.includes('cherry')) return 'wood';
+            if (s.includes('stone') || s.includes('cobble') || s.includes('basalt')) return 'stone';
+            if (s.includes('metal') || s.includes('iron') || s.includes('copper') || s.includes('anvil')) return 'metal';
+            if (s.includes('glass')) return 'glass';
+            if (s.includes('sand') || s.includes('soul')) return 'sand';
+            if (s.includes('wool') || s.includes('cloth') || s.includes('carpet')) return 'cloth';
+            if (s.includes('grass') || s.includes('leaf') || s.includes('leaves') || s.includes('moss')) return 'grass';
+            if (s.includes('gravel') || s.includes('dirt') || s.includes('mud')) return 'gravel';
+            if (s.includes('snow') || s.includes('powder')) return 'snow';
+            if (s.includes('coral')) return 'coral';
+            if (s.includes('deepslate')) return 'deepslate';
+            if (s.includes('lantern')) return 'lantern';
+            if (s.includes('amethyst')) return 'amethyst';
+            return null;
+        };
+
+        // 1. Parse compiled .class files
+        const parseCp = (data) => {
+            try {
+                const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
+                if (u8.byteLength < 10) return null;
+                const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+                if (view.getUint32(0) !== 0xCAFEBABE) return null;
+                const cpCount = view.getUint16(8);
+                const cp = new Array(cpCount);
+                const cpTags = new Uint8Array(cpCount);
+                let offset = 10;
+                const dec = new TextDecoder('utf-8');
+
+                for (let i = 1; i < cpCount; i++) {
+                    const tag = view.getUint8(offset++);
+                    cpTags[i] = tag;
+                    if (tag === 1) {
+                        const len = view.getUint16(offset); offset += 2;
+                        cp[i] = dec.decode(new Uint8Array(u8.buffer, u8.byteOffset + offset, len));
+                        offset += len;
+                    } else if (tag === 3) {
+                        cp[i] = view.getInt32(offset); offset += 4;
+                    } else if (tag === 4) {
+                        cp[i] = view.getFloat32(offset); offset += 4;
+                    } else if (tag === 5) {
+                        offset += 8; i++; // long
+                    } else if (tag === 6) {
+                        cp[i] = view.getFloat64(offset); offset += 8; i++; // double
+                    } else if (tag === 7 || tag === 8) {
+                        cp[i] = view.getUint16(offset); offset += 2;
+                    } else if (tag === 9 || tag === 10 || tag === 11 || tag === 12) {
+                        cp[i] = [view.getUint16(offset), view.getUint16(offset + 2)]; offset += 4;
+                    } else if (tag === 15) {
+                        offset += 3;
+                    } else if (tag === 16 || tag === 19 || tag === 20) {
+                        offset += 2;
+                    } else if (tag === 17 || tag === 18) {
+                        offset += 4;
+                    }
+                }
+                return { cp, cpTags, cpCount };
+            } catch (e) {
+                return null;
+            }
+        };
+
+        for (const bc of (modInfo.blockClasses || [])) {
+            const parsed = parseCp(bc.data);
+            if (!parsed) continue;
+            const { cp, cpTags, cpCount } = parsed;
+
+            const strings = [];
+            const floats = [];
+            const doubles = [];
+            const integers = [];
+            let hasNoOcclusion = false;
+            let hasNoCollision = false;
+            let copiedBlock = null;
+            let soundRef = null;
+
+            for (let i = 1; i < cpCount; i++) {
+                if (cpTags[i] === 1 && typeof cp[i] === 'string') {
+                    const s = cp[i];
+                    strings.push(s);
+                    if (s === 'noOcclusion' || s === 'nonOpaque' || s === 'm_60955_') hasNoOcclusion = true;
+                    if (s === 'noCollission' || s === 'noCollision' || s === 'm_60958_') hasNoCollision = true;
+                    if (/SoundType\.([A-Z_]+)/.test(s) || /BlockSoundGroup\.([A-Z_]+)/.test(s)) {
+                        soundRef = s;
+                    }
+                } else if (cpTags[i] === 4 && typeof cp[i] === 'number') {
+                    floats.push(cp[i]);
+                } else if (cpTags[i] === 6 && typeof cp[i] === 'number') {
+                    doubles.push(cp[i]);
+                } else if (cpTags[i] === 3 && typeof cp[i] === 'number') {
+                    if (cp[i] >= 0 && cp[i] <= 15) integers.push(cp[i]);
+                } else if (cpTags[i] === 8 && typeof cp[i] === 'number') {
+                    const str = cp[cp[i]];
+                    if (str && typeof str === 'string') strings.push(str);
+                }
+            }
+
+            // Detect copy(Blocks.XYZ)
+            for (const s of strings) {
+                const lowerS = s.toLowerCase();
+                if (lowerS.includes('bone_block') || s === 'f_50595_') copiedBlock = 'bone_block';
+                else if (lowerS.includes('stone') && !lowerS.includes('sound')) copiedBlock = copiedBlock || 'stone';
+                else if (lowerS.includes('plank') || lowerS.includes('wood')) copiedBlock = copiedBlock || 'oak_planks';
+                else if (lowerS.includes('glass')) copiedBlock = copiedBlock || 'glass';
+                else if (lowerS.includes('lantern')) copiedBlock = copiedBlock || 'lantern';
+                else if (lowerS.includes('torch')) copiedBlock = copiedBlock || 'torch';
+                else if (lowerS.includes('coral')) copiedBlock = copiedBlock || 'coral_block';
+            }
+
+            // Detect SoundType
+            for (const s of strings) {
+                const mapped = mapSoundName(s);
+                if (mapped) { soundRef = mapped; break; }
+            }
+
+            // Detect VoxelShape coordinates: Block.box(minX, minY, minZ, maxX, maxY, maxZ)
+            let voxelBox = null;
+            if (doubles.length >= 6) {
+                const d = doubles;
+                const minX = Math.min(d[0], d[3]), maxX = Math.max(d[0], d[3]);
+                const minY = Math.min(d[1], d[4]), maxY = Math.max(d[1], d[4]);
+                const minZ = Math.min(d[2], d[5]), maxZ = Math.max(d[2], d[5]);
+                if (maxX <= 16 && maxY <= 16 && maxZ <= 16) {
+                    voxelBox = {
+                        origin: [Math.round((minX - 8) * 10) / 10, Math.round(minY * 10) / 10, Math.round((minZ - 8) * 10) / 10],
+                        size: [Math.round((maxX - minX) * 10) / 10, Math.round((maxY - minY) * 10) / 10, Math.round((maxZ - minZ) * 10) / 10]
+                    };
+                }
+            }
+
+            // Identify which block ID this class belongs to
+            const classSimple = bc.name.replace(/\.class$/i, '').toLowerCase();
+            const cleanIdCandidates = [];
+            cleanIdCandidates.push(classSimple.replace(/block$/i, ''));
+            cleanIdCandidates.push(classSimple);
+
+            for (const s of strings) {
+                if (/^[a-z0-9_]{3,30}$/.test(s) && !/^(init|main|class|true|false|this|void|root|head)$/i.test(s)) {
+                    cleanIdCandidates.push(s);
+                }
+            }
+
+            // Calculate hardness & resistance
+            const baseProps = copiedBlock ? (vanillaCatalog[copiedBlock] || {}) : {};
+            let hardness = baseProps.hardness != null ? baseProps.hardness : 1.5;
+            let resistance = baseProps.resistance != null ? baseProps.resistance : 6.0;
+
+            const validFloats = floats.filter(f => f > 0 && f <= 100);
+            if (validFloats.length >= 2) {
+                hardness = Math.round(validFloats[0] * 10) / 10;
+                resistance = Math.round(validFloats[1] * 10) / 10;
+            } else if (validFloats.length === 1) {
+                hardness = Math.round(validFloats[0] * 10) / 10;
+                resistance = Math.round(hardness * 4 * 10) / 10;
+            }
+
+            const lightEmission = integers.length > 0 ? Math.max(...integers.filter(n => n <= 15)) : (baseProps.lightEmission || 0);
+            const isTransparent = hasNoOcclusion || !!baseProps.isTransparent;
+            const soundType = soundRef || baseProps.soundType || 'stone';
+
+            for (const cid of cleanIdCandidates) {
+                if (!behaviors[cid]) {
+                    behaviors[cid] = {
+                        hardness,
+                        resistance,
+                        lightEmission,
+                        isTransparent,
+                        noCollision: hasNoCollision || !!baseProps.noCollision,
+                        soundType,
+                        collisionBox: voxelBox
+                    };
+                }
+            }
+        }
+
+        // 2. Parse Java source files if present
+        for (const src of (modInfo.blockJavaSources || [])) {
+            const text = src.content || '';
+            const regMatches = text.matchAll(/(?:register\s*\(\s*["']([^"']+)["']|new\s+Identifier\s*\(\s*["'][^"']+["']\s*,\s*["']([^"']+)["']\))/g);
+            for (const rm of regMatches) {
+                const bId = (rm[1] || rm[2] || '').toLowerCase().trim();
+                if (!bId) continue;
+
+                let hardness = 1.5, resistance = 6.0, lightEmission = 0, isTransparent = false, noCollision = false, soundType = 'stone';
+
+                const strMatch = text.match(/\.strength\s*\(\s*([\d\.]+)f?(?:\s*,\s*([\d\.]+)f?)?\s*\)/);
+                if (strMatch) {
+                    hardness = parseFloat(strMatch[1]) || 1.5;
+                    resistance = strMatch[2] ? (parseFloat(strMatch[2]) || hardness * 4) : hardness * 4;
+                }
+
+                const lightMatch = text.match(/\.(?:lightLevel|luminance|lightEmission)\s*\([^)]*?(\d+)\s*\)/);
+                if (lightMatch) {
+                    lightEmission = parseInt(lightMatch[1]) || 0;
+                }
+
+                if (text.includes('.noOcclusion()') || text.includes('.nonOpaque()')) isTransparent = true;
+                if (text.includes('.noCollision()')) noCollision = true;
+
+                const soundMatch = text.match(/\.(?:sound|sounds)\s*\(\s*(?:SoundType|BlockSoundGroup)\.([A-Z_]+)\s*\)/);
+                if (soundMatch) {
+                    soundType = mapSoundName(soundMatch[1]) || 'stone';
+                }
+
+                const copyMatch = text.match(/\.copy(?:Of)?\s*\(\s*Blocks\.([A-Z_]+)\s*\)/);
+                if (copyMatch) {
+                    const cKey = copyMatch[1].toLowerCase();
+                    const cBase = vanillaCatalog[cKey] || {};
+                    if (cBase.hardness != null) hardness = cBase.hardness;
+                    if (cBase.resistance != null) resistance = cBase.resistance;
+                    if (cBase.soundType) soundType = cBase.soundType;
+                    if (cBase.lightEmission) lightEmission = cBase.lightEmission;
+                    if (cBase.isTransparent) isTransparent = cBase.isTransparent;
+                }
+
+                behaviors[bId] = Object.assign(behaviors[bId] || {}, {
+                    hardness,
+                    resistance,
+                    lightEmission,
+                    isTransparent,
+                    noCollision,
+                    soundType
+                });
+            }
+        }
+
+        return behaviors;
+    }
+
+    /**
      * Parses and converts all custom blocks from any Forge, Fabric, NeoForge, or Quilt mod.
      * Produces a generic block descriptor list consumed by BedrockGenerator.buildBlockBehaviorPack
      * and BedrockGenerator.buildBlockResourcePack.
-     *
-     * Extracted per block:
-     *   - id, displayName
-     *   - geometry (3D class model or JSON model elements, or null for full_block)
-     *   - textures (block texture PNG data)
-     *   - lootTable (items dropped on breaking)
-     *   - recipe (crafting recipe JSON, if any)
-     *   - soundType (stone/wood/sand/glass/cloth/metal/grass/gravel/etc.)
-     *   - hardness (seconds to destroy, float)
-     *   - resistance (explosion resistance, float)
-     *   - lightEmission (0-15)
-     *   - isTransparent (alpha-test render)
      */
     static parseBlocks(modInfo, zip) {
         const blocks = [];
         const blockMap = {};
 
+        // Parse behaviors from class files & Java sources
+        const parsedBehaviors = this.parseBlockBehaviors(modInfo);
+
+        // Process Block Entity Renderers to map block target <-> model class <-> texture path
+        const rendererMap = {};
+        for (const br of (modInfo.blockRenderers || [])) {
+            try {
+                const u8 = br.data instanceof Uint8Array ? br.data : new Uint8Array(br.data);
+                const dec = new TextDecoder('utf-8');
+                const rawStr = dec.decode(u8);
+                const texMatch = rawStr.match(/textures\/(?:block|blocks)\/[a-zA-Z0-9_\-\/]+\.png/i);
+                const modelMatch = rawStr.match(/([a-zA-Z0-9_]+Model)/);
+                const blockMatch = rawStr.match(/([a-zA-Z0-9_]+Block(?:Entity)?)/);
+
+                if (texMatch && (modelMatch || blockMatch)) {
+                    const bKey = (blockMatch ? blockMatch[1] : (modelMatch ? modelMatch[1] : ''))
+                        .replace(/BlockEntity$/i, '')
+                        .replace(/Block$/i, '')
+                        .replace(/Model$/i, '')
+                        .toLowerCase();
+                    rendererMap[bKey] = {
+                        texturePath: texMatch[0],
+                        modelClass: modelMatch ? modelMatch[1] : null
+                    };
+                }
+            } catch (e) {}
+        }
+
         // ---- helpers ----
-        // fuzzy token-sorted texture match: "antlers_large.png" <-> "large_antlers"
         const sortTokens = str => str.toLowerCase().replace(/[^a-z0-9]/g, '_').split('_').filter(Boolean).sort().join('_');
 
         const findBlockTexture = (blockId) => {
             const target = sortTokens(blockId);
             const cleanId = blockId.toLowerCase();
             const cleanNoBlock = cleanId.replace(/_block$/, '');
+
+            // Priority 0: Check rendererMap
+            const rend = rendererMap[cleanId] || rendererMap[cleanNoBlock];
+            if (rend && rend.texturePath) {
+                const rTex = (modInfo.blockTextures || []).find(t => t.path && t.path.toLowerCase().includes(rend.texturePath.toLowerCase()));
+                if (rTex) return rTex;
+            }
 
             // Priority 1: exact name match in blockTextures
             for (const t of modInfo.blockTextures || []) {
@@ -2952,7 +3587,7 @@ class ModParser {
             return null;
         };
 
-        // 3D class model lookup (same logic as in parseItems)
+        // 3D class model lookup
         const find3DClassModel = (blockId) => {
             const cleanIdAlpha = blockId.toLowerCase().replace(/[^a-z0-9]/g, '');
             for (const cm of modInfo.classModels || []) {
@@ -2960,14 +3595,36 @@ class ModParser {
                 if (cAlpha === cleanIdAlpha ||
                     cAlpha === `${cleanIdAlpha}block` ||
                     `${cAlpha}block` === cleanIdAlpha ||
-                    cAlpha === cleanIdAlpha.replace(/block$/, '')) {
+                    cAlpha === cleanIdAlpha.replace(/block$/, '') ||
+                    cleanIdAlpha.includes(cAlpha) ||
+                    cAlpha.includes(cleanIdAlpha)) {
                     return cm.geometry;
+                }
+            }
+            // Check rendererMap
+            const rend = rendererMap[blockId.toLowerCase()] || rendererMap[blockId.toLowerCase().replace(/_block$/, '')];
+            if (rend && rend.modelClass) {
+                const cm = (modInfo.classModels || []).find(c => c.className.toLowerCase() === rend.modelClass.toLowerCase());
+                if (cm && cm.geometry) return cm.geometry;
+            }
+            return null;
+        };
+
+        // GeckoLib geo model lookup for blocks
+        const findGeoModel = (blockId) => {
+            const cleanIdAlpha = blockId.toLowerCase().replace(/[^a-z0-9]/g, '');
+            for (const gm of modInfo.geoModels || []) {
+                const gAlpha = gm.name.toLowerCase().replace(/(\.geo)?\.json$/i, '').replace(/[^a-z0-9]/g, '');
+                if (gAlpha === cleanIdAlpha || gAlpha === `${cleanIdAlpha}block` || cleanIdAlpha.includes(gAlpha)) {
+                    try {
+                        return ModelConverter.parseBedrockOrGecko(gm.content);
+                    } catch (e) {}
                 }
             }
             return null;
         };
 
-        // Sound type inference from block class names / ids
+        // Sound type fallback inference
         const inferSoundType = (blockId) => {
             const id = blockId.toLowerCase();
             if (/bone|antler|horn|skull|skeleton/.test(id)) return 'bone_block';
@@ -2983,7 +3640,7 @@ class ModParser {
             return 'stone';
         };
 
-        // ---- process each block model ----
+        // ---- process each block model (assets/<modid>/models/block/*.json) ----
         for (const bm of modInfo.blockModels || []) {
             const cleanId = bm.name.replace(/\.json$/i, '').toLowerCase();
             if (blockMap[cleanId]) continue;
@@ -2991,7 +3648,7 @@ class ModParser {
             let geometry = null;
             let is3D = false;
 
-            // Try JSON block model elements first
+            // 1. Try JSON block model elements first
             if (bm.json && Array.isArray(bm.json.elements) && bm.json.elements.length > 0) {
                 try {
                     geometry = ModelConverter.parseMinecraftJsonModel(bm.json, cleanId);
@@ -3005,19 +3662,31 @@ class ModParser {
                         geometry = ModelConverter.parseMinecraftJsonModel(parentModel.json, cleanId);
                         if (geometry) is3D = true;
                     } catch (e) {}
+                } else if (bm.json.parent.startsWith('minecraft:block/') || bm.json.parent.startsWith('minecraft:item/')) {
+                    // Standard Minecraft template resolution (cube_all, cross, stairs, slab, lantern, torch, etc.)
+                    try {
+                        geometry = ModelConverter.generateVanillaTemplateModel(bm.json.parent, bm.json.textures || {}, cleanId);
+                        if (geometry) is3D = true;
+                    } catch (e) {}
                 }
             }
 
-            // Try Java class model
+            // 2. Try Java class model
             if (!geometry) {
                 geometry = find3DClassModel(cleanId);
                 if (geometry) is3D = true;
             }
 
-            // Find the best matching texture
+            // 3. Try GeckoLib block model
+            if (!geometry) {
+                geometry = findGeoModel(cleanId);
+                if (geometry) is3D = true;
+            }
+
+            // Find matching texture
             let explicitTex = null;
             if (bm.json && bm.json.textures) {
-                const rawTex = bm.json.textures.all || bm.json.textures.texture || bm.json.textures.top || Object.values(bm.json.textures)[0];
+                const rawTex = bm.json.textures.all || bm.json.textures.texture || bm.json.textures.top || bm.json.textures.cross || Object.values(bm.json.textures)[0];
                 if (rawTex && typeof rawTex === 'string') {
                     explicitTex = rawTex.split(':').pop().split('/').pop();
                 }
@@ -3031,17 +3700,22 @@ class ModParser {
                                 modInfo.translations[langKey2] ||
                                 cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
 
-            // Loot table
-            const loot = (modInfo.blockLootTables || []).find(lt => {
-                const ltId = lt.name.replace(/\.json$/i, '').toLowerCase();
-                return ltId === cleanId;
-            });
-
-            // Recipe
+            // Loot table & Recipe
+            const loot = (modInfo.blockLootTables || []).find(lt => lt.name.replace(/\.json$/i, '').toLowerCase() === cleanId);
             const recipe = (modInfo.recipes || []).find(r => {
                 const rId = r.name.replace(/\.json$/i, '').toLowerCase();
                 return rId === cleanId || (r.json && r.json.result && (r.json.result.id || '').split(':').pop().toLowerCase() === cleanId);
             });
+
+            // Behaviors
+            const beh = parsedBehaviors[cleanId] || parsedBehaviors[cleanId.replace(/_block$/, '')] || {};
+            const hardness = (beh.hardness !== undefined) ? beh.hardness : 1.5;
+            const resistance = (beh.resistance !== undefined) ? beh.resistance : Math.round(hardness * 4 * 10) / 10;
+            const lightEmission = (beh.lightEmission !== undefined) ? beh.lightEmission : 0;
+            const isTransparent = (beh.isTransparent !== undefined) ? beh.isTransparent : false;
+            const soundType = beh.soundType || inferSoundType(cleanId);
+            const noCollision = !!beh.noCollision;
+            const collisionBox = beh.collisionBox || (geometry && geometry.collision_box) || null;
 
             const block = {
                 id: cleanId,
@@ -3057,11 +3731,13 @@ class ModParser {
                 textureName: matchedTex ? matchedTex.name.replace(/\.png$/i, '') : cleanId,
                 lootTable: loot ? loot.json : null,
                 recipe: recipe ? recipe.json : null,
-                soundType: inferSoundType(cleanId),
-                hardness: 1.5,
-                resistance: 6.0,
-                lightEmission: 0,
-                isTransparent: false,
+                soundType,
+                hardness,
+                resistance,
+                lightEmission,
+                isTransparent,
+                noCollision,
+                collisionBox,
                 rawModel: bm.json || null
             };
 
@@ -3078,7 +3754,21 @@ class ModParser {
                                 (modInfo.translations[`block.${modInfo.modId}.${cleanId}.name`]) ||
                                 cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
             const matchedTex = findBlockTexture(cleanId);
-            const geo = find3DClassModel(cleanId);
+            let geo = find3DClassModel(cleanId) || findGeoModel(cleanId);
+
+            // If no class model, try vanilla cube template
+            if (!geo) {
+                geo = ModelConverter.generateVanillaTemplateModel('minecraft:block/cube_all', {}, cleanId);
+            }
+
+            const beh = parsedBehaviors[cleanId] || parsedBehaviors[cleanId.replace(/_block$/, '')] || {};
+            const hardness = (beh.hardness !== undefined) ? beh.hardness : 1.5;
+            const resistance = (beh.resistance !== undefined) ? beh.resistance : Math.round(hardness * 4 * 10) / 10;
+            const lightEmission = (beh.lightEmission !== undefined) ? beh.lightEmission : 0;
+            const isTransparent = (beh.isTransparent !== undefined) ? beh.isTransparent : false;
+            const soundType = beh.soundType || inferSoundType(cleanId);
+            const noCollision = !!beh.noCollision;
+            const collisionBox = beh.collisionBox || (geo && geo.collision_box) || null;
 
             const block = {
                 id: cleanId,
@@ -3094,11 +3784,13 @@ class ModParser {
                 textureName: matchedTex ? matchedTex.name.replace(/\.png$/i, '') : cleanId,
                 lootTable: null,
                 recipe: null,
-                soundType: inferSoundType(cleanId),
-                hardness: 1.5,
-                resistance: 6.0,
-                lightEmission: 0,
-                isTransparent: false,
+                soundType,
+                hardness,
+                resistance,
+                lightEmission,
+                isTransparent,
+                noCollision,
+                collisionBox,
                 rawModel: null
             };
             blocks.push(block);
@@ -3113,6 +3805,16 @@ class ModParser {
             const displayName = (modInfo.translations[`block.${modInfo.modId}.${cleanId}`]) ||
                                 cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
             const matchedTex = findBlockTexture(cleanId);
+            const geo = find3DClassModel(cleanId) || findGeoModel(cleanId);
+
+            const beh = parsedBehaviors[cleanId] || parsedBehaviors[cleanId.replace(/_block$/, '')] || {};
+            const hardness = (beh.hardness !== undefined) ? beh.hardness : 1.5;
+            const resistance = (beh.resistance !== undefined) ? beh.resistance : Math.round(hardness * 4 * 10) / 10;
+            const lightEmission = (beh.lightEmission !== undefined) ? beh.lightEmission : 0;
+            const isTransparent = (beh.isTransparent !== undefined) ? beh.isTransparent : false;
+            const soundType = beh.soundType || inferSoundType(cleanId);
+            const noCollision = !!beh.noCollision;
+            const collisionBox = beh.collisionBox || (geo && geo.collision_box) || null;
 
             const block = {
                 id: cleanId,
@@ -3121,18 +3823,20 @@ class ModParser {
                 modid: modInfo.modId,
                 type: 'block',
                 isBlock: true,
-                is3D: false,
-                geometry: null,
+                is3D: !!geo,
+                geometry: geo,
                 textureUrl: matchedTex ? matchedTex.url : null,
                 textureData: matchedTex ? matchedTex.data : null,
                 textureName: matchedTex ? matchedTex.name.replace(/\.png$/i, '') : cleanId,
                 lootTable: lt.json || null,
                 recipe: null,
-                soundType: inferSoundType(cleanId),
-                hardness: 1.5,
-                resistance: 6.0,
-                lightEmission: 0,
-                isTransparent: false,
+                soundType,
+                hardness,
+                resistance,
+                lightEmission,
+                isTransparent,
+                noCollision,
+                collisionBox,
                 rawModel: null
             };
             blocks.push(block);
