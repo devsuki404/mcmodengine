@@ -224,6 +224,26 @@ function renderModData() {
         }
     }
 
+    const recipeBadge = document.getElementById('metaRecipeCount');
+    if (recipeBadge) {
+        if (currentMod.recipes && currentMod.recipes.length > 0) {
+            recipeBadge.textContent = `${currentMod.recipes.length} Recipes`;
+            recipeBadge.style.display = 'inline-block';
+        } else {
+            recipeBadge.style.display = 'none';
+        }
+    }
+
+    const lootBadge = document.getElementById('metaLootCount');
+    if (lootBadge) {
+        if (currentMod.entityLootTables && currentMod.entityLootTables.length > 0) {
+            lootBadge.textContent = `${currentMod.entityLootTables.length} Loot Tables`;
+            lootBadge.style.display = 'inline-block';
+        } else {
+            lootBadge.style.display = 'none';
+        }
+    }
+
     // Render Entity Grid & select all by default
     selectedEntityIds.clear();
     currentMod.entities.forEach(e => selectedEntityIds.add(e.id));
@@ -361,6 +381,8 @@ function renderEntitiesTab() {
                     <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin-top: 4px;">
                         <span class="badge badge-version">${ent.modelSource}</span>
                         <span class="badge badge-${archetype}" style="text-transform: capitalize;">${archetype}</span>
+                        ${(ent.biomes && ent.biomes.length > 0) ? `<span class="badge" style="font-size: 9px; background: rgba(16, 185, 129, 0.15); color: #10b981;">🌍 ${ent.biomes[0]}</span>` : ''}
+                        ${(ent.lootDrops && ent.lootDrops.length > 0) ? `<span class="badge" style="font-size: 9px; background: rgba(245, 158, 11, 0.15); color: #f59e0b;">🎁 ${ent.lootDrops.length} drops</span>` : ''}
                         ${ent.rank ? `<span class="badge badge-loader" style="background: linear-gradient(135deg, #7b2cbf, #b5179e); color: white;">${ent.rank}</span>` : ''}
                         ${ent.hasAnimation ? '<span class="badge badge-animated">Animated</span>' : ''}
                     </div>
@@ -856,7 +878,8 @@ function renderFilteredItems() {
             btnJson.addEventListener('click', e => {
                 e.stopPropagation();
                 const bpFiles = BedrockGenerator.buildItemBehaviorPack(item, { namespace: currentNamespace });
-                const jsonText = bpFiles[`items/${item.id}.json`] || JSON.stringify(bpFiles, null, 2);
+                const cleanId = (item.id || 'item').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                const jsonText = bpFiles[`items/${cleanId}.json`] || bpFiles[`items/${item.id}.json`] || JSON.stringify(bpFiles, null, 2);
                 
                 // Show in code converter tab or modal
                 const codeTabBtn = document.querySelector('[data-tab="code"]');
@@ -1325,9 +1348,11 @@ function openEntityModal(ent) {
         btnToggleAnim.style.display = isBlockOrItem ? 'none' : 'inline-block';
     }
 
-    // Toggle Block & Item Behavior Sections
+    // Toggle Entity, Block & Item Behavior Sections
+    const entitySec = document.getElementById('entityBehaviorSection');
     const blockSec = document.getElementById('blockBehaviorSection');
     const itemSec = document.getElementById('itemBehaviorSection');
+    if (entitySec) entitySec.style.display = isBlockOrItem ? 'none' : 'block';
     if (blockSec) blockSec.style.display = isBlock ? 'block' : 'none';
     if (itemSec) itemSec.style.display = isItem ? 'block' : 'none';
 
@@ -1367,12 +1392,14 @@ function openEntityModal(ent) {
         // Item combat / durability stats
         const combatStatsRow = document.getElementById('itemCombatStatsRow');
         const labelStat1 = document.getElementById('labelItemStat1');
+        const labelStat2 = document.getElementById('labelItemStat2');
         const inputStat1 = document.getElementById('inputItemCombatStat');
         const inputDurability = document.getElementById('inputItemDurability');
 
         if (ent.tool) {
             if (combatStatsRow) combatStatsRow.style.display = 'grid';
             if (labelStat1) labelStat1.textContent = 'Attack Damage';
+            if (labelStat2) labelStat2.textContent = 'Durability';
             if (inputStat1) inputStat1.value = ent.tool.damage || 4;
             if (inputDurability) {
                 inputDurability.value = ent.tool.durability || 250;
@@ -1381,6 +1408,7 @@ function openEntityModal(ent) {
         } else if (ent.armor) {
             if (combatStatsRow) combatStatsRow.style.display = 'grid';
             if (labelStat1) labelStat1.textContent = 'Protection';
+            if (labelStat2) labelStat2.textContent = 'Durability';
             if (inputStat1) inputStat1.value = ent.armor.protection || 3;
             if (inputDurability) {
                 inputDurability.value = ent.armor.durability || 250;
@@ -1389,11 +1417,11 @@ function openEntityModal(ent) {
         } else if (ent.isFood && ent.food) {
             if (combatStatsRow) combatStatsRow.style.display = 'grid';
             if (labelStat1) labelStat1.textContent = 'Nutrition (Points)';
+            if (labelStat2) labelStat2.textContent = 'Saturation (x10)';
             if (inputStat1) inputStat1.value = ent.food.nutrition || 4;
             if (inputDurability) {
                 inputDurability.value = Math.round((ent.food.saturation_modifier || 0.6) * 10);
                 inputDurability.parentElement.style.display = 'block';
-                inputDurability.previousElementSibling.textContent = 'Saturation (x10)';
             }
         } else {
             if (combatStatsRow) combatStatsRow.style.display = 'none';
@@ -1419,12 +1447,14 @@ function openEntityModal(ent) {
             lootSec.style.display = 'block';
             if (badgeLoot) badgeLoot.textContent = `${ent.lootDrops.length} Drops`;
             lootList.innerHTML = ent.lootDrops.map(d => {
-                const countStr = (d.min === d.max) ? `x${d.min}` : `x${d.min}-${d.max}`;
+                const countStr = (d.min != null && d.max != null)
+                    ? (d.min === d.max ? `x${d.min}` : `x${d.min}-${d.max}`)
+                    : (d.count ? (d.count.startsWith('x') ? d.count : `x${d.count}`) : 'x1');
                 const chanceStr = (d.chance !== undefined && d.chance < 1.0) ? `<span class="badge" style="font-size: 9px; background: rgba(234, 179, 8, 0.15); color: #eab308;">${Math.round(d.chance * 100)}%</span>` : '';
                 const lootStr = d.looting ? `<span class="badge" style="font-size: 9px; background: rgba(168, 85, 247, 0.15); color: #a855f7;">Looting +${d.lootingBonus || 1}</span>` : '';
                 const playerStr = d.playerKillOnly ? `<span class="badge" style="font-size: 9px; background: rgba(239, 68, 68, 0.15); color: #ef4444;">Player Kill</span>` : '';
                 return `<div class="loot-drop-item">
-                    <span class="loot-drop-name">${d.item}</span>
+                    <span class="loot-drop-name">${d.cleanName || d.item}</span>
                     <div style="display: flex; gap: 4px; align-items: center;">
                         <span class="loot-drop-count">${countStr}</span>
                         ${chanceStr}
@@ -1436,6 +1466,52 @@ function openEntityModal(ent) {
         } else {
             lootSec.style.display = 'none';
             lootList.innerHTML = '';
+        }
+    }
+
+    // Show Spawn Rules & Biomes if available
+    const spawnSec = document.getElementById('entitySpawnSection');
+    const biomeBadges = document.getElementById('entityBiomeBadges');
+    const badgePlacement = document.getElementById('badgeSpawnPlacement');
+    const inputWeight = document.getElementById('inputSpawnWeight');
+    const inputHerd = document.getElementById('inputSpawnHerd');
+    const labelPop = document.getElementById('spawnPopControl');
+    const labelRulePath = document.getElementById('spawnRulePath');
+
+    if (spawnSec) {
+        if (!isBlockOrItem) {
+            spawnSec.style.display = 'block';
+            const rule = ent.spawnRule || (typeof ModParser !== 'undefined' ? ModParser.determineEntitySpawnRule(ent) : null);
+            const placement = (rule ? rule.placement : 'surface');
+            if (badgePlacement) {
+                badgePlacement.textContent = placement.toUpperCase();
+                badgePlacement.style.background = placement === 'underwater' ? 'rgba(14, 165, 233, 0.2)' : (placement === 'underground' ? 'rgba(168, 85, 247, 0.2)' : 'rgba(16, 185, 129, 0.2)');
+                badgePlacement.style.color = placement === 'underwater' ? '#0ea5e9' : (placement === 'underground' ? '#a855f7' : '#10b981');
+            }
+            if (inputWeight && rule) inputWeight.value = rule.weight || 40;
+            if (inputHerd && rule) inputHerd.value = `${rule.herdMin || 1}-${rule.herdMax || 3}`;
+            if (labelPop && rule) labelPop.textContent = rule.populationControl || (arch === 'hostile' ? 'monster' : 'animal');
+            if (labelRulePath) labelRulePath.textContent = `spawn_rules/${ent.id}.json`;
+
+            if (biomeBadges) {
+                const biomes = (ent.biomes && ent.biomes.length > 0) ? ent.biomes : (rule ? rule.biomes : ['plains', 'forest']);
+                const biomeIcons = {
+                    ocean: '🌊', deep_ocean: '🌊', warm_ocean: '🏝️', frozen_ocean: '🧊', river: '💧',
+                    frozen: '❄️', ice: '🧊', cold: '🌨️', taiga: '🌲',
+                    desert: '🏜️', mesa: '🏜️', savanna: '🦒',
+                    jungle: '🌴',
+                    forest: '🌲', woodland: '🌳', plains: '🌾',
+                    mountain: '🏔️', extreme_hills: '⛰️', hills: '⛰️',
+                    swamp: '🐊',
+                    nether: '🔥', the_end: '🌌', caves: '🕳️'
+                };
+                biomeBadges.innerHTML = biomes.map(b => {
+                    const icon = biomeIcons[b] || '🌍';
+                    return `<span class="badge" style="font-size: 10px; background: rgba(59, 130, 246, 0.15); color: var(--text-main);">${icon} ${b}</span>`;
+                }).join('');
+            }
+        } else {
+            spawnSec.style.display = 'none';
         }
     }
 
@@ -1594,6 +1670,44 @@ function renderRecipePreviewInModal(recipes, item) {
                 </div>
             </div>
         `;
+    } else if (rawType === 'stonecutting') {
+        const ing = j.ingredient;
+        const full = typeof ing === 'string' ? ing : (ing ? (ing.item || ing.tag || '') : '');
+        const ingName = full.split(':').pop().replace(/_/g, ' ');
+        const ingShort = ingName.substring(0, 5);
+        html = `
+            <div class="crafting-recipe-card">
+                <div class="furnace-preview-container">
+                    <div class="crafting-slot filled" title="${ingName}">${ingShort}</div>
+                    <div class="furnace-flame" title="Stonecutting">&#9881;</div>
+                    <div class="crafting-result-slot" title="${item.displayName}">
+                        ${item.displayName.substring(0, 5)}
+                    </div>
+                </div>
+                <div style="font-size: 10px; color: var(--text-secondary); margin-top: 6px; text-align: center;">
+                    Stonecutter Recipe &bull; ${item.displayName}
+                </div>
+            </div>
+        `;
+    } else if (rawType === 'smithing') {
+        const base = typeof j.base === 'string' ? j.base : (j.base ? (j.base.item || j.base.tag || '') : '');
+        const add = typeof j.addition === 'string' ? j.addition : (j.addition ? (j.addition.item || j.addition.tag || '') : '');
+        html = `
+            <div class="crafting-recipe-card">
+                <div class="furnace-preview-container" style="gap: 6px;">
+                    <div class="crafting-slot filled" title="${base}">${base.split(':').pop().substring(0, 4)}</div>
+                    <div style="font-size: 14px; color: var(--text-muted);">&plus;</div>
+                    <div class="crafting-slot filled" title="${add}">${add.split(':').pop().substring(0, 4)}</div>
+                    <div class="crafting-arrow">&rarr;</div>
+                    <div class="crafting-result-slot" title="${item.displayName}">
+                        ${item.displayName.substring(0, 5)}
+                    </div>
+                </div>
+                <div style="font-size: 10px; color: var(--text-secondary); margin-top: 6px; text-align: center;">
+                    Smithing Table Recipe &bull; ${item.displayName}
+                </div>
+            </div>
+        `;
     } else {
         html = `<div style="font-size: 11px; color: var(--text-secondary); padding: 6px;">Special Recipe Type: <code>${rawType}</code></div>`;
     }
@@ -1623,7 +1737,9 @@ async function exportCurrentAddon(type = 'mcaddon') {
         walkSpeed: parseFloat(document.getElementById('inputSpeed').value) || 0.25,
         health: parseInt(document.getElementById('inputHealth').value) || 20,
         collisionWidth: parseFloat(document.getElementById('inputCollisionW').value) || 0.7,
-        collisionHeight: parseFloat(document.getElementById('inputCollisionH').value) || 0.9
+        collisionHeight: parseFloat(document.getElementById('inputCollisionH').value) || 0.9,
+        spawnWeight: parseInt(document.getElementById('inputSpawnWeight')?.value) || 40,
+        spawnHerd: document.getElementById('inputSpawnHerd')?.value || '1-3'
     };
 
     try {

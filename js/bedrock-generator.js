@@ -932,6 +932,33 @@ class BedrockGenerator {
             };
             components['minecraft:behavior.random_look_around'] = { priority: 8 };
 
+        } else if (archetype === 'amphibious' || archetype === 'semi_aquatic') {
+            addTypeFamily(['mob', entityId, 'animal', 'amphibious']);
+            components['minecraft:breathable'] = {
+                breathes_water: true,
+                breathes_air: true,
+                generates_bubbles: false
+            };
+            components['minecraft:navigation.walk'] = {
+                can_path_over_water: true,
+                avoid_water: false
+            };
+            components['minecraft:movement.amphibious'] = {};
+            components['minecraft:behavior.random_stroll'] = {
+                priority: 6,
+                speed_multiplier: 0.8
+            };
+            components['minecraft:behavior.random_swim'] = {
+                priority: 5,
+                speed_multiplier: 1.0
+            };
+            components['minecraft:behavior.look_at_player'] = {
+                priority: 7,
+                look_distance: 6.0,
+                probability: 0.02
+            };
+            components['minecraft:behavior.random_look_around'] = { priority: 8 };
+
         } else if (archetype === 'flying') {
             addTypeFamily(['mob', entityId, 'animal', 'flying']);
             components['minecraft:can_fly'] = {};
@@ -1114,19 +1141,28 @@ class BedrockGenerator {
             ]
         };
 
+        const cleanEntityId = (entity.id || 'entity').toLowerCase().replace(/[^a-z0-9_]/g, '_');
         const bpOutput = {
             'manifest.json': JSON.stringify(bpManifest, null, 2),
-            [`entities/${entityId}.json`]: JSON.stringify(serverEntity, null, 2),
+            [`entities/${cleanEntityId}.json`]: JSON.stringify(serverEntity, null, 2),
             ['texts/en_US.lang']: `entity.${fullId}.name=${entity.name || entityId}\n`
         };
 
         if (entity.lootTable) {
-            const ltId = (entity.lootTableId || entityId).toLowerCase().replace(/[^a-z0-9_]/g, '_');
+            const ltId = (entity.lootTableId || cleanEntityId).toLowerCase().replace(/[^a-z0-9_]/g, '_');
             const conv = typeof entity.lootTable === 'object'
                 ? BedrockGenerator.convertLootTable(entity.lootTable, modId)
                 : null;
             if (conv) {
                 bpOutput[`loot_tables/entities/${ltId}.json`] = JSON.stringify(conv, null, 2);
+            }
+        }
+
+        // Entity Natural World Spawn Rule & Biome Filter
+        if (!entity.isBlock && !entity.isItem && entity.type !== 'block' && entity.type !== 'item') {
+            const spawnRule = BedrockGenerator.buildSpawnRule(entity, options);
+            if (spawnRule) {
+                bpOutput[`spawn_rules/${cleanEntityId}.json`] = JSON.stringify(spawnRule, null, 2);
             }
         }
 
@@ -2138,7 +2174,15 @@ class BedrockGenerator {
                     'c:obsidian': 'minecraft:obsidian',
                     'minecraft:planks': 'minecraft:planks',
                     'minecraft:logs': 'minecraft:log',
-                    'minecraft:wool': 'minecraft:wool'
+                    'minecraft:wool': 'minecraft:wool',
+                    'forge:wool': 'minecraft:wool',
+                    'forge:nuggets/iron': 'minecraft:iron_nugget',
+                    'c:iron_nuggets': 'minecraft:iron_nugget',
+                    'forge:nuggets/gold': 'minecraft:gold_nugget',
+                    'c:gold_nuggets': 'minecraft:gold_nugget',
+                    'forge:chests/wooden': 'minecraft:chest',
+                    'forge:ender_pearls': 'minecraft:ender_pearl',
+                    'forge:slimeballs': 'minecraft:slime_ball'
                 };
                 if (tagMap[tag]) return tagMap[tag];
                 const tagLeaf = tag.split('/').pop().split(':').pop();
@@ -2159,6 +2203,9 @@ class BedrockGenerator {
                 resItem = res;
             } else if (res && res.item) {
                 resItem = res.item;
+                if (typeof res.count === 'number') count = res.count;
+            } else if (res && res.id) {
+                resItem = res.id;
                 if (typeof res.count === 'number') count = res.count;
             }
             if (!resItem.startsWith('minecraft:')) {
@@ -2232,6 +2279,44 @@ class BedrockGenerator {
             };
         }
 
+        // 4. Stonecutting Recipe
+        if (rawType === 'stonecutting') {
+            if (!j.ingredient || !j.result) return null;
+            const inputItem = translateIngredient(j.ingredient);
+            const res = translateResult(j.result);
+            return {
+                path: `recipes/${cleanId}.json`,
+                content: JSON.stringify({
+                    format_version: '1.20.80',
+                    'minecraft:recipe_shapeless': {
+                        description: { identifier },
+                        tags: ['stonecutter'],
+                        ingredients: [{ item: inputItem }],
+                        result: res
+                    }
+                }, null, 2)
+            };
+        }
+
+        // 5. Smithing Recipe
+        if (rawType === 'smithing') {
+            const base = translateIngredient(j.base);
+            const addition = translateIngredient(j.addition);
+            const res = translateResult(j.result);
+            return {
+                path: `recipes/${cleanId}.json`,
+                content: JSON.stringify({
+                    format_version: '1.20.80',
+                    'minecraft:recipe_shapeless': {
+                        description: { identifier },
+                        tags: ['smithing_table', 'crafting_table'],
+                        ingredients: [{ item: base }, { item: addition }],
+                        result: res
+                    }
+                }, null, 2)
+            };
+        }
+
         return null;
     }
 
@@ -2239,7 +2324,13 @@ class BedrockGenerator {
      * Converts a Java entity or block loot table JSON into Bedrock 1.20+ format.
      */
     static convertLootTable(lootJson, namespace = 'custom') {
-        if (!lootJson || !Array.isArray(lootJson.pools)) return null;
+        if (!lootJson || typeof lootJson !== 'object') return null;
+        if (!Array.isArray(lootJson.pools)) {
+            if (lootJson.type === 'minecraft:entity' || lootJson.type === 'entity' || lootJson.type === 'minecraft:block' || lootJson.type === 'block') {
+                return { pools: [] };
+            }
+            return null;
+        }
 
         const translateItemName = (rawName) => {
             if (!rawName) return 'minecraft:air';
@@ -2265,7 +2356,12 @@ class BedrockGenerator {
             if (Array.isArray(pool.entries)) {
                 for (const entry of pool.entries) {
                     const rawType = (entry.type || '').replace(/^minecraft:/, '');
-                    if (rawType === 'item' || rawType === 'tag') {
+                    if (rawType === 'empty') {
+                        entries.push({
+                            type: 'empty',
+                            weight: typeof entry.weight === 'number' ? entry.weight : 1
+                        });
+                    } else if (rawType === 'item' || rawType === 'tag') {
                         const itemName = translateItemName(entry.name || entry.item);
                         const bEntry = {
                             type: 'item',
@@ -2343,6 +2439,91 @@ class BedrockGenerator {
 
         return {
             pools: bedrockPools
+        };
+    }
+
+    /**
+     * Builds Bedrock Spawn Rule JSON (BP/spawn_rules/<entity_id>.json)
+     */
+    static buildSpawnRule(entity, options = {}) {
+        const namespace = options.namespace || entity.modid || 'custom';
+        const entityId = (entity.id || 'entity').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const identifier = `${namespace}:${entityId}`;
+
+        const rule = entity.spawnRule || (typeof ModParser !== 'undefined' ? ModParser.determineEntitySpawnRule(entity) : {
+            biomes: ['plains', 'forest'],
+            placement: 'surface',
+            populationControl: (entity.archetype === 'hostile' ? 'monster' : 'animal'),
+            weight: (entity.archetype === 'hostile' ? 40 : 30),
+            herdMin: 1,
+            herdMax: 3,
+            lightMin: (entity.archetype === 'hostile' ? 0 : 7),
+            lightMax: (entity.archetype === 'hostile' ? 7 : 15)
+        });
+
+        // Bedrock conditions array
+        const condition = {};
+
+        // Placement
+        const placement = options.spawnPlacement || rule.placement || 'surface';
+        if (placement === 'underwater') {
+            condition['minecraft:spawns_underwater'] = {};
+        } else if (placement === 'underground') {
+            condition['minecraft:spawns_underground'] = {};
+        } else {
+            condition['minecraft:spawns_on_surface'] = {};
+        }
+
+        // Brightness Filter
+        condition['minecraft:brightness_filter'] = {
+            min: rule.lightMin !== undefined ? rule.lightMin : (entity.archetype === 'hostile' ? 0 : 7),
+            max: rule.lightMax !== undefined ? rule.lightMax : (entity.archetype === 'hostile' ? 7 : 15),
+            adjust_for_weather: false
+        };
+
+        // Weight
+        condition['minecraft:weight'] = {
+            default: (options.spawnWeight !== undefined) ? parseInt(options.spawnWeight) : (rule.weight || 40)
+        };
+
+        // Herd
+        let herdMin = 1;
+        let herdMax = 3;
+        if (options.spawnHerd && typeof options.spawnHerd === 'string' && options.spawnHerd.includes('-')) {
+            const parts = options.spawnHerd.split('-').map(p => parseInt(p.trim()));
+            if (!isNaN(parts[0])) herdMin = parts[0];
+            if (!isNaN(parts[1])) herdMax = parts[1];
+        } else {
+            herdMin = (options.herdMin !== undefined) ? options.herdMin : (rule.herdMin || 1);
+            herdMax = (options.herdMax !== undefined) ? options.herdMax : (rule.herdMax || 3);
+        }
+
+        condition['minecraft:herd'] = {
+            min_size: herdMin,
+            max_size: herdMax
+        };
+
+        // Biome Filter
+        const biomeList = (options.biomes && options.biomes.length > 0) ? options.biomes : (rule.biomes || ['plains', 'forest']);
+        if (biomeList.length > 0) {
+            condition['minecraft:biome_filter'] = {
+                any_of: biomeList.map(b => ({
+                    test: 'has_biome_tag',
+                    operator: '==',
+                    value: b
+                }))
+            };
+        }
+
+        return {
+            format_version: '1.8.0',
+            'minecraft:spawn_rules': {
+                description: {
+                    identifier: identifier,
+                    population_control: rule.populationControl || (entity.archetype === 'hostile' ? 'monster' : 'animal')
+                },
+                conditions: [condition]
+            }
         };
     }
 

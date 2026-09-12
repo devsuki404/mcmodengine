@@ -1225,6 +1225,201 @@
         })
     });
 
+    // =========================================================================
+    // ALEX'S MOBS & EXTENDED FORGE / FABRIC AI GOAL REGISTRATIONS
+    // =========================================================================
+    registry.register('AnimalAIFindWater', {
+        component: 'minecraft:behavior.move_to_water',
+        aliases: ['AnimalAIFindWaterLava', 'BoneSerpentAIFindLava'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 2,
+            search_range: 16,
+            speed_multiplier: 1.0
+        })
+    });
+
+    registry.register('AnimalAILeaveWater', {
+        component: 'minecraft:behavior.move_to_land',
+        aliases: ['AnimalAILeaveWaterLava'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 2,
+            search_range: 12,
+            speed_multiplier: 1.0
+        })
+    });
+
+    registry.register('AnimalAIRandomSwimming', {
+        component: 'minecraft:behavior.random_swim',
+        aliases: ['SemiAquaticAIRandomSwimming', 'LavaAndWaterAIRandomSwimming', 'LaviathanAIRandomSwimming', 'CrocodileAIRandomSwimming', 'WarpedToadAIRandomSwimming', 'AnimalAISwimBottom', 'AnimalAIWadeSwimming'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 3,
+            speed_multiplier: 1.0,
+            interval: 20
+        })
+    });
+
+    registry.register('BottomFeederAIWander', {
+        component: 'minecraft:behavior.random_stroll',
+        aliases: ['AnimalAIWanderRanged', 'HummingbirdAIWander'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 3,
+            speed_multiplier: rawArgs[1] !== undefined ? parseNum(rawArgs[1], 0.8) : 0.8
+        })
+    });
+
+    registry.register('AnimalAIMeleeNearby', {
+        component: 'minecraft:behavior.melee_attack',
+        aliases: ['BlueJayAIMelee', 'BunfungusAIMelee', 'CaimanAIMelee', 'CapuchinAIMelee', 'CrocodileAIMelee', 'CrowAIMelee', 'FroststalkerAIMelee', 'KangarooAIMelee', 'MudskipperAIAttack', 'OrcaAIMeleeJump', 'RockyRollerAIMelee', 'SnowLeopardAIMelee', 'TarantulaHawkAIMelee', 'TigerAIMelee', 'BoneSerpentAIMeleeJump'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 2,
+            speed_multiplier: rawArgs[1] !== undefined ? parseNum(rawArgs[1], 1.25) : 1.25,
+            track_target: true
+        })
+    });
+
+    registry.register('CapuchinAIRangedAttack', {
+        component: 'minecraft:behavior.ranged_attack',
+        aliases: ['StraddlerAIShoot', 'MimiCubeAIRangedAttack'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 2,
+            speed_multiplier: 1.1,
+            attack_interval: 25,
+            attack_radius: 12.0
+        })
+    });
+
+    registry.register('EntityAINearestTarget3D', {
+        component: 'minecraft:behavior.nearest_attackable_target',
+        aliases: ['CapuchinAITargetBalloons', 'KomodoDragonAITargetHurtAndBabies', 'RattlesnakeShortDistanceTarget'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 2,
+            entity_types: [{ filters: { test: 'is_family', subject: 'other', value: 'player' } }],
+            must_see: true
+        })
+    });
+
+    registry.register('AnimalAIHurtByTargetNotBaby', {
+        component: 'minecraft:behavior.hurt_by_target',
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 1,
+            hurt_owner: false
+        })
+    });
+
+    registry.register('AnimalAIHerdPanic', {
+        component: 'minecraft:behavior.panic',
+        aliases: ['AnimalAIPanicBaby', 'AnimalAIFleeAdult', 'AnimalAIFleeLight', 'ShoebillAIFlightFlee'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 1,
+            speed_multiplier: rawArgs[1] !== undefined ? parseNum(rawArgs[1], 1.35) : 1.35
+        })
+    });
+
+    registry.register('AnimalAIFollowParentRanged', {
+        component: 'minecraft:behavior.follow_parent',
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 4,
+            speed_multiplier: 1.1
+        })
+    });
+
+    registry.register('AnimalAITemptDistance', {
+        component: 'minecraft:behavior.tempt',
+        aliases: ['TameableAITempt', 'FlyingAITempt', 'MungusAITemptMushroom'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 3,
+            speed_multiplier: 1.1,
+            items: ['minecraft:wheat', 'minecraft:sweet_berries']
+        })
+    });
+
+    registry.register('AnimalAILeapRandomly', {
+        component: 'minecraft:behavior.leap_at_target',
+        aliases: ['BoneSerpentAIJump', 'OrcaAIJump'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 2,
+            speed_multiplier: 1.2,
+            yd: 0.4
+        })
+    });
+
+    registry.register('ElephantAIFollowCaravan', {
+        component: 'minecraft:behavior.follow_caravan',
+        aliases: ['GorillaAIFollowCaravan', 'LeafcutterAntAIFollowCaravan', 'CosmicCodAIFollowLeader', 'FroststalkerAIFollowLeader'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 3,
+            speed_multiplier: 1.05
+        })
+    });
+
+    registry.register('TameableAIFollowOwner', {
+        component: 'minecraft:behavior.follow_owner',
+        aliases: ['TameableAIFollowOwnerWater', 'CrowAIFollowOwner', 'FlyingAIFollowOwner'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 2,
+            speed_multiplier: 1.2,
+            start_distance: 10,
+            stop_distance: 2
+        })
+    });
+
+    registry.register('CreatureAITargetItems', {
+        component: 'minecraft:behavior.pickup_items',
+        aliases: ['FlyingAITargetDroppedItems', 'EndergradeAITargetItems', 'SealAIDiveForItems', 'PlatypusAIDigForItems', 'AnimalAILootChests', 'SeagullAIStealFromPlayers'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 4,
+            max_dist: 16,
+            goal_radius: 2.0,
+            speed_multiplier: 1.0
+        })
+    });
+
+    registry.register('AnteaterAIRaidNest', {
+        component: 'minecraft:behavior.eat_block',
+        aliases: ['ElephantAIForageLeaves', 'GorillaAIForageLeaves', 'LeafcutterAntAIForageLeaves', 'GrizzlyBearAIBeehive', 'MantisShrimpAIBreakBlocks', 'EndergradeAIBreakFlowers', 'HummingbirdAIPollinate'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 4,
+            speed_multiplier: 1.0
+        })
+    });
+
+    registry.register('BunfungusAIBeg', {
+        component: 'minecraft:behavior.beg',
+        aliases: ['JerboaAIBeg', 'RaccoonAIBeg'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 4,
+            look_distance: 8.0,
+            items: ['minecraft:wheat', 'minecraft:apple']
+        })
+    });
+
+    registry.register('KomodoDragonAIBreed', {
+        component: 'minecraft:behavior.breed',
+        aliases: ['TriopsBreedGoal'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 3,
+            speed_multiplier: 1.0
+        })
+    });
+
+    registry.register('CrocodileLayEggGoal', {
+        component: 'minecraft:behavior.lay_egg',
+        aliases: ['CaimanLayEggGoal', 'PlatypusLayEggGoal', 'TerrapinLayEggGoal', 'TriopsLayEggGoal'],
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 3,
+            speed_multiplier: 1.0
+        })
+    });
+
+    registry.register('CrowAICircleCrops', {
+        component: 'minecraft:behavior.circle_around_anchor',
+        mapParams: (rawArgs, priority) => ({
+            priority: priority ?? 4,
+            radius_range: [5, 10],
+            height_offset_range: [3, 6]
+        })
+    });
+
 
     // =========================================================================
     // PARSER & CONVERTER CORE
@@ -1360,7 +1555,7 @@
             const def = registry.get(className);
             if (!def) {
                 // Fallback heuristic if unknown goal name
-                return this.heuristicFallback(className, priority, rawArgs);
+                return this.heuristicFallback(className, priority, rawArgs, selector);
             }
 
             const params = def.mapParams(rawArgs, priority);
@@ -1373,41 +1568,83 @@
         /**
          * Heuristic fallback for custom or unmapped Goal classes based on naming conventions.
          */
-        static heuristicFallback(className, priority, rawArgs) {
-            const lower = className.toLowerCase();
+        static heuristicFallback(className, priority, rawArgs, selector = 'goalSelector') {
+            const lower = (className || '').toLowerCase();
             let comp = null;
             let params = { priority: priority ?? 5 };
 
-            if (lower.includes('attack') || lower.includes('melee')) {
+            if (selector === 'targetSelector' || lower.includes('target') || lower.includes('nearest') || lower.includes('hunt') || lower.includes('attacknear')) {
+                if (lower.includes('hurt') || priority === 1) {
+                    comp = 'minecraft:behavior.hurt_by_target';
+                    params.hurt_owner = false;
+                } else {
+                    comp = 'minecraft:behavior.nearest_attackable_target';
+                    params.entity_types = [{ filters: { test: 'is_family', subject: 'other', value: 'player' } }];
+                    params.must_see = true;
+                }
+            } else if (lower.includes('attack') || lower.includes('melee') || lower.includes('tackle') || lower.includes('charge') || lower.includes('jostle') || lower.includes('drop')) {
                 comp = 'minecraft:behavior.melee_attack';
                 params.speed_multiplier = rawArgs[1] !== undefined ? parseNum(rawArgs[1], 1.2) : 1.2;
-            } else if (lower.includes('ranged') || lower.includes('shoot') || lower.includes('bow')) {
+            } else if (lower.includes('ranged') || lower.includes('shoot') || lower.includes('bow') || lower.includes('spit')) {
                 comp = 'minecraft:behavior.ranged_attack';
                 params.speed_multiplier = 1.0;
                 params.attack_interval = 20;
                 params.attack_radius = 15.0;
-            } else if (lower.includes('stroll') || lower.includes('wander')) {
-                comp = 'minecraft:behavior.random_stroll';
-                params.speed_multiplier = rawArgs[1] !== undefined ? parseNum(rawArgs[1], 1.0) : 1.0;
-            } else if (lower.includes('target') || lower.includes('nearest')) {
-                comp = 'minecraft:behavior.nearest_attackable_target';
-                params.entity_types = [{ filters: { test: 'is_family', subject: 'other', value: 'player' } }];
-            } else if (lower.includes('swim')) {
+            } else if (lower.includes('leavewater')) {
+                comp = 'minecraft:behavior.move_to_land';
+                params.search_range = 12;
+            } else if (lower.includes('findwater') || lower.includes('enterwater')) {
+                comp = 'minecraft:behavior.move_to_water';
+                params.search_range = 16;
+            } else if (lower.includes('swim') || lower.includes('water') || lower.includes('lava') || lower.includes('dive') || lower.includes('sink') || lower.includes('bottom') || lower.includes('wade')) {
                 comp = 'minecraft:behavior.random_swim';
                 params.speed_multiplier = 1.0;
+            } else if (lower.includes('fly') || lower.includes('hover') || lower.includes('glide') || lower.includes('circle')) {
+                comp = 'minecraft:behavior.flying_random_stroll';
+                params.speed_multiplier = 1.0;
+            } else if (lower.includes('stroll') || lower.includes('wander') || lower.includes('walk') || lower.includes('waddle') || lower.includes('idle')) {
+                comp = 'minecraft:behavior.random_stroll';
+                params.speed_multiplier = rawArgs[1] !== undefined ? parseNum(rawArgs[1], 1.0) : 1.0;
             } else if (lower.includes('look')) {
                 comp = 'minecraft:behavior.look_at_player';
                 params.target_distance = 8.0;
-            } else if (lower.includes('panic') || lower.includes('flee')) {
+            } else if (lower.includes('panic') || lower.includes('flee') || lower.includes('escape') || lower.includes('scatter')) {
                 comp = 'minecraft:behavior.panic';
                 params.speed_multiplier = 1.35;
             } else if (lower.includes('tempt')) {
                 comp = 'minecraft:behavior.tempt';
-                params.items = ['wheat'];
+                params.items = ['minecraft:wheat'];
+                params.speed_multiplier = 1.2;
+            } else if (lower.includes('breed') || lower.includes('mate')) {
+                comp = 'minecraft:behavior.breed';
+                params.speed_multiplier = 1.0;
+            } else if (lower.includes('egg')) {
+                comp = 'minecraft:behavior.lay_egg';
+                params.speed_multiplier = 1.0;
+            } else if (lower.includes('beg')) {
+                comp = 'minecraft:behavior.beg';
+                params.look_distance = 8.0;
+            } else if (lower.includes('caravan') || lower.includes('leader')) {
+                comp = 'minecraft:behavior.follow_caravan';
+                params.speed_multiplier = 1.1;
+            } else if (lower.includes('followowner') || lower.includes('follow_owner')) {
+                comp = 'minecraft:behavior.follow_owner';
                 params.speed_multiplier = 1.2;
             } else if (lower.includes('follow')) {
                 comp = 'minecraft:behavior.follow_parent';
                 params.speed_multiplier = 1.1;
+            } else if (lower.includes('leap') || lower.includes('jump')) {
+                comp = 'minecraft:behavior.leap_at_target';
+                params.speed_multiplier = 1.2;
+            } else if (lower.includes('forage') || lower.includes('raid') || lower.includes('eat') || lower.includes('break') || lower.includes('pollinate') || lower.includes('beehive')) {
+                comp = 'minecraft:behavior.eat_block';
+                params.speed_multiplier = 1.0;
+            } else if (lower.includes('pickup') || lower.includes('steal') || lower.includes('loot') || lower.includes('wash') || lower.includes('dig')) {
+                comp = 'minecraft:behavior.pickup_items';
+                params.max_dist = 16;
+            } else if (lower.includes('ride')) {
+                comp = 'minecraft:behavior.mount_pathing';
+                params.speed_multiplier = 1.2;
             } else {
                 return null;
             }
@@ -1829,6 +2066,9 @@
                         const nat = cp[cp[fIdx][1]];
                         fName = nat ? (cp[nat[0]] || 'goalSelector') : 'goalSelector';
                     }
+                    if (fName.includes('21346') || /target/i.test(fName)) {
+                        fName = 'targetSelector';
+                    }
                     stack.push({ isSelector: true, name: fName });
                 } else if (op === 0xb5) { // putfield
                     pc += 2;
@@ -1848,16 +2088,19 @@
                     const mIdx = (code[++pc] << 8) | code[++pc];
                     const method = resolveMethod(mIdx);
                     if (method && method.name === '<init>') {
-                        const simpleName = method.className.split('/').pop().split('$').pop();
+                        const rawClass = method.className.split('/').pop();
+                        const parts = rawClass.split('$');
+                        let simpleName = parts.pop();
+                        if (/^\d+$/.test(simpleName)) {
+                            simpleName = rawClass;
+                        }
                         // Find the corresponding 'new' on stack
                         const args = [];
                         while (stack.length > 0) {
                             const top = stack.pop();
-                            if (top && top.isNew && (top.className === method.className || top.className.endsWith('/' + simpleName) || top.className === simpleName)) {
-                                // In JVM bytecode, `dup` duplicates the uninitialized ref. invokespecial consumes one as 'this'.
-                                // If another matching isNew sits directly below on the stack, pop it so only the initialized goal remains.
+                            if (top && top.isNew && (top.className === method.className || top.className.endsWith('/' + rawClass) || top.className.endsWith('/' + simpleName) || top.className === simpleName || top.className === rawClass)) {
                                 if (stack.length > 0 && stack[stack.length - 1] && stack[stack.length - 1].isNew &&
-                                    (stack[stack.length - 1].className === method.className || stack[stack.length - 1].className.endsWith('/' + simpleName) || stack[stack.length - 1].className === simpleName)) {
+                                    (stack[stack.length - 1].className === method.className || stack[stack.length - 1].className.endsWith('/' + rawClass) || stack[stack.length - 1].className.endsWith('/' + simpleName) || stack[stack.length - 1].className === simpleName || stack[stack.length - 1].className === rawClass)) {
                                     stack.pop();
                                 }
                                 stack.push({ isInstantiatedGoal: true, className: simpleName, args: args.reverse() });

@@ -104,6 +104,7 @@ class ModParser {
             entityLootTables: [],
             blockLootTables: [],
             recipes: [],
+            biomeModifiers: [],
             titles: {},
             blocksAndItems: [],
             items: [],
@@ -517,6 +518,14 @@ class ModParser {
                     modInfo.recipes.push({ path, name: basename.replace(/\.json$/i, ''), json: r });
                 } catch(e) {}
             }
+            // Forge Biome Modifiers & Biome Tags (e.g. data/<namespace>/forge/biome_modifier/*.json)
+            else if (/data\/[^/]+\/forge\/biome_modifier\/.*\.json$/i.test(lower) || /data\/[^/]+\/tags\/(?:worldgen\/)?biome\/.*\.json$/i.test(lower)) {
+                try {
+                    const text = await entry.async('text');
+                    const bm = JSON.parse(text);
+                    modInfo.biomeModifiers.push({ path, name: basename.replace(/\.json$/i, ''), json: bm });
+                } catch(e) {}
+            }
             // Titles / Ranks (e.g. data/<namespace>/titles/eldritch.json)
             else if (/data\/[^/]+\/titles?\/.*\.json$/i.test(lower)) {
                 try {
@@ -553,6 +562,127 @@ class ModParser {
                     entityDimensions[entName] = { width: w, height: h };
                 }
             }
+        }
+
+        // Scan for Entity Dimensions from Java bytecode registry classes (Forge DeferredRegister, Fabric FabricEntityTypeBuilder)
+        for (const cls of modInfo.entityBehaviorClasses) {
+            if (!cls.data || cls.data.byteLength < 30) continue;
+            try {
+                const u8 = cls.data;
+                const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+                if (view.getUint32(0) !== 0xCAFEBABE) continue;
+
+                const cpCount = view.getUint16(8);
+                const cp = new Array(cpCount);
+                const cpTags = new Uint8Array(cpCount);
+                let offset = 10;
+                const textDecoder = new TextDecoder('utf-8');
+                let hasEntityTypeOrSized = false;
+
+                for (let i = 1; i < cpCount; i++) {
+                    const tag = view.getUint8(offset++);
+                    cpTags[i] = tag;
+                    if (tag === 1) { // Utf8
+                        const len = view.getUint16(offset); offset += 2;
+                        const str = textDecoder.decode(new Uint8Array(u8.buffer, u8.byteOffset + offset, len));
+                        cp[i] = str;
+                        offset += len;
+                        if (str === 'm_20699_' || str === 'sized' || str === 'EntityDimensions' || str === 'registerEntity') {
+                            hasEntityTypeOrSized = true;
+                        }
+                    } else if (tag === 3) {
+                        cp[i] = view.getInt32(offset); offset += 4;
+                    } else if (tag === 4) {
+                        cp[i] = view.getFloat32(offset); offset += 4;
+                    } else if (tag === 5 || tag === 6) {
+                        offset += 8; i++;
+                    } else if (tag === 7 || tag === 8) {
+                        cp[i] = view.getUint16(offset); offset += 2;
+                    } else if (tag >= 9 && tag <= 12) {
+                        cp[i] = [view.getUint16(offset), view.getUint16(offset + 2)]; offset += 4;
+                    } else if (tag === 15) { offset += 3; }
+                    else if (tag === 16 || tag === 19 || tag === 20) { offset += 2; }
+                    else if (tag === 17 || tag === 18) { offset += 4; }
+                }
+
+                if (!hasEntityTypeOrSized) continue;
+
+                const resolveMethod = mIdx => {
+                    const arr = cp[mIdx];
+                    if (!arr || !Array.isArray(arr)) return { name: '' };
+                    const nat = cp[arr[1]];
+                    return { name: nat ? (cp[nat[0]] || '') : '' };
+                };
+
+                offset += 6; // access, thisClass, superClass
+                const ifCount = view.getUint16(offset); offset += 2 + ifCount * 2;
+                const fCount = view.getUint16(offset); offset += 2;
+                for (let f = 0; f < fCount; f++) {
+                    offset += 6;
+                    const ac = view.getUint16(offset); offset += 2;
+                    for (let a = 0; a < ac; a++) { offset += 2; const l = view.getUint32(offset); offset += 4 + l; }
+                }
+
+                const mCount = view.getUint16(offset); offset += 2;
+                for (let m = 0; m < mCount; m++) {
+                    offset += 6;
+                    const ac = view.getUint16(offset); offset += 2;
+                    for (let a = 0; a < ac; a++) {
+                        const aName = cp[view.getUint16(offset)] || ''; offset += 2;
+                        const aLen = view.getUint32(offset); offset += 4;
+                        if (aName === 'Code') {
+                            offset += 4;
+                            const codeLen = view.getUint32(offset); offset += 4;
+                            const code = new Uint8Array(u8.buffer, u8.byteOffset + offset, codeLen);
+                            offset += codeLen;
+                            const exLen = view.getUint16(offset); offset += 2 + exLen * 8;
+                            const subAc = view.getUint16(offset); offset += 2;
+                            for (let sa = 0; sa < subAc; sa++) { offset += 2; const sl = view.getUint32(offset); offset += 4 + sl; }
+
+                            let lastW = null, lastH = null;
+                            const stack = [];
+                            for (let pc = 0; pc < code.length; pc++) {
+                                const op = code[pc];
+                                if (op === 0x12) {
+                                    const idx = code[++pc];
+                                    stack.push(cpTags[idx] === 8 ? cp[cp[idx]] : cp[idx]);
+                                } else if (op === 0x13) {
+                                    const idx = (code[++pc] << 8) | code[++pc];
+                                    stack.push(cpTags[idx] === 8 ? cp[cp[idx]] : cp[idx]);
+                                } else if (op === 0x0b || op === 0x0c || op === 0x0d) {
+                                    stack.push(op - 0x0b);
+                                } else if (op === 0xb6 || op === 0xb8) {
+                                    const mIdx = (code[++pc] << 8) | code[++pc];
+                                    const method = resolveMethod(mIdx);
+                                    if (method.name === 'm_20699_' || method.name === 'sized') {
+                                        const h = stack.pop();
+                                        const w = stack.pop();
+                                        if (typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0) {
+                                            lastW = Math.round(w * 100) / 100;
+                                            lastH = Math.round(h * 100) / 100;
+                                        }
+                                    } else if (method.name === 'registerEntity' || method.name === 'register' || method.name === 'build') {
+                                        let entId = null;
+                                        while (stack.length > 0) {
+                                            const top = stack.pop();
+                                            if (typeof top === 'string' && /^[a-z0-9_]+$/.test(top)) {
+                                                entId = top.toLowerCase();
+                                                break;
+                                            }
+                                        }
+                                        if (entId && lastW !== null && lastH !== null) {
+                                            entityDimensions[entId] = { width: lastW, height: lastH };
+                                            lastW = null; lastH = null;
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            offset += aLen;
+                        }
+                    }
+                }
+            } catch (e) {}
         }
 
         // 4. Synthesize Entities
@@ -1082,13 +1212,17 @@ class ModParser {
                 if (detectedDimensions) {
                     ent.collision_width = detectedDimensions.width;
                     ent.collision_height = detectedDimensions.height;
+                    ent.dimensions = { width: detectedDimensions.width, height: detectedDimensions.height };
+                } else if (!ent.dimensions && (entityDimensions[cleanId] || entityDimensions[idAlpha])) {
+                    const d = entityDimensions[cleanId] || entityDimensions[idAlpha];
+                    ent.collision_width = d.width;
+                    ent.collision_height = d.height;
+                    ent.dimensions = { width: d.width, height: d.height };
                 }
 
-                if (Object.keys(finalComponents).length > 0) {
-                    ent.forgeGoals = matchedGoals;
-                    ent.aiGoals = matchedGoals;
-                    ent.behaviorComponents = finalComponents;
-                }
+                ent.forgeGoals = matchedGoals || [];
+                ent.aiGoals = matchedGoals || [];
+                ent.behaviorComponents = finalComponents || {};
 
                 // Modular bytecode-driven archetype determination for ALL mods:
                 let arch = null;
@@ -1096,10 +1230,13 @@ class ModParser {
                 // Priority 1: Direct navigation or move controller from Java bytecode
                 if (detectedNavigation === 'flying') arch = 'flying';
                 else if (detectedNavigation === 'aquatic') arch = 'aquatic';
+                else if (detectedNavigation === 'amphibious') arch = 'amphibious';
 
                 // Priority 2: Flight or swim behavior components
                 if (!arch) {
-                    if (finalComponents['minecraft:behavior.random_hover'] || finalComponents['minecraft:behavior.circle_around_anchor'] || finalComponents['minecraft:behavior.swoop_attack']) {
+                    if (finalComponents['minecraft:behavior.move_to_land'] && finalComponents['minecraft:behavior.move_to_water']) {
+                        arch = 'amphibious';
+                    } else if (finalComponents['minecraft:behavior.random_hover'] || finalComponents['minecraft:behavior.circle_around_anchor'] || finalComponents['minecraft:behavior.swoop_attack']) {
                         arch = 'flying';
                     } else if (finalComponents['minecraft:behavior.random_swim'] || finalComponents['minecraft:behavior.swim_idle']) {
                         arch = 'aquatic';
@@ -1118,10 +1255,11 @@ class ModParser {
                     }
                 }
 
-                // Priority 4: Java interfaces (NeutralMob, FlyingAnimal, Enemy)
+                // Priority 4: Java interfaces (ISemiAquatic, NeutralMob, FlyingAnimal, Enemy)
                 if (!arch && detectedInterfaces.length > 0) {
                     for (const iface of detectedInterfaces) {
                         const il = iface.toLowerCase();
+                        if (il.includes('semiaquatic')) { arch = 'amphibious'; break; }
                         if (il.includes('neutralmob')) { arch = 'neutral'; break; }
                         if (il.includes('flyinganimal')) { arch = 'flying'; break; }
                         if (il.includes('enemy')) { arch = 'hostile'; break; }
@@ -1158,7 +1296,9 @@ class ModParser {
         // Pass 5.5: Match & Attach Entity Loot Tables & Drops
         for (const ent of modInfo.entities) {
             const entId = (ent.id || '').toLowerCase();
-            const cleanNoMod = entId.replace(new RegExp(`^${modInfo.modId}_`), '');
+            const cleanNoMod = (modInfo.modId && entId.startsWith(modInfo.modId.toLowerCase() + '_'))
+                ? entId.substring(modInfo.modId.length + 1)
+                : entId;
             const matchedLoot = (modInfo.entityLootTables || []).find(lt => {
                 const ltName = lt.name.toLowerCase();
                 const ltPath = lt.path ? lt.path.toLowerCase() : '';
@@ -1176,6 +1316,14 @@ class ModParser {
                 ent.lootTablePath = matchedLoot.path;
                 ent.lootDrops = ModParser.summarizeLootDrops(matchedLoot.json, modInfo.modId);
             }
+        }
+
+        // Pass 5.6: Determine & Attach Entity Spawn Rules & Biomes
+        for (const ent of modInfo.entities) {
+            const spawnRule = ModParser.determineEntitySpawnRule(ent, modInfo);
+            ent.spawnRule = spawnRule;
+            ent.biomes = spawnRule.biomes;
+            ent.spawnPlacement = spawnRule.placement;
         }
 
         // Pass 6: Extract and convert all custom Blocks (3D models, behaviors, materials)
@@ -1199,21 +1347,32 @@ class ModParser {
 
         for (const pool of lootJson.pools) {
             let conditionText = '';
+            let playerKillOnly = false;
+            let chance = 1.0;
+            let lootingBonus = 0;
+
             if (Array.isArray(pool.conditions)) {
                 for (const cond of pool.conditions) {
                     const c = (cond.condition || '').replace(/^minecraft:/, '');
                     if (c === 'killed_by_player') {
                         conditionText = 'Player Kill Only';
+                        playerKillOnly = true;
                     } else if (c === 'random_chance') {
-                        conditionText = `${Math.round((cond.chance || 0) * 100)}% Chance`;
+                        chance = cond.chance != null ? cond.chance : 1.0;
+                        conditionText = `${Math.round(chance * 100)}% Chance`;
                     } else if (c === 'random_chance_with_looting') {
-                        conditionText = `${Math.round((cond.chance || 0) * 100)}% (+${Math.round((cond.looting_multiplier || 0) * 100)}% Looting)`;
+                        chance = cond.chance != null ? cond.chance : 1.0;
+                        lootingBonus = cond.looting_multiplier != null ? cond.looting_multiplier : 0.1;
+                        conditionText = `${Math.round(chance * 100)}% (+${Math.round(lootingBonus * 100)}% Looting)`;
                     }
                 }
             }
 
             if (Array.isArray(pool.entries)) {
                 for (const entry of pool.entries) {
+                    const rawType = (entry.type || '').replace(/^minecraft:/, '');
+                    if (rawType === 'empty') continue;
+
                     const rawName = entry.name || entry.item || 'Unknown Item';
                     let min = 1, max = 1;
                     if (Array.isArray(entry.functions)) {
@@ -1230,12 +1389,187 @@ class ModParser {
                         item: rawName,
                         cleanName,
                         count: min === max ? `${min}` : `${min}-${max}`,
+                        min,
+                        max,
+                        chance,
+                        looting: lootingBonus > 0,
+                        lootingBonus: Math.round(lootingBonus * 100) / 100,
+                        playerKillOnly,
                         condition: conditionText || 'Normal Drop'
                     });
                 }
             }
         }
         return drops;
+    }
+
+    /**
+     * Determines Bedrock Spawn Rule & Biome filters for an entity
+     */
+    static determineEntitySpawnRule(ent, modInfo = {}) {
+        const id = (ent.id || '').toLowerCase();
+        const name = (ent.name || '').toLowerCase();
+        const arch = ent.archetype || 'passive';
+
+        // 1. Biome detection based on id, name, and attributes
+        let biomes = [];
+        let placement = 'surface'; // 'surface' | 'underwater' | 'underground'
+        let popControl = (arch === 'hostile') ? 'monster' : ((arch === 'aquatic' || arch === 'water_animal') ? 'water_animal' : 'animal');
+        let weight = (arch === 'hostile') ? 40 : 30;
+        let herdMin = 1;
+        let herdMax = 3;
+        let lightMin = (arch === 'hostile') ? 0 : 7;
+        let lightMax = (arch === 'hostile') ? 7 : 15;
+
+        // Check if there are explicit biome modifiers in modInfo
+        if (modInfo.biomeModifiers && modInfo.biomeModifiers.length > 0) {
+            const cleanIdNoMod = (modInfo.modId && id.startsWith(modInfo.modId.toLowerCase() + '_'))
+                ? id.substring(modInfo.modId.length + 1)
+                : id;
+            for (const bm of modInfo.biomeModifiers) {
+                const j = bm.json || {};
+                const entities = j.entities || (j.entity ? [j.entity] : []);
+                const match = entities.some(e => {
+                    const eId = typeof e === 'string' ? e.toLowerCase().split(':').pop() : '';
+                    return eId === id || eId === cleanIdNoMod;
+                });
+                if (match && j.biomes) {
+                    const rawBiomes = Array.isArray(j.biomes) ? j.biomes : [j.biomes];
+                    rawBiomes.forEach(b => {
+                        const bStr = (typeof b === 'string' ? b : (b.tag || b.biome || '')).toLowerCase().split(':').pop().split('/').pop();
+                        if (bStr && !biomes.includes(bStr)) biomes.push(bStr);
+                    });
+                }
+            }
+        }
+
+        // Aquatic mobs
+        if (/(?:sea_serpent|hippocampus|siren|fish|shark|whale|clam|squid|water|dolphin|sea|marine|water_dragon)/i.test(id) ||
+            /(?:sea serpent|hippocampus|siren|fish|shark|whale|clam|squid|water|dolphin|sea)/i.test(name)) {
+            placement = 'underwater';
+            popControl = (arch === 'hostile') ? 'monster' : 'water_animal';
+            biomes = biomes.length > 0 ? biomes : ['ocean', 'deep_ocean', 'warm_ocean', 'frozen_ocean', 'river'];
+            weight = id.includes('dragon') || id.includes('serpent') ? 15 : 40;
+            herdMin = 1;
+            herdMax = id.includes('fish') ? 6 : 2;
+            lightMin = 0;
+            lightMax = 15;
+        }
+        // Frozen / Cold / Snow mobs
+        else if (/(?:ice_dragon|frost|snow|yeti|dread|polar|ice|cold|glacier|taiga)/i.test(id) ||
+                 /(?:ice dragon|frost|snow|yeti|dread|polar|ice|cold|glacier|taiga)/i.test(name)) {
+            biomes = biomes.length > 0 ? biomes : ['frozen', 'ice', 'cold', 'taiga', 'mountain'];
+            if (id.includes('dread')) {
+                popControl = 'monster';
+                weight = 50;
+            }
+            if (id.includes('ice_dragon')) {
+                weight = 10;
+                herdMin = 1;
+                herdMax = 1;
+                lightMin = 0;
+                lightMax = 15;
+            }
+        }
+        // Desert / Arid / Warm mobs
+        else if (/(?:death_?worm|cockatrice|sand|desert|mummy|camel|cactus|dune)/i.test(id) ||
+                 /(?:death worm|cockatrice|sand|desert|mummy|camel|cactus|dune)/i.test(name)) {
+            biomes = biomes.length > 0 ? biomes : ['desert', 'mesa', 'savanna'];
+            if (id.includes('death_?worm')) {
+                weight = 25;
+                herdMin = 1;
+                herdMax = 2;
+            }
+        }
+        // Jungle mobs
+        else if (/(?:amphithere|jungle|monkey|parrot|ocelot|jaguar)/i.test(id) ||
+                 /(?:amphithere|jungle|monkey|parrot|ocelot|jaguar)/i.test(name)) {
+            biomes = biomes.length > 0 ? biomes : ['jungle'];
+            if (id.includes('amphithere')) {
+                weight = 20;
+                herdMin = 1;
+                herdMax = 3;
+            }
+        }
+        // Forest / Woodland / Hills mobs
+        else if (/(?:pixie|hippogryph|wolf|fox|deer|boar|bear|forest|woodland|taiga)/i.test(id) ||
+                 /(?:pixie|hippogryph|wolf|fox|deer|boar|bear|forest|woodland|taiga)/i.test(name)) {
+            biomes = biomes.length > 0 ? biomes : ['forest', 'plains', 'taiga'];
+            if (id.includes('pixie')) {
+                popControl = 'ambient';
+                weight = 35;
+                herdMin = 2;
+                herdMax = 4;
+            } else if (id.includes('hippogryph')) {
+                weight = 20;
+                herdMin = 1;
+                herdMax = 2;
+            }
+        }
+        // Mountain / Rocky / Hill mobs
+        else if (/(?:cyclops|troll|gorgon|mountain|extreme_hills|hills|stymphalian)/i.test(id) ||
+                 /(?:cyclops|troll|gorgon|mountain|extreme hills|hills|stymphalian)/i.test(name)) {
+            biomes = biomes.length > 0 ? biomes : ['mountain', 'extreme_hills', 'hills'];
+            if (id.includes('troll')) {
+                placement = id.includes('cave') ? 'underground' : 'surface';
+            }
+            if (id.includes('cyclops') || id.includes('gorgon')) {
+                weight = 15;
+                herdMin = 1;
+                herdMax = 1;
+            }
+        }
+        // Swamp / Marsh mobs
+        else if (/(?:hydra|swamp|marsh|witch|slime|frog|bog)/i.test(id) ||
+                 /(?:hydra|swamp|marsh|witch|slime|frog|bog)/i.test(name)) {
+            biomes = biomes.length > 0 ? biomes : ['swamp'];
+            if (id.includes('hydra')) {
+                weight = 10;
+                herdMin = 1;
+                herdMax = 1;
+            }
+        }
+        // Fire / Lightning Dragon & Roost
+        else if (/(?:fire_dragon|lightning_dragon|dragon)/i.test(id) || /(?:fire dragon|lightning dragon|dragon)/i.test(name)) {
+            biomes = biomes.length > 0 ? biomes : ['mountain', 'hills', 'plains', 'desert'];
+            weight = 12;
+            herdMin = 1;
+            herdMax = 1;
+            lightMin = 0;
+            lightMax = 15;
+        }
+        // Nether mobs
+        else if (/(?:nether|wither|ghast|blaze|piglin|hoglin|magma)/i.test(id) ||
+                 /(?:nether|wither|ghast|blaze|piglin|hoglin|magma)/i.test(name)) {
+            biomes = biomes.length > 0 ? biomes : ['nether'];
+            placement = 'surface';
+            popControl = 'monster';
+            lightMin = 0;
+            lightMax = 15;
+        }
+        // Fallbacks
+        else {
+            if (arch === 'hostile') {
+                biomes = biomes.length > 0 ? biomes : ['plains', 'forest', 'desert', 'taiga', 'savanna'];
+                weight = 50;
+            } else {
+                biomes = biomes.length > 0 ? biomes : ['plains', 'forest', 'savanna'];
+                weight = 35;
+                herdMin = 2;
+                herdMax = 4;
+            }
+        }
+
+        return {
+            biomes: biomes,
+            placement: placement,
+            populationControl: popControl,
+            weight: weight,
+            herdMin: herdMin,
+            herdMax: herdMax,
+            lightMin: lightMin,
+            lightMax: lightMax
+        };
     }
 
     /**

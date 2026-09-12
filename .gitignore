@@ -11,6 +11,11 @@ obj/
 *.jar
 *.mcaddon
 *.mcpack
+*.zip
+BP/
+RP/
+bp/
+rp/
 output_verify.*
 test_converted.*
 
