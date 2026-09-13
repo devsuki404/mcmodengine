@@ -114,7 +114,8 @@ async function handleUploadedFiles(fileList) {
     if (ext === 'jar' || ext === 'zip') {
         showToast(`Inspecting ${file.name}...`);
         try {
-            currentMod = await ModParser.parseJar(file, status => {
+            const parseFn = (typeof ModParser !== 'undefined' && ModParser.parseJarWorker) ? ModParser.parseJarWorker.bind(ModParser) : ModParser.parseJar.bind(ModParser);
+            currentMod = await parseFn(file, status => {
                 const desc = document.querySelector('.dropzone-desc');
                 if (desc) desc.textContent = status.message;
             });
@@ -347,15 +348,54 @@ function renderEntitiesTab() {
     if (toolbar) toolbar.style.display = 'flex';
     updateSelectionUI();
 
-    currentMod.entities.forEach(ent => {
+    // Setup lazy thumbnail IntersectionObserver for high-performance rendering
+    if (!window._entityThumbObserver && typeof IntersectionObserver !== 'undefined') {
+        window._entityThumbObserver = new IntersectionObserver((entries, observer) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    const img = entry.target;
+                    observer.unobserve(img);
+                    const entId = img.getAttribute('data-lazy-ent');
+                    if (!entId || !currentMod || !currentMod.entities) return;
+                    const ent = currentMod.entities.find(e => e.id === entId);
+                    if (!ent || !ent.geometry) return;
+
+                    if (!ent.thumbnailUrl) {
+                        try {
+                            ent.thumbnailUrl = Viewport3D.renderThumbnail(ent.geometry, ent.textureImg, 80, 80);
+                            if (ent.thumbnailUrl) img.src = ent.thumbnailUrl;
+                        } catch (e) {}
+                    }
+                    if (!ent.textureImg && ent.textureUrl) {
+                        const tex = new Image();
+                        tex.crossOrigin = 'anonymous';
+                        tex.onload = () => {
+                            ent.textureImg = tex;
+                            try {
+                                const newThumb = Viewport3D.renderThumbnail(ent.geometry, tex, 80, 80);
+                                if (newThumb) {
+                                    ent.thumbnailUrl = newThumb;
+                                    img.src = newThumb;
+                                }
+                            } catch (e) {}
+                        };
+                        tex.src = ent.textureUrl;
+                    }
+                }
+            });
+        }, { rootMargin: '200px 0px' });
+    }
+
+    currentMod.entities.forEach((ent, idx) => {
         const isSelected = selectedEntityIds.has(ent.id);
         const card = document.createElement('div');
         card.className = `entity-card ${isSelected ? 'selected' : ''}`;
         card.id = `card-${ent.id}`;
 
-        // Initial 3D thumbnail render
+        // Render initial 3D thumbnail immediately for first 12 cards, lazy-render the rest
+        const isPriority = idx < 12;
         let initialThumb = ent.thumbnailUrl;
-        if (!initialThumb && ent.geometry) {
+        if (!initialThumb && ent.geometry && isPriority) {
             try {
                 initialThumb = Viewport3D.renderThumbnail(ent.geometry, ent.textureImg, 80, 80);
                 ent.thumbnailUrl = initialThumb;
@@ -364,8 +404,8 @@ function renderEntitiesTab() {
             }
         }
 
-        // Asynchronously load texture for high-fidelity textured 3D thumbnail
-        if (!ent.textureImg && ent.textureUrl) {
+        // Asynchronously load texture for high-fidelity textured 3D thumbnail on priority cards
+        if (isPriority && !ent.textureImg && ent.textureUrl) {
             const img = new Image();
             img.crossOrigin = 'anonymous';
             img.onload = () => {
@@ -390,7 +430,7 @@ function renderEntitiesTab() {
                 <input type="checkbox" class="entity-checkbox" data-id="${ent.id}" ${isSelected ? 'checked' : ''}>
             </div>
             <div class="entity-card-top">
-                <img class="entity-thumb" id="thumb-${ent.id}" src="${initialThumb || ent.textureUrl || 'data:image/svg+xml;utf8,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"50\" height=\"50\" fill=\"%23cbd5e1\"><rect width=\"50\" height=\"50\"/></svg>'}" alt="${ent.name}">
+                <img class="entity-thumb" id="thumb-${ent.id}" data-lazy-ent="${ent.id}" src="${initialThumb || ent.textureUrl || 'data:image/svg+xml;utf8,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"50\" height=\"50\" fill=\"%23cbd5e1\"><rect width=\"50\" height=\"50\"/></svg>'}" alt="${ent.name}">
                 <div class="entity-info">
                     <div class="entity-title">${ent.name}</div>
                     <div class="entity-id" id="ent-id-${ent.id}">${currentNamespace}:${ent.id}</div>
@@ -439,6 +479,10 @@ function renderEntitiesTab() {
         });
 
         grid.appendChild(card);
+        if (!isPriority && !initialThumb && window._entityThumbObserver) {
+            const thumbImg = card.querySelector('.entity-thumb');
+            if (thumbImg) window._entityThumbObserver.observe(thumbImg);
+        }
     });
 }
 

@@ -78,6 +78,129 @@ class ModParser {
     }
 
     /**
+     * Inspects a JAR (ZIP) file in a dedicated background Web Worker thread for zero UI lag.
+     * Automatically falls back to main-thread parseJar if Web Workers are not supported or restricted.
+     */
+    static async parseJarWorker(fileOrBlob, onProgress = () => {}) {
+        const canUseWorker = typeof Worker !== 'undefined' && typeof window !== 'undefined';
+        if (!canUseWorker) {
+            return this.parseJar(fileOrBlob, onProgress);
+        }
+
+        try {
+            return await new Promise(async (resolve, reject) => {
+                let worker = null;
+                try {
+                    worker = new Worker('js/parser-worker.js');
+                } catch (workerErr) {
+                    console.warn('Could not initialize parser-worker.js, falling back to main thread:', workerErr);
+                    return resolve(this.parseJar(fileOrBlob, onProgress));
+                }
+
+                const taskId = 'task_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+                let isComplete = false;
+
+                const cleanup = () => {
+                    if (worker) {
+                        worker.terminate();
+                        worker = null;
+                    }
+                };
+
+                worker.onmessage = e => {
+                    const data = e.data;
+                    if (!data || data.id !== taskId) return;
+
+                    if (data.type === 'progress') {
+                        onProgress(data.progress);
+                    } else if (data.type === 'success') {
+                        isComplete = true;
+                        cleanup();
+                        const modInfo = data.modInfo;
+
+                        // Rehydrate Blob / Object URLs on the main thread
+                        if (modInfo) {
+                            if (modInfo.customIcon && !modInfo.iconUrl) {
+                                try {
+                                    modInfo.iconUrl = URL.createObjectURL(new Blob([modInfo.customIcon], { type: 'image/png' }));
+                                } catch (e) {}
+                            }
+                            if (Array.isArray(modInfo.entities)) {
+                                for (const ent of modInfo.entities) {
+                                    if (ent.textureData && (!ent.textureUrl || ent.textureUrl.startsWith('blob:null'))) {
+                                        try {
+                                            ent.textureUrl = URL.createObjectURL(new Blob([ent.textureData], { type: 'image/png' }));
+                                        } catch (e) {}
+                                    }
+                                }
+                            }
+                            if (Array.isArray(modInfo.items)) {
+                                for (const item of modInfo.items) {
+                                    if (item.textureData && (!item.textureUrl || item.textureUrl.startsWith('blob:null'))) {
+                                        try {
+                                            item.textureUrl = URL.createObjectURL(new Blob([item.textureData], { type: 'image/png' }));
+                                        } catch (e) {}
+                                    }
+                                }
+                            }
+                            if (Array.isArray(modInfo.blocks)) {
+                                for (const block of modInfo.blocks) {
+                                    if (block.textureData && (!block.textureUrl || block.textureUrl.startsWith('blob:null'))) {
+                                        try {
+                                            block.textureUrl = URL.createObjectURL(new Blob([block.textureData], { type: 'image/png' }));
+                                        } catch (e) {}
+                                    }
+                                }
+                            }
+                        }
+
+                        resolve(modInfo);
+                    } else if (data.type === 'error') {
+                        isComplete = true;
+                        cleanup();
+                        reject(new Error(data.error ? data.error.message : 'Worker error'));
+                    }
+                };
+
+                worker.onerror = err => {
+                    if (!isComplete) {
+                        console.warn('Worker error event, falling back to main thread:', err);
+                        cleanup();
+                        this.parseJar(fileOrBlob, onProgress).then(resolve).catch(reject);
+                    }
+                };
+
+                onProgress({ phase: 'loading', message: 'Delegating mod to background thread...' });
+                let arrayBuffer = null;
+                if (fileOrBlob && typeof fileOrBlob.arrayBuffer === 'function') {
+                    try {
+                        arrayBuffer = await fileOrBlob.arrayBuffer();
+                    } catch (e) {}
+                }
+
+                if (arrayBuffer) {
+                    worker.postMessage({
+                        type: 'parse',
+                        id: taskId,
+                        fileOrBuffer: arrayBuffer,
+                        name: fileOrBlob.name
+                    }, [arrayBuffer]);
+                } else {
+                    worker.postMessage({
+                        type: 'parse',
+                        id: taskId,
+                        fileOrBuffer: fileOrBlob,
+                        name: fileOrBlob.name
+                    });
+                }
+            });
+        } catch (e) {
+            console.warn('Worker execution failed, running on main thread:', e);
+            return this.parseJar(fileOrBlob, onProgress);
+        }
+    }
+
+    /**
      * Inspects a JAR (ZIP) file and extracts all mod assets and entities.
      */
     static async parseJar(fileOrBlob, onProgress = () => {}) {
@@ -331,269 +454,286 @@ class ModParser {
         let fileIndex = 0;
         const totalFiles = fileNames.length;
 
-        for (const path of fileNames) {
-            if (++fileIndex % 80 === 0) {
-                onProgress({ phase: 'assets', message: `Extracting textures and models (${fileIndex}/${totalFiles})...` });
+        // Process files in parallel batches of 32 for optimal CPU concurrency
+        const BATCH_SIZE = 32;
+        for (let i = 0; i < totalFiles; i += BATCH_SIZE) {
+            const batch = fileNames.slice(i, i + BATCH_SIZE);
+            fileIndex += batch.length;
+            if (fileIndex % 96 === 0 || fileIndex >= totalFiles) {
+                onProgress({
+                    phase: 'assets',
+                    message: `Extracting textures and models (${fileIndex}/${totalFiles})...`,
+                    percent: Math.round((fileIndex / totalFiles) * 100)
+                });
                 await new Promise(r => setTimeout(r, 0));
             }
-            const entry = zip.file(path);
-            if (!entry || entry.dir) continue;
 
-            const lower = path.toLowerCase();
-            const basename = path.split('/').pop();
+            await Promise.all(batch.map(async path => {
+                const entry = zip.file(path);
+                if (!entry || entry.dir) return;
 
-            // Track raw file tree
-            modInfo.rawFiles.push({ path, size: entry._data ? entry._data.uncompressedSize : 0 });
+                const lower = path.toLowerCase();
+                const basename = path.split('/').pop();
 
-            // Entity Textures (supports Forge, NeoForge, Fabric, Quilt, GeckoLib, and custom models/*/ paths)
-            if (/assets\/[^/]+\/textures\/(?:models?\/(?!armor\/|gui\/|block|item)|entit(?:y|ies)\/|mobs?\/).*\.png$/i.test(lower)) {
-                const blob = await entry.async('blob');
-                const arrayBuffer = await entry.async('arraybuffer');
-                const url = URL.createObjectURL(blob);
-                const pathParts = path.split('/');
-                const parentFolder = pathParts.length > 2 ? pathParts[pathParts.length - 2] : '';
+                // Track raw file tree
+                modInfo.rawFiles.push({ path, size: entry._data ? entry._data.uncompressedSize : 0 });
 
-                const texObj = {
-                    path,
-                    name: basename,
-                    parentFolder,
-                    url,
-                    data: new Uint8Array(arrayBuffer),
-                    blob
-                };
-                modInfo.entityTextures.push(texObj);
-                const baseKey = basename.toLowerCase().replace(/\.png$/i, '');
-                textureMap[baseKey] = texObj;
-                textureMap[basename.toLowerCase()] = texObj;
-                if (parentFolder && !/^(?:entit(?:y|ies)|models?|textures)$/i.test(parentFolder)) {
-                    const cleanParent = parentFolder.toLowerCase().replace(/[^a-z0-9_]/g, '_');
-                    textureMap[cleanParent] = texObj;
-                    textureMap[`${cleanParent}_${baseKey}`] = texObj;
-                }
-            }
-            // Block Textures
-            else if (/assets\/[^/]+\/textures\/(?:block|blocks)\/.*\.png$/i.test(lower)) {
-                const blob = await entry.async('blob');
-                const arrayBuffer = await entry.async('arraybuffer');
-                const url = URL.createObjectURL(blob);
-                modInfo.blockTextures.push({
-                    path,
-                    name: basename,
-                    url,
-                    data: new Uint8Array(arrayBuffer),
-                    blob
-                });
-            }
-            // Item Textures
-            else if (/assets\/[^/]+\/textures\/(?:item|items)\/.*\.png$/i.test(lower)) {
-                const blob = await entry.async('blob');
-                const arrayBuffer = await entry.async('arraybuffer');
-                const url = URL.createObjectURL(blob);
-                modInfo.itemTextures.push({
-                    path,
-                    name: basename,
-                    url,
-                    data: new Uint8Array(arrayBuffer),
-                    blob
-                });
-            }
-            // Standalone Textures (armor, gui, etc.)
-            else if (/\.png$/i.test(lower)) {
-                const blob = await entry.async('blob');
-                const arrayBuffer = await entry.async('arraybuffer');
-                const url = URL.createObjectURL(blob);
-                const isIcon = lower.includes('icon') || basename.toLowerCase() === 'icon.png';
-                modInfo.standaloneTextures.push({
-                    path,
-                    name: basename,
-                    url,
-                    data: new Uint8Array(arrayBuffer),
-                    cat: isIcon ? 'Mod Icon' : 'Standalone'
-                });
-                if (isIcon && !modInfo.iconUrl) {
-                    modInfo.iconUrl = url;
-                }
-            }
-            // GeckoLib / Bedrock / Custom Geo JSON
-            else if (/\.geo\.json$/i.test(lower) || /assets\/[^/]+\/(?:geo|models\/entity)\/.*\.json$/i.test(lower)) {
-                try {
-                    const text = await entry.async('text');
-                    if (text.includes('"bones"') || text.includes('"minecraft:geometry"') || text.includes('format_version')) {
-                        modInfo.geoModels.push({ path, name: basename, content: text });
-                    }
-                } catch (e) {}
-            }
-            // Tabula Model Archives (.tbl)
-            else if (/\.tbl$/i.test(lower) || /assets\/[^/]+\/models\/tabula\/.*\.tbl$/i.test(lower)) {
-                try {
+                // Entity Textures (supports Forge, NeoForge, Fabric, Quilt, GeckoLib, and custom models/*/ paths)
+                if (/assets\/[^/]+\/textures\/(?:models?\/(?!armor\/|gui\/|block|item)|entit(?:y|ies)\/|mobs?\/).*\.png$/i.test(lower)) {
                     const arrayBuffer = await entry.async('arraybuffer');
-                    if (typeof JSZip !== 'undefined') {
-                        const tblZip = await JSZip.loadAsync(arrayBuffer);
-                        const modelEntry = tblZip.file('model.json') || Object.values(tblZip.files).find(f => f.name && f.name.endsWith('.json'));
-                        if (modelEntry) {
-                            const modelJson = await modelEntry.async('text');
-                            const cleanName = basename.replace(/\.tbl$/i, '').toLowerCase();
-                            const MC = typeof ModelConverter !== 'undefined' ? ModelConverter : null;
-                            if (MC && MC.parseTabula) {
-                                const geo = MC.parseTabula(modelJson, cleanName);
-                                if (geo && geo.bones && geo.bones.length > 0) {
-                                    modInfo.geoModels.push({
-                                        path,
-                                        name: `${cleanName}.geo.json`,
-                                        content: JSON.stringify(geo),
-                                        geometry: geo
-                                    });
+                    const data = new Uint8Array(arrayBuffer);
+                    const blob = (typeof Blob !== 'undefined') ? new Blob([data], { type: 'image/png' }) : null;
+                    const url = (blob && typeof URL !== 'undefined' && URL.createObjectURL) ? URL.createObjectURL(blob) : null;
+                    const pathParts = path.split('/');
+                    const parentFolder = pathParts.length > 2 ? pathParts[pathParts.length - 2] : '';
+
+                    const texObj = {
+                        path,
+                        name: basename,
+                        parentFolder,
+                        url,
+                        data,
+                        blob
+                    };
+                    modInfo.entityTextures.push(texObj);
+                    const baseKey = basename.toLowerCase().replace(/\.png$/i, '');
+                    textureMap[baseKey] = texObj;
+                    textureMap[basename.toLowerCase()] = texObj;
+                    if (parentFolder && !/^(?:entit(?:y|ies)|models?|textures)$/i.test(parentFolder)) {
+                        const cleanParent = parentFolder.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                        textureMap[cleanParent] = texObj;
+                        textureMap[`${cleanParent}_${baseKey}`] = texObj;
+                    }
+                }
+                // Block Textures
+                else if (/assets\/[^/]+\/textures\/(?:block|blocks)\/.*\.png$/i.test(lower)) {
+                    const arrayBuffer = await entry.async('arraybuffer');
+                    const data = new Uint8Array(arrayBuffer);
+                    const blob = (typeof Blob !== 'undefined') ? new Blob([data], { type: 'image/png' }) : null;
+                    const url = (blob && typeof URL !== 'undefined' && URL.createObjectURL) ? URL.createObjectURL(blob) : null;
+                    modInfo.blockTextures.push({
+                        path,
+                        name: basename,
+                        url,
+                        data,
+                        blob
+                    });
+                }
+                // Item Textures
+                else if (/assets\/[^/]+\/textures\/(?:item|items)\/.*\.png$/i.test(lower)) {
+                    const arrayBuffer = await entry.async('arraybuffer');
+                    const data = new Uint8Array(arrayBuffer);
+                    const blob = (typeof Blob !== 'undefined') ? new Blob([data], { type: 'image/png' }) : null;
+                    const url = (blob && typeof URL !== 'undefined' && URL.createObjectURL) ? URL.createObjectURL(blob) : null;
+                    modInfo.itemTextures.push({
+                        path,
+                        name: basename,
+                        url,
+                        data,
+                        blob
+                    });
+                }
+                // Standalone Textures (armor, gui, etc.)
+                else if (/\.png$/i.test(lower)) {
+                    const arrayBuffer = await entry.async('arraybuffer');
+                    const data = new Uint8Array(arrayBuffer);
+                    const blob = (typeof Blob !== 'undefined') ? new Blob([data], { type: 'image/png' }) : null;
+                    const url = (blob && typeof URL !== 'undefined' && URL.createObjectURL) ? URL.createObjectURL(blob) : null;
+                    const isIcon = lower.includes('icon') || basename.toLowerCase() === 'icon.png';
+                    modInfo.standaloneTextures.push({
+                        path,
+                        name: basename,
+                        url,
+                        data,
+                        cat: isIcon ? 'Mod Icon' : 'Standalone'
+                    });
+                    if (isIcon && !modInfo.iconUrl && url) {
+                        modInfo.iconUrl = url;
+                    }
+                }
+                // GeckoLib / Bedrock / Custom Geo JSON
+                else if (/\.geo\.json$/i.test(lower) || /assets\/[^/]+\/(?:geo|models\/entity)\/.*\.json$/i.test(lower)) {
+                    try {
+                        const text = await entry.async('text');
+                        if (text.includes('"bones"') || text.includes('"minecraft:geometry"') || text.includes('format_version')) {
+                            modInfo.geoModels.push({ path, name: basename, content: text });
+                        }
+                    } catch (e) {}
+                }
+                // Tabula Model Archives (.tbl)
+                else if (/\.tbl$/i.test(lower) || /assets\/[^/]+\/models\/tabula\/.*\.tbl$/i.test(lower)) {
+                    try {
+                        const arrayBuffer = await entry.async('arraybuffer');
+                        if (typeof JSZip !== 'undefined') {
+                            const tblZip = await JSZip.loadAsync(arrayBuffer);
+                            const modelEntry = tblZip.file('model.json') || Object.values(tblZip.files).find(f => f.name && f.name.endsWith('.json'));
+                            if (modelEntry) {
+                                const modelJson = await modelEntry.async('text');
+                                const cleanName = basename.replace(/\.tbl$/i, '').toLowerCase();
+                                const MC = typeof ModelConverter !== 'undefined' ? ModelConverter : null;
+                                if (MC && MC.parseTabula) {
+                                    const geo = MC.parseTabula(modelJson, cleanName);
+                                    if (geo && geo.bones && geo.bones.length > 0) {
+                                        modInfo.geoModels.push({
+                                            path,
+                                            name: `${cleanName}.geo.json`,
+                                            content: JSON.stringify(geo),
+                                            geometry: geo
+                                        });
+                                    }
                                 }
                             }
                         }
-                    }
-                } catch (e) {}
-            }
-            // GeckoLib / Bedrock Animation JSON
-            else if (/assets\/[^/]+\/animations?\/.*\.json$/i.test(lower) || /\.animation\.json$/i.test(lower) || (/\.json$/i.test(lower) && lower.includes('anim'))) {
-                const text = await entry.async('text');
-                modInfo.animationFiles.push({ path, name: basename, content: text });
-            }
-            // Java source models & behavior code (if source jar, mod, or decompiled)
-            else if (/\.java$/i.test(lower)) {
-                const text = await entry.async('text');
-                if (text.includes('AnimationDefinition') || text.includes('KeyframeAnimations')) {
-                    modInfo.javaAnimations.push({ path, name: basename, content: text });
+                    } catch (e) {}
                 }
-                if (text.includes('Model') || text.includes('setupAnim') || text.includes('setRotationAngles') || text.includes('ModelPart') || text.includes('EntityModel') || text.includes('TexturedModelData')) {
-                    modInfo.javaModels.push({ path, name: basename, content: text });
+                // GeckoLib / Bedrock Animation JSON
+                else if (/assets\/[^/]+\/animations?\/.*\.json$/i.test(lower) || /\.animation\.json$/i.test(lower) || (/\.json$/i.test(lower) && lower.includes('anim'))) {
+                    const text = await entry.async('text');
+                    modInfo.animationFiles.push({ path, name: basename, content: text });
                 }
-                if (text.includes('goalSelector') || text.includes('targetSelector') || text.includes('registerGoals') || text.includes('initGoals') || lower.includes('entity') || text.includes('extends Goal') || text.includes('implements Goal')) {
-                    modInfo.entityBehaviorSources.push({ path, name: basename, content: text });
+                // Java source models & behavior code (if source jar, mod, or decompiled)
+                else if (/\.java$/i.test(lower)) {
+                    const text = await entry.async('text');
+                    if (text.includes('AnimationDefinition') || text.includes('KeyframeAnimations')) {
+                        modInfo.javaAnimations.push({ path, name: basename, content: text });
+                    }
+                    if (text.includes('Model') || text.includes('setupAnim') || text.includes('setRotationAngles') || text.includes('ModelPart') || text.includes('EntityModel') || text.includes('TexturedModelData')) {
+                        modInfo.javaModels.push({ path, name: basename, content: text });
+                    }
+                    if (text.includes('goalSelector') || text.includes('targetSelector') || text.includes('registerGoals') || text.includes('initGoals') || lower.includes('entity') || text.includes('extends Goal') || text.includes('implements Goal')) {
+                        modInfo.entityBehaviorSources.push({ path, name: basename, content: text });
+                    }
+                    if (lower.includes('block') || text.includes('FabricBlockSettings') || text.includes('BlockBehaviour.Properties') || text.includes('Block.Properties') || text.includes('extends Block')) {
+                        modInfo.blockJavaSources = modInfo.blockJavaSources || [];
+                        modInfo.blockJavaSources.push({ path, name: basename, content: text });
+                    }
                 }
-                if (lower.includes('block') || text.includes('FabricBlockSettings') || text.includes('BlockBehaviour.Properties') || text.includes('Block.Properties') || text.includes('extends Block')) {
-                    modInfo.blockJavaSources = modInfo.blockJavaSources || [];
-                    modInfo.blockJavaSources.push({ path, name: basename, content: text });
-                }
-            }
-            // Java class models (*.class) & entity/item/block behavior classes
-            else if (/\.class$/i.test(lower)) {
-                try {
-                    const data = await entry.async('uint8array');
-                    if (lower.includes('item') || lower.includes('food') || lower.includes('armor') || lower.includes('weapon') || lower.includes('tool')) {
-                        modInfo.itemClasses.push({ path, name: basename, data });
-                    }
-                    if (lower.includes('block')) {
-                        modInfo.blockClasses.push({ path, name: basename, data });
-                    }
-                    if (lower.includes('render') && (lower.includes('block') || lower.includes('tile'))) {
-                        modInfo.blockRenderers = modInfo.blockRenderers || [];
-                        modInfo.blockRenderers.push({ path, name: basename, data });
-                    }
-                    if (lower.includes('model') || lower.includes('entity') || lower.includes('render') || lower.includes('mob') || lower.includes('goal')) {
-                        const isNonBehavior = /[\/\\](?:animations?|render(?:ers?|ing)?|client|mixin|items?|models?)[\/\\]/i.test(lower);
-                        if (!isNonBehavior && (lower.includes('entity') || lower.includes('mob') || lower.includes('goal') || lower.includes('animal'))) {
-                            modInfo.entityBehaviorClasses.push({ path, name: basename, data });
+                // Java class models (*.class) & entity/item/block behavior classes
+                else if (/\.class$/i.test(lower)) {
+                    try {
+                        const data = await entry.async('uint8array');
+                        if (lower.includes('item') || lower.includes('food') || lower.includes('armor') || lower.includes('weapon') || lower.includes('tool')) {
+                            modInfo.itemClasses.push({ path, name: basename, data });
                         }
-                        const parsedGeo = ModelConverter.parseJavaClass(data, basename);
-                        if (parsedGeo && parsedGeo.bones && parsedGeo.bones.length > 0) {
-                            modInfo.classModels.push({
-                                path,
-                                name: basename,
-                                className: basename.replace(/\.class$/i, ''),
-                                geometry: parsedGeo
-                            });
+                        if (lower.includes('block')) {
+                            modInfo.blockClasses.push({ path, name: basename, data });
                         }
+                        if (lower.includes('render') && (lower.includes('block') || lower.includes('tile'))) {
+                            modInfo.blockRenderers = modInfo.blockRenderers || [];
+                            modInfo.blockRenderers.push({ path, name: basename, data });
+                        }
+                        if (lower.includes('model') || lower.includes('entity') || lower.includes('render') || lower.includes('mob') || lower.includes('goal')) {
+                            const isNonBehavior = /[\/\\](?:animations?|render(?:ers?|ing)?|client|mixin|items?|models?)[\/\\]/i.test(lower);
+                            if (!isNonBehavior && (lower.includes('entity') || lower.includes('mob') || lower.includes('goal') || lower.includes('animal'))) {
+                                modInfo.entityBehaviorClasses.push({ path, name: basename, data });
+                            }
+                            const parsedGeo = ModelConverter.parseJavaClass(data, basename);
+                            if (parsedGeo && parsedGeo.bones && parsedGeo.bones.length > 0) {
+                                modInfo.classModels.push({
+                                    path,
+                                    name: basename,
+                                    className: basename.replace(/\.class$/i, ''),
+                                    geometry: parsedGeo
+                                });
+                            }
+                        }
+                    } catch (e) {}
+                }
+                // Block States (assets/<namespace>/blockstates/*.json)
+                else if (/assets\/[^/]+\/blockstates\/.*\.json$/i.test(lower)) {
+                    try {
+                        const text = await entry.async('text');
+                        const json = JSON.parse(text);
+                        modInfo.blockStates.push({ path, name: basename, json, content: text });
+                    } catch (e) {
+                        modInfo.blockStates.push({ path, name: basename });
                     }
-                } catch (e) {}
-            }
-            // Block States (assets/<namespace>/blockstates/*.json)
-            else if (/assets\/[^/]+\/blockstates\/.*\.json$/i.test(lower)) {
-                try {
-                    const text = await entry.async('text');
-                    const json = JSON.parse(text);
-                    modInfo.blockStates.push({ path, name: basename, json, content: text });
-                } catch (e) {
-                    modInfo.blockStates.push({ path, name: basename });
                 }
-            }
-            // Block / Item models
-            else if (/assets\/[^/]+\/models\/block\/.*\.json$/i.test(lower)) {
-                try {
-                    const text = await entry.async('text');
-                    const json = JSON.parse(text);
-                    modInfo.blockModels.push({ path, name: basename, json, content: text });
-                } catch (e) {
-                    modInfo.blockModels.push({ path, name: basename });
+                // Block / Item models
+                else if (/assets\/[^/]+\/models\/block\/.*\.json$/i.test(lower)) {
+                    try {
+                        const text = await entry.async('text');
+                        const json = JSON.parse(text);
+                        modInfo.blockModels.push({ path, name: basename, json, content: text });
+                    } catch (e) {
+                        modInfo.blockModels.push({ path, name: basename });
+                    }
                 }
-            }
-            else if (/assets\/[^/]+\/models\/item\/.*\.json$/i.test(lower)) {
-                try {
-                    const text = await entry.async('text');
-                    const json = JSON.parse(text);
-                    modInfo.itemModels.push({ path, name: basename, json, content: text });
-                } catch (e) {
-                    modInfo.itemModels.push({ path, name: basename });
+                else if (/assets\/[^/]+\/models\/item\/.*\.json$/i.test(lower)) {
+                    try {
+                        const text = await entry.async('text');
+                        const json = JSON.parse(text);
+                        modInfo.itemModels.push({ path, name: basename, json, content: text });
+                    } catch (e) {
+                        modInfo.itemModels.push({ path, name: basename });
+                    }
                 }
-            }
-            // Mod Icon
-            else if (lower.endsWith('icon.png') || lower.includes('/icon.png')) {
-                try {
-                    const blob = await entry.async('blob');
-                    const arrayBuffer = await entry.async('arraybuffer');
-                    modInfo.customIcon = new Uint8Array(arrayBuffer);
-                    modInfo.iconUrl = URL.createObjectURL(blob);
-                    modInfo.standaloneTextures.push({
-                        path,
-                        name: 'Mod Icon',
-                        url: modInfo.iconUrl,
-                        cat: 'Icon'
-                    });
-                } catch(e) {}
-            }
-            // Entity Type Tags (e.g. data/<namespace>/tags/entity_types/allowed.json)
-            else if (/data\/[^/]+\/tags\/entity_types?\/.*\.json$/i.test(lower) || /data\/minecraft\/tags\/entity_types?\/.*\.json$/i.test(lower)) {
-                try {
-                    const text = await entry.async('text');
-                    const t = JSON.parse(text);
-                    modInfo.entityTags.push({ path, name: basename.replace(/\.json$/i, ''), values: t.values || [] });
-                } catch(e) {}
-            }
-            // Entity Loot Tables (e.g. data/<namespace>/loot_tables/entities/eldritch_loot.json)
-            else if (/data\/[^/]+\/loot_tables?\/entities\/.*\.json$/i.test(lower)) {
-                try {
-                    const text = await entry.async('text');
-                    const l = JSON.parse(text);
-                    modInfo.entityLootTables.push({ path, name: basename.replace(/\.json$/i, ''), json: l });
-                } catch(e) {}
-            }
-            // Block Loot Tables (e.g. data/<namespace>/loot_tables/blocks/soothing_lantern.json)
-            else if (/data\/[^/]+\/loot_tables?\/blocks\/.*\.json$/i.test(lower)) {
-                try {
-                    const text = await entry.async('text');
-                    const bl = JSON.parse(text);
-                    modInfo.blockLootTables.push({ path, name: basename.replace(/\.json$/i, ''), json: bl });
-                } catch(e) {}
-            }
-            // Recipes (e.g. data/<namespace>/recipes/soothing_lantern.json)
-            else if (/data\/[^/]+\/recipes?\/.*\.json$/i.test(lower)) {
-                try {
-                    const text = await entry.async('text');
-                    const r = JSON.parse(text);
-                    modInfo.recipes.push({ path, name: basename.replace(/\.json$/i, ''), json: r });
-                } catch(e) {}
-            }
-            // Forge Biome Modifiers & Biome Tags (e.g. data/<namespace>/forge/biome_modifier/*.json)
-            else if (/data\/[^/]+\/forge\/biome_modifier\/.*\.json$/i.test(lower) || /data\/[^/]+\/tags\/(?:worldgen\/)?biome\/.*\.json$/i.test(lower)) {
-                try {
-                    const text = await entry.async('text');
-                    const bm = JSON.parse(text);
-                    modInfo.biomeModifiers.push({ path, name: basename.replace(/\.json$/i, ''), json: bm });
-                } catch(e) {}
-            }
-            // Titles / Ranks (e.g. data/<namespace>/titles/eldritch.json)
-            else if (/data\/[^/]+\/titles?\/.*\.json$/i.test(lower)) {
-                try {
-                    const text = await entry.async('text');
-                    const tt = JSON.parse(text);
-                    modInfo.titles[basename.replace(/\.json$/i, '')] = tt.values || [];
-                } catch(e) {}
-            }
+                // Mod Icon
+                else if (lower.endsWith('icon.png') || lower.includes('/icon.png')) {
+                    try {
+                        const arrayBuffer = await entry.async('arraybuffer');
+                        const data = new Uint8Array(arrayBuffer);
+                        modInfo.customIcon = data;
+                        if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
+                            modInfo.iconUrl = URL.createObjectURL(new Blob([data], { type: 'image/png' }));
+                        }
+                        modInfo.standaloneTextures.push({
+                            path,
+                            name: 'Mod Icon',
+                            url: modInfo.iconUrl,
+                            cat: 'Icon'
+                        });
+                    } catch(e) {}
+                }
+                // Entity Type Tags (e.g. data/<namespace>/tags/entity_types/allowed.json)
+                else if (/data\/[^/]+\/tags\/entity_types?\/.*\.json$/i.test(lower) || /data\/minecraft\/tags\/entity_types?\/.*\.json$/i.test(lower)) {
+                    try {
+                        const text = await entry.async('text');
+                        const t = JSON.parse(text);
+                        modInfo.entityTags.push({ path, name: basename.replace(/\.json$/i, ''), values: t.values || [] });
+                    } catch(e) {}
+                }
+                // Entity Loot Tables (e.g. data/<namespace>/loot_tables/entities/eldritch_loot.json)
+                else if (/data\/[^/]+\/loot_tables?\/entities\/.*\.json$/i.test(lower)) {
+                    try {
+                        const text = await entry.async('text');
+                        const l = JSON.parse(text);
+                        modInfo.entityLootTables.push({ path, name: basename.replace(/\.json$/i, ''), json: l });
+                    } catch(e) {}
+                }
+                // Block Loot Tables (e.g. data/<namespace>/loot_tables/blocks/soothing_lantern.json)
+                else if (/data\/[^/]+\/loot_tables?\/blocks\/.*\.json$/i.test(lower)) {
+                    try {
+                        const text = await entry.async('text');
+                        const bl = JSON.parse(text);
+                        modInfo.blockLootTables.push({ path, name: basename.replace(/\.json$/i, ''), json: bl });
+                    } catch(e) {}
+                }
+                // Recipes (e.g. data/<namespace>/recipes/soothing_lantern.json)
+                else if (/data\/[^/]+\/recipes?\/.*\.json$/i.test(lower)) {
+                    try {
+                        const text = await entry.async('text');
+                        const r = JSON.parse(text);
+                        modInfo.recipes.push({ path, name: basename.replace(/\.json$/i, ''), json: r });
+                    } catch(e) {}
+                }
+                // Forge Biome Modifiers & Biome Tags (e.g. data/<namespace>/forge/biome_modifier/*.json)
+                else if (/data\/[^/]+\/forge\/biome_modifier\/.*\.json$/i.test(lower) || /data\/[^/]+\/tags\/(?:worldgen\/)?biome\/.*\.json$/i.test(lower)) {
+                    try {
+                        const text = await entry.async('text');
+                        const bm = JSON.parse(text);
+                        modInfo.biomeModifiers.push({ path, name: basename.replace(/\.json$/i, ''), json: bm });
+                    } catch(e) {}
+                }
+                // Titles / Ranks (e.g. data/<namespace>/titles/eldritch.json)
+                else if (/data\/[^/]+\/titles?\/.*\.json$/i.test(lower)) {
+                    try {
+                        const text = await entry.async('text');
+                        const tt = JSON.parse(text);
+                        modInfo.titles[basename.replace(/\.json$/i, '')] = tt.values || [];
+                    } catch(e) {}
+                }
+            }));
         }
 
         // Scan for Entity Dimensions (e.g. Fabric EntityDimensions.fixed(w, h) or Forge EntityType.Builder.sized)
