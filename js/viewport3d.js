@@ -611,29 +611,31 @@ class Viewport3D {
      * Static helper to render an offscreen 3D isometric thumbnail of an entity.
      */
     static renderThumbnail(geo, textureImgOrUrl, width = 72, height = 72) {
-        if (!geo || !geo.bones) return null;
+        if (!geo || !geo.bones || !Array.isArray(geo.bones)) return null;
 
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx.imageSmoothingEnabled = false;
+        try {
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.imageSmoothingEnabled = false;
 
-        // Calculate model bounding box to auto-center and auto-scale
-        let minX = Infinity, maxX = -Infinity;
-        let minY = Infinity, maxY = -Infinity;
-        let minZ = Infinity, maxZ = -Infinity;
+            // Calculate model bounding box to auto-center and auto-scale
+            let minX = Infinity, maxX = -Infinity;
+            let minY = Infinity, maxY = -Infinity;
+            let minZ = Infinity, maxZ = -Infinity;
 
-        for (const b of geo.bones) {
-            if (!b.cubes) continue;
-            for (const c of b.cubes) {
-                const [ox, oy, oz] = c.origin;
-                const [dx, dy, dz] = c.size;
-                minX = Math.min(minX, ox); maxX = Math.max(maxX, ox + dx);
-                minY = Math.min(minY, oy); maxY = Math.max(maxY, oy + dy);
-                minZ = Math.min(minZ, oz); maxZ = Math.max(maxZ, oz + dz);
+            for (const b of geo.bones) {
+                if (!b || !Array.isArray(b.cubes)) continue;
+                for (const c of b.cubes) {
+                    if (!c || !Array.isArray(c.origin) || !Array.isArray(c.size) || c.origin.length < 3 || c.size.length < 3) continue;
+                    const [ox, oy, oz] = c.origin;
+                    const [dx, dy, dz] = c.size;
+                    minX = Math.min(minX, ox); maxX = Math.max(maxX, ox + dx);
+                    minY = Math.min(minY, oy); maxY = Math.max(maxY, oy + dy);
+                    minZ = Math.min(minZ, oz); maxZ = Math.max(maxZ, oz + dz);
+                }
             }
-        }
 
         if (!isFinite(minX)) {
             minX = -8; maxX = 8; minY = 0; maxY = 16; minZ = -8; maxZ = 8;
@@ -700,6 +702,7 @@ class Viewport3D {
             const color = palette[bIdx % palette.length];
 
             for (const c of bone.cubes) {
+                if (!c || !Array.isArray(c.origin) || !Array.isArray(c.size) || c.origin.length < 3 || c.size.length < 3) continue;
                 const [ox, oy, oz] = c.origin;
                 const [dx, dy, dz] = c.size;
 
@@ -780,6 +783,10 @@ class Viewport3D {
         }
 
         return canvas.toDataURL('image/png');
+        } catch (e) {
+            console.warn('Viewport3D.renderThumbnail error:', e);
+            return null;
+        }
     }
 }
 

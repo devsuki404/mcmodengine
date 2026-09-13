@@ -356,8 +356,12 @@ function renderEntitiesTab() {
         // Initial 3D thumbnail render
         let initialThumb = ent.thumbnailUrl;
         if (!initialThumb && ent.geometry) {
-            initialThumb = Viewport3D.renderThumbnail(ent.geometry, ent.textureImg, 80, 80);
-            ent.thumbnailUrl = initialThumb;
+            try {
+                initialThumb = Viewport3D.renderThumbnail(ent.geometry, ent.textureImg, 80, 80);
+                ent.thumbnailUrl = initialThumb;
+            } catch (e) {
+                console.warn('Failed to render initial entity thumbnail:', e);
+            }
         }
 
         // Asynchronously load texture for high-fidelity textured 3D thumbnail
@@ -366,12 +370,14 @@ function renderEntitiesTab() {
             img.crossOrigin = 'anonymous';
             img.onload = () => {
                 ent.textureImg = img;
-                const newThumb = Viewport3D.renderThumbnail(ent.geometry, img, 80, 80);
-                if (newThumb) {
-                    ent.thumbnailUrl = newThumb;
-                    const thumbImg = document.getElementById(`thumb-${ent.id}`);
-                    if (thumbImg) thumbImg.src = newThumb;
-                }
+                try {
+                    const newThumb = Viewport3D.renderThumbnail(ent.geometry, img, 80, 80);
+                    if (newThumb) {
+                        ent.thumbnailUrl = newThumb;
+                        const thumbImg = document.getElementById(`thumb-${ent.id}`);
+                        if (thumbImg) thumbImg.src = newThumb;
+                    }
+                } catch (e) {}
             };
             img.src = ent.textureUrl;
         }
@@ -773,8 +779,17 @@ function renderFilteredItems() {
         let thumbContent = '';
         if (item.is3D && item.geometry && typeof Viewport3D !== 'undefined') {
             const thumbTex = item.textureUrl || item.textureData || null;
-            const thumbUrl = Viewport3D.renderThumbnail(item.geometry, thumbTex, 64, 64);
-            thumbContent = `<img class="entity-thumb" src="${thumbUrl}" alt="${item.displayName}" style="object-fit: contain;">`;
+            let thumbUrl = null;
+            try {
+                thumbUrl = Viewport3D.renderThumbnail(item.geometry, thumbTex, 64, 64);
+            } catch (e) {}
+            if (thumbUrl) {
+                thumbContent = `<img class="entity-thumb" src="${thumbUrl}" alt="${item.displayName}" style="object-fit: contain;">`;
+            } else if (item.textureUrl) {
+                thumbContent = `<img class="entity-thumb" src="${item.textureUrl}" alt="${item.displayName}">`;
+            } else {
+                thumbContent = `<div class="entity-thumb" style="display: flex; align-items: center; justify-content: center; font-size: 24px;">📦</div>`;
+            }
         } else if (item.textureUrl) {
             thumbContent = `<img class="entity-thumb" src="${item.textureUrl}" alt="${item.displayName}">`;
         } else {
@@ -1080,8 +1095,17 @@ function renderFilteredBlocks() {
         let thumbContent = '';
         if (block.geometry && typeof Viewport3D !== 'undefined') {
             const thumbTex = block.textureUrl || block.textureData || null;
-            const thumbUrl = Viewport3D.renderThumbnail(block.geometry, thumbTex, 64, 64);
-            thumbContent = `<img class="entity-thumb" src="${thumbUrl}" alt="${block.displayName}" style="object-fit: contain;">`;
+            let thumbUrl = null;
+            try {
+                thumbUrl = Viewport3D.renderThumbnail(block.geometry, thumbTex, 64, 64);
+            } catch (e) {}
+            if (thumbUrl) {
+                thumbContent = `<img class="entity-thumb" src="${thumbUrl}" alt="${block.displayName}" style="object-fit: contain;">`;
+            } else if (block.textureUrl) {
+                thumbContent = `<img class="entity-thumb" src="${block.textureUrl}" alt="${block.displayName}">`;
+            } else {
+                thumbContent = `<div class="entity-thumb" style="display: flex; align-items: center; justify-content: center; font-size: 24px;">🧱</div>`;
+            }
         } else if (block.textureUrl) {
             thumbContent = `<img class="entity-thumb" src="${block.textureUrl}" alt="${block.displayName}">`;
         } else {

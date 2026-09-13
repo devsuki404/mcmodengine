@@ -751,6 +751,23 @@ class ModelConverter {
             skipAttributes();
         }
 
+        let hasModelIndicators = false;
+        for (let i = 1; i < cpCount; i++) {
+            if (cpTags[i] === 1 && typeof cp[i] === 'string') {
+                const s = cp[i];
+                if (s.includes('ModelPart') || s.includes('ModelRenderer') || s.includes('AdvancedModelBox') ||
+                    s.includes('BasicModelPart') || s.includes('RendererModel') || s.includes('CubeListBuilder') ||
+                    s.includes('MeshDefinition') || s.includes('createBodyLayer') || s.includes('getTexturedModelData') ||
+                    s.includes('method_32034') || s.includes('LayerDefinition') || s.includes('TexturedModelData')) {
+                    hasModelIndicators = true;
+                    break;
+                }
+            }
+        }
+        if (!hasModelIndicators) {
+            return null;
+        }
+
         const methodsCount = view.getUint16(offset); offset += 2;
         let bodyLayerCode = null;
         let initCode = null;
@@ -849,7 +866,8 @@ class ModelConverter {
         };
 
         let pc = 0;
-        while (pc < code.length) {
+        let maxSteps = 50000;
+        while (pc < code.length && --maxSteps > 0) {
             const op = code[pc++];
             switch (op) {
                 case 0x00: break; // nop
@@ -935,8 +953,35 @@ class ModelConverter {
                 case 0x8b: // f2i
                 case 0x8d: // f2d
                 case 0x8e: // d2i
-                case 0x90: // d2f
+                case 0x84: { // iinc
+                    const idx = code[pc++];
+                    let inc = code[pc++];
+                    if (inc >= 128) inc -= 256;
+                    locals[idx] = toInt(locals[idx]) + inc;
                     break;
+                }
+                case 0xa7: { // goto
+                    let toff = (code[pc++] << 8) | code[pc++];
+                    if (toff >= 32768) toff -= 65536;
+                    if (toff > 3) {
+                        const target = pc + toff - 3;
+                        if (target < code.length) pc = target;
+                        else pc = code.length;
+                    }
+                    break;
+                }
+                case 0x99: case 0x9a: case 0x9b: case 0x9c: case 0x9d: case 0x9e:
+                case 0x9f: case 0xa0: case 0xa1: case 0xa2: case 0xa3: case 0xa4:
+                case 0xa5: case 0xa6: case 0xc6: case 0xc7: {
+                    pc += 2;
+                    if (op >= 0x9f && op <= 0xa6) {
+                        if (stack.length > 0) stack.pop();
+                        if (stack.length > 0) stack.pop();
+                    } else {
+                        if (stack.length > 0) stack.pop();
+                    }
+                    break;
+                }
                 case 0xb2: { // getstatic (e.g. ModelTransform.NONE or PartPose.ZERO)
                     const fIdx = (code[pc++] << 8) | code[pc++];
                     const arr = cp[fIdx];
@@ -1230,7 +1275,8 @@ class ModelConverter {
         };
 
         let pc = 0;
-        while (pc < code.length) {
+        let maxSteps = 50000;
+        while (pc < code.length && --maxSteps > 0) {
             const op = code[pc++];
             switch (op) {
                 case 0x00: break;
@@ -1324,10 +1370,96 @@ class ModelConverter {
                 case 0x74: stack.push(-toInt(stack.pop())); break;
                 case 0x76: case 0x77: stack.push(-toFloat(stack.pop())); break;
                 case 0x85: case 0x86: case 0x87: case 0x8b: case 0x8d: case 0x8e: case 0x90: break;
-                case 0xa7: {
+                case 0x84: { // iinc
+                    const idx = code[pc++];
+                    let inc = code[pc++];
+                    if (inc >= 128) inc -= 256;
+                    locals[idx] = toInt(locals[idx]) + inc;
+                    break;
+                }
+                case 0x16: { // lload
+                    const idx = code[pc++];
+                    stack.push(locals[idx] !== undefined ? locals[idx] : 0);
+                    break;
+                }
+                case 0x37: { // lstore
+                    const idx = code[pc++];
+                    locals[idx] = stack.pop();
+                    break;
+                }
+                case 0x2e: case 0x2f: case 0x30: case 0x31: case 0x32: case 0x33: case 0x34: case 0x35: {
+                    const idx = toInt(stack.pop());
+                    const arr = stack.pop();
+                    if (Array.isArray(arr) && arr[idx] !== undefined) {
+                        stack.push(arr[idx]);
+                    } else {
+                        stack.push(null);
+                    }
+                    break;
+                }
+                case 0x4f: case 0x50: case 0x51: case 0x52: case 0x53: case 0x54: case 0x55: case 0x56: {
+                    const val = stack.pop();
+                    const idx = toInt(stack.pop());
+                    const arr = stack.pop();
+                    if (Array.isArray(arr)) {
+                        arr[idx] = val;
+                    }
+                    break;
+                }
+                case 0xa7: { // goto
                     let toff = (code[pc++] << 8) | code[pc++];
                     if (toff >= 32768) toff -= 65536;
-                    pc += toff - 3;
+                    if (toff > 3) {
+                        const target = pc + toff - 3;
+                        if (target < code.length) pc = target;
+                        else pc = code.length;
+                    }
+                    break;
+                }
+                case 0xc8: { // goto_w
+                    let toff = (code[pc++] << 24) | (code[pc++] << 16) | (code[pc++] << 8) | code[pc++];
+                    if (toff > 5) {
+                        const target = pc + toff - 5;
+                        if (target < code.length) pc = target;
+                        else pc = code.length;
+                    }
+                    break;
+                }
+                case 0xba: { // invokedynamic
+                    pc += 4;
+                    stack.push(null);
+                    break;
+                }
+                case 0xbc: { // newarray
+                    pc += 1;
+                    if (stack.length > 0) stack.pop();
+                    stack.push([]);
+                    break;
+                }
+                case 0xbd: { // anewarray
+                    pc += 2;
+                    if (stack.length > 0) stack.pop();
+                    stack.push([]);
+                    break;
+                }
+                case 0xbe: { // arraylength
+                    const arr = stack.pop();
+                    stack.push(Array.isArray(arr) ? arr.length : 0);
+                    break;
+                }
+                case 0xc0: { // checkcast
+                    pc += 2;
+                    break;
+                }
+                case 0xc1: { // instanceof
+                    pc += 2;
+                    if (stack.length > 0) stack.pop();
+                    stack.push(1);
+                    break;
+                }
+                case 0xc5: { // multianewarray
+                    pc += 3;
+                    stack.push([]);
                     break;
                 }
                 case 0x99: case 0x9a: case 0x9b: case 0x9c: case 0x9d: case 0x9e:
@@ -1592,15 +1724,20 @@ class ModelConverter {
             const worldPivot = computeWorldPivot(b);
             const bedrockCubes = [];
             for (const c of b.cubes) {
+                if (!c || !Array.isArray(c.origin) || !Array.isArray(c.size)) continue;
                 const origin = [
-                    ModelConverter.roundVal(worldPivot[0] + c.origin[0]),
-                    ModelConverter.roundVal(worldPivot[1] - c.origin[1] - c.size[1]),
-                    ModelConverter.roundVal(worldPivot[2] + c.origin[2])
+                    ModelConverter.roundVal(worldPivot[0] + (c.origin[0] || 0)),
+                    ModelConverter.roundVal(worldPivot[1] - (c.origin[1] || 0) - (c.size[1] || 0)),
+                    ModelConverter.roundVal(worldPivot[2] + (c.origin[2] || 0))
                 ];
                 const cube = {
                     origin,
-                    size: [ModelConverter.roundVal(c.size[0]), ModelConverter.roundVal(c.size[1]), ModelConverter.roundVal(c.size[2])],
-                    uv: [c.uv[0], c.uv[1]]
+                    size: [
+                        ModelConverter.roundVal(c.size[0] || 0),
+                        ModelConverter.roundVal(c.size[1] || 0),
+                        ModelConverter.roundVal(c.size[2] || 0)
+                    ],
+                    uv: [c.uv && c.uv[0] ? c.uv[0] : 0, c.uv && c.uv[1] ? c.uv[1] : 0]
                 };
                 if (c.inflate) cube.inflate = ModelConverter.roundVal(c.inflate);
                 if (c.mirror) cube.mirror = true;

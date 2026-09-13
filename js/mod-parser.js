@@ -30,13 +30,24 @@ class ModParser {
             if (!line || line.startsWith('#')) continue;
 
             // Strip trailing inline comments if not inside quotes
-            const commentIdx = line.indexOf('#');
-            if (commentIdx > 0) {
-                const pre = line.substring(0, commentIdx);
-                const quoteCount = (pre.match(/"/g) || []).length + (pre.match(/'/g) || []).length;
-                if (quoteCount % 2 === 0) {
-                    line = pre.trim();
+            let inQuotes = false;
+            let quoteChar = null;
+            let commentIdx = -1;
+            for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (!inQuotes && (ch === '"' || ch === "'")) {
+                    inQuotes = true;
+                    quoteChar = ch;
+                } else if (inQuotes && ch === quoteChar && line[i - 1] !== '\\') {
+                    inQuotes = false;
+                    quoteChar = null;
+                } else if (!inQuotes && ch === '#') {
+                    commentIdx = i;
+                    break;
                 }
+            }
+            if (commentIdx >= 0) {
+                line = line.substring(0, commentIdx).trim();
             }
 
             const sectionMatch = line.match(/^\[\[(.*?)\]\]/);
@@ -75,7 +86,11 @@ class ModParser {
         }
 
         onProgress({ phase: 'loading', message: 'Reading mod archive in memory...' });
-        const zip = await JSZip.loadAsync(fileOrBlob);
+        let dataToLoad = fileOrBlob;
+        if (fileOrBlob && typeof fileOrBlob.arrayBuffer === 'function') {
+            dataToLoad = await fileOrBlob.arrayBuffer();
+        }
+        const zip = await JSZip.loadAsync(dataToLoad);
 
         const modInfo = {
             modId: 'unknown_mod',
@@ -233,10 +248,10 @@ class ModParser {
                 'logo.png'
             ];
             for (const pi of possibleIcons) {
-                const f = zip.file(pi) || findZipEntry(new RegExp(`(?:^|[/\\\\])${pi.replace(/[^a-z0-9_.]/gi, '')}$`, 'i'));
-                if (f) {
+                const entry = zip.file(pi);
+                if (entry) {
                     try {
-                        const iconData = await f.async('arraybuffer');
+                        const iconData = await entry.async('arraybuffer');
                         modInfo.customIcon = new Uint8Array(iconData);
                         break;
                     } catch (e) {}
@@ -244,7 +259,7 @@ class ModParser {
             }
         }
         if (!modInfo.customIcon) {
-            const anyIcon = findZipEntry(/(?:^|[/\\\\])(?:pack|icon|logo)\.png$/i);
+            const anyIcon = findZipEntry(/(?:^|\/)(?:pack|icon|logo)\.png$/i);
             if (anyIcon) {
                 try {
                     const iconData = await anyIcon.async('arraybuffer');
@@ -254,13 +269,20 @@ class ModParser {
         }
 
         if (modInfo.customIcon && !modInfo.iconUrl) {
-            let binary = '';
             const bytes = modInfo.customIcon;
-            const len = bytes.byteLength;
-            for (let i = 0; i < len; i++) {
-                binary += String.fromCharCode(bytes[i]);
+            if (typeof URL !== 'undefined' && typeof Blob !== 'undefined') {
+                try {
+                    modInfo.iconUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+                } catch (e) {}
             }
-            modInfo.iconUrl = 'data:image/png;base64,' + btoa(binary);
+            if (!modInfo.iconUrl) {
+                const chunks = [];
+                const chunkSize = 8192;
+                for (let i = 0; i < bytes.length; i += chunkSize) {
+                    chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+                }
+                modInfo.iconUrl = 'data:image/png;base64,' + btoa(chunks.join(''));
+            }
             modInfo.standaloneTextures.push({
                 name: 'Mod Icon',
                 path: 'icon.png',
@@ -306,8 +328,14 @@ class ModParser {
         // 3. Scan Textures & Models
         onProgress({ phase: 'assets', message: 'Extracting textures and models...' });
         const textureMap = {};
+        let fileIndex = 0;
+        const totalFiles = fileNames.length;
 
         for (const path of fileNames) {
+            if (++fileIndex % 80 === 0) {
+                onProgress({ phase: 'assets', message: `Extracting textures and models (${fileIndex}/${totalFiles})...` });
+                await new Promise(r => setTimeout(r, 0));
+            }
             const entry = zip.file(path);
             if (!entry || entry.dir) continue;
 
@@ -719,6 +747,7 @@ class ModParser {
 
         // 4. Synthesize Entities
         onProgress({ phase: 'entities', message: 'Synthesizing entity catalog...' });
+        await new Promise(r => setTimeout(r, 0));
         const entityRegistry = {};
 
         // Common mob aliases so variants map to their core model
@@ -1381,10 +1410,12 @@ class ModParser {
 
         // Pass 6: Extract and convert all custom Blocks (3D models, behaviors, materials)
         onProgress({ phase: 'blocks', message: 'Analyzing & converting mod blocks and 3D models...' });
+        await new Promise(r => setTimeout(r, 0));
         modInfo.blocks = this.parseBlocks(modInfo, zip);
 
         // Pass 7: Extract and convert all Forge, Fabric, and NeoForge Items (including 3D items and block items)
         onProgress({ phase: 'items', message: 'Analyzing & converting mod items, 3D items, and food properties...' });
+        await new Promise(r => setTimeout(r, 0));
         modInfo.items = this.parseItems(modInfo, zip);
 
         onProgress({ phase: 'complete', message: `Found ${modInfo.entities.length} entities, ${modInfo.items.length} items, ${modInfo.blocks.length} blocks, and ${modInfo.entityTextures.length} textures!` });
