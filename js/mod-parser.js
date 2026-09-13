@@ -144,6 +144,20 @@ class ModParser {
                 if (m0.version && !m0.version.includes('${')) modInfo.version = m0.version;
                 if (m0.description) modInfo.description = m0.description;
                 if (m0.authors) modInfo.authors = m0.authors;
+                if (m0.logoFile) {
+                    const lf = m0.logoFile.replace(/^[/\\]+/, '');
+                    const iconFile = zip.file(lf) ||
+                                     zip.file(`assets/${m0.modId || modInfo.modId}/${lf}`) ||
+                                     findZipEntry(new RegExp(`(?:^|[/\\\\])${lf.replace(/[^a-z0-9_.]/gi, '')}$`, 'i'));
+                    if (iconFile) {
+                        try {
+                            const iconData = await iconFile.async('arraybuffer');
+                            modInfo.customIcon = new Uint8Array(iconData);
+                        } catch (e) {
+                            console.warn('Failed to read logoFile:', e);
+                        }
+                    }
+                }
             }
             if (!modInfo.version || modInfo.version.includes('${')) {
                 const fnMatch = (fileOrBlob.name || '').match(/[-_]([0-9]+(?:\.[0-9]+)+(?:[-_][a-zA-Z0-9_.]+)?)\.jar$/i);
@@ -207,17 +221,35 @@ class ModParser {
         if (!modInfo.customIcon) {
             const possibleIcons = [
                 `assets/${modInfo.modId}/icon.png`,
+                `assets/${modInfo.modId}/pack.png`,
+                `assets/${modInfo.modId}/logo.png`,
+                `assets/${modInfo.modId}/${modInfo.modId}.png`,
+                `${modInfo.modId}.png`,
                 'assets/icon.png',
+                'assets/pack.png',
+                'assets/logo.png',
                 'icon.png',
                 'pack.png',
                 'logo.png'
             ];
             for (const pi of possibleIcons) {
-                if (zip.file(pi)) {
-                    const iconData = await zip.file(pi).async('arraybuffer');
-                    modInfo.customIcon = new Uint8Array(iconData);
-                    break;
+                const f = zip.file(pi) || findZipEntry(new RegExp(`(?:^|[/\\\\])${pi.replace(/[^a-z0-9_.]/gi, '')}$`, 'i'));
+                if (f) {
+                    try {
+                        const iconData = await f.async('arraybuffer');
+                        modInfo.customIcon = new Uint8Array(iconData);
+                        break;
+                    } catch (e) {}
                 }
+            }
+        }
+        if (!modInfo.customIcon) {
+            const anyIcon = findZipEntry(/(?:^|[/\\\\])(?:pack|icon|logo)\.png$/i);
+            if (anyIcon) {
+                try {
+                    const iconData = await anyIcon.async('arraybuffer');
+                    modInfo.customIcon = new Uint8Array(iconData);
+                } catch (e) {}
             }
         }
 

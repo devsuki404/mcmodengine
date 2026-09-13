@@ -244,6 +244,16 @@ function renderModData() {
         }
     }
 
+    const descEl = document.getElementById('metaModDescription');
+    if (descEl) {
+        if (currentMod.description) {
+            descEl.textContent = currentMod.description;
+            descEl.style.display = 'block';
+        } else {
+            descEl.style.display = 'none';
+        }
+    }
+
     // Render Entity Grid & select all by default
     selectedEntityIds.clear();
     currentMod.entities.forEach(e => selectedEntityIds.add(e.id));
@@ -452,6 +462,10 @@ async function exportSelectedAddon(type = 'mcaddon') {
     const options = {
         namespace: currentNamespace,
         packName: `${currentMod.displayName || currentNamespace} Addon`,
+        packIcon: currentMod ? currentMod.customIcon : null,
+        description: currentMod ? currentMod.description : '',
+        authors: currentMod ? currentMod.authors : '',
+        mod: currentMod,
         items: selectedItems,
         blocks: selectedBlocks,
         recipes: currentMod.recipes || [],
@@ -568,8 +582,12 @@ async function exportSelectedItems(type = 'mcaddon') {
     const options = {
         namespace: currentNamespace,
         packName: `${currentMod.displayName || currentNamespace} Items`,
+        packIcon: currentMod ? currentMod.customIcon : null,
+        description: currentMod ? currentMod.description : '',
+        authors: currentMod ? currentMod.authors : '',
+        mod: currentMod,
         items: selectedItems,
-        recipes: currentMod.recipes || []
+        recipes: allItemRecipes
     };
 
     try {
@@ -903,7 +921,11 @@ function renderFilteredItems() {
                 try {
                     const pkg = await BedrockGenerator.generateItemPackage(item, {
                         namespace: currentNamespace,
-                        packName: `${currentNamespace.toUpperCase()} ${item.displayName}`
+                        packName: `${currentNamespace.toUpperCase()} ${item.displayName}`,
+                        packIcon: currentMod ? currentMod.customIcon : null,
+                        description: currentMod ? currentMod.description : '',
+                        authors: currentMod ? currentMod.authors : '',
+                        mod: currentMod
                     });
                     downloadBlob(pkg.mcaddonBlob, `${currentNamespace}_${item.id}.mcaddon`);
                     showToast(`Downloaded ${currentNamespace}_${item.id}.mcaddon! Ready for Bedrock.`);
@@ -993,6 +1015,10 @@ async function exportSelectedBlocks(type = 'mcaddon') {
     const options = {
         namespace: currentNamespace,
         packName: `${currentMod.displayName || currentNamespace} Blocks`,
+        packIcon: currentMod ? currentMod.customIcon : null,
+        description: currentMod ? currentMod.description : '',
+        authors: currentMod ? currentMod.authors : '',
+        mod: currentMod,
         blocks: selectedBlocks
     };
 
@@ -1167,7 +1193,11 @@ function renderFilteredBlocks() {
                 try {
                     const pkg = await BedrockGenerator.generateBlockPackage(block, {
                         namespace: currentNamespace,
-                        packName: `${currentNamespace.toUpperCase()} ${block.displayName}`
+                        packName: `${currentNamespace.toUpperCase()} ${block.displayName}`,
+                        packIcon: currentMod ? currentMod.customIcon : null,
+                        description: currentMod ? currentMod.description : '',
+                        authors: currentMod ? currentMod.authors : '',
+                        mod: currentMod
                     });
                     downloadBlob(pkg.mcaddonBlob, `${currentNamespace}_${block.id}.mcaddon`);
                     showToast(`Downloaded ${currentNamespace}_${block.id}.mcaddon! Ready for Bedrock.`);
@@ -1732,6 +1762,11 @@ async function exportCurrentAddon(type = 'mcaddon') {
 
     const options = {
         namespace: currentNamespace,
+        packName: `${currentMod ? (currentMod.displayName || currentNamespace) : currentNamespace} - ${selectedEntity.name || selectedEntity.id}`,
+        packIcon: currentMod ? currentMod.customIcon : null,
+        description: currentMod ? currentMod.description : '',
+        authors: currentMod ? currentMod.authors : '',
+        mod: currentMod,
         archetype: arch,
         attackDamage: attackDmg,
         walkSpeed: parseFloat(document.getElementById('inputSpeed').value) || 0.25,

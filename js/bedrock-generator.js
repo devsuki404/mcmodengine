@@ -669,7 +669,11 @@ class BedrockGenerator {
             format_version: 2,
             header: {
                 name: `${entity.name || entityId} RP`,
-                description: `Resource Pack for ${entity.name || entityId} converted from Java mod`,
+                description: BedrockGenerator.formatPackDescription(
+                    `Resource Pack for ${entity.name || entityId} converted from Java mod`,
+                    options,
+                    'RP'
+                ),
                 uuid: rpUuid,
                 version: [1, 0, 0],
                 min_engine_version: [1, 20, 0]
@@ -1121,7 +1125,11 @@ class BedrockGenerator {
             format_version: 2,
             header: {
                 name: `${entity.name || entityId} BP`,
-                description: `Behavior Pack for ${entity.name || entityId} converted from Java mod`,
+                description: BedrockGenerator.formatPackDescription(
+                    `Behavior Pack for ${entity.name || entityId} converted from Java mod`,
+                    options,
+                    'BP'
+                ),
                 uuid: bpUuid,
                 version: [1, 0, 0],
                 min_engine_version: [1, 20, 0]
@@ -1241,6 +1249,87 @@ class BedrockGenerator {
     }
 
     /**
+     * Resolves the pack icon from options, mod metadata, or entity textures.
+     * Falls back to default generated pack icon if none is provided.
+     */
+    static resolvePackIcon(options = {}, entity = null) {
+        let rawIcon = options.packIcon ||
+                      options.customIcon ||
+                      options.iconData ||
+                      (options.mod && (options.mod.customIcon || options.mod.packIcon || options.mod.iconUrl)) ||
+                      (entity && (entity.packIcon || entity.customIcon || entity.iconData));
+
+        if (!rawIcon) {
+            return this.createDefaultPackIcon();
+        }
+
+        // If it's already a Uint8Array
+        if (rawIcon instanceof Uint8Array) {
+            return rawIcon;
+        }
+        // If it's an ArrayBuffer
+        if (typeof ArrayBuffer !== 'undefined' && rawIcon instanceof ArrayBuffer) {
+            return new Uint8Array(rawIcon);
+        }
+        if (rawIcon.buffer && rawIcon.buffer instanceof ArrayBuffer) {
+            return new Uint8Array(rawIcon.buffer, rawIcon.byteOffset || 0, rawIcon.byteLength || rawIcon.length);
+        }
+
+        // If it's a data URL string
+        if (typeof rawIcon === 'string') {
+            if (rawIcon.startsWith('data:')) {
+                try {
+                    const base64 = rawIcon.split(',')[1];
+                    if (typeof atob === 'function') {
+                        const bin = atob(base64);
+                        const arr = new Uint8Array(bin.length);
+                        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+                        return arr;
+                    }
+                } catch (e) {
+                    console.warn('Failed to decode base64 pack icon:', e);
+                }
+            }
+        }
+
+        return this.createDefaultPackIcon();
+    }
+
+    /**
+     * Formats pack description including mod description and required publishing attribution.
+     */
+    static formatPackDescription(baseSummary = '', options = {}, packType = 'RP') {
+        const creditDisclaimer = 'Renderphoenix is publishing this , for pocket edition, but credits goes to owners, for contact, visit https://renderphoenix.com';
+
+        let modDesc = '';
+        if (typeof options.description === 'string' && options.description.trim()) {
+            modDesc = options.description.trim();
+        } else if (options.mod && typeof options.mod.description === 'string' && options.mod.description.trim()) {
+            modDesc = options.mod.description.trim();
+        }
+
+        const authorInfo = (options.authors || (options.mod && options.mod.authors))
+            ? `Original mod by: ${options.authors || options.mod.authors}`
+            : '';
+
+        const parts = [];
+        if (modDesc) {
+            parts.push(modDesc);
+        }
+        if (baseSummary && baseSummary.trim() && baseSummary.trim() !== modDesc) {
+            parts.push(baseSummary.trim());
+        }
+        if (authorInfo && !modDesc.includes(authorInfo)) {
+            parts.push(authorInfo);
+        }
+        if (!parts.some(p => p.includes('Renderphoenix is publishing this'))) {
+            parts.push(creditDisclaimer);
+        }
+
+        return parts.join('\n\n');
+    }
+
+    /**
      * Packs all RP and BP files into JSZip instances.
      */
     static async generateAddonPackage(entity, options = {}) {
@@ -1255,7 +1344,7 @@ class BedrockGenerator {
 
         const rpFiles = this.buildResourcePack(entity, options, rpUuid, rpModuleUuid);
         const bpFiles = this.buildBehaviorPack(entity, options, bpUuid, bpModuleUuid, rpUuid);
-        const iconData = this.createDefaultPackIcon();
+        const iconData = this.resolvePackIcon(options, entity);
 
         // 1. Build RP Zip
         const rpZip = new JSZip();
@@ -1655,7 +1744,7 @@ class BedrockGenerator {
         const rpModuleUuid = this.generateUUID();
         const bpUuid = this.generateUUID();
         const bpModuleUuid = this.generateUUID();
-        const iconData = this.createDefaultPackIcon();
+        const iconData = this.resolvePackIcon(options);
 
         const rpFiles = {};
         const bpFiles = {};
@@ -1847,7 +1936,11 @@ class BedrockGenerator {
             format_version: 2,
             header: {
                 name: `${packName} RP`,
-                description: `Resource Pack for ${descSummary} converted to Bedrock`,
+                description: BedrockGenerator.formatPackDescription(
+                    `Resource Pack for ${descSummary} converted to Bedrock`,
+                    options,
+                    'RP'
+                ),
                 uuid: rpUuid,
                 version: [1, 0, 0],
                 min_engine_version: [1, 20, 0]
@@ -1868,7 +1961,11 @@ class BedrockGenerator {
             format_version: 2,
             header: {
                 name: `${packName} BP`,
-                description: `Behavior Pack for ${descSummary} converted to Bedrock`,
+                description: BedrockGenerator.formatPackDescription(
+                    `Behavior Pack for ${descSummary} converted to Bedrock`,
+                    options,
+                    'BP'
+                ),
                 uuid: bpUuid,
                 version: [1, 0, 0],
                 min_engine_version: [1, 20, 0]
@@ -2610,7 +2707,10 @@ class BedrockGenerator {
         const pkg = await this.generateMultiAddonPackage(mod.entities || [], Object.assign({
             namespace,
             packName: options.packName || `${mod.displayName || namespace} Addon`,
-            description: options.description || mod.description || 'Converted with Java to Bedrock Mod Engine',
+            description: options.description || mod.description || '',
+            packIcon: options.packIcon || mod.customIcon,
+            authors: options.authors || mod.authors || '',
+            mod,
             items: mod.items || [],
             blocks: mod.blocks || [],
             recipes: mod.recipes || [],
