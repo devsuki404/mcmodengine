@@ -586,38 +586,104 @@ class BedrockGenerator {
             }
         }
 
-        // Generate Bedrock Animation Controllers for state transitions and smooth blending
-        const animControllers = this.generateAnimationControllers(entityId, animObj, geoCopy);
+        // 1. Resolve or Generate Animation Controllers
+        // Prioritize existing/source animation controllers if provided on entity
+        let animControllers = entity.animationControllers || entity.animation_controllers;
+        if (!animControllers || !animControllers.animation_controllers || Object.keys(animControllers.animation_controllers).length === 0) {
+            animControllers = this.generateAnimationControllers(entityId, animObj, geoCopy);
+        } else {
+            // Deep clone to avoid mutating source
+            animControllers = JSON.parse(JSON.stringify(animControllers));
+        }
+
+        // Normalize controller transitions for Blockbench & Bedrock: { [targetState]: conditionString }
+        const controllerMap = animControllers.animation_controllers || {};
+        for (const [ctrlId, ctrlDef] of Object.entries(controllerMap)) {
+            if (!ctrlDef || typeof ctrlDef !== 'object' || !ctrlDef.states) continue;
+            for (const [stateName, stateDef] of Object.entries(ctrlDef.states)) {
+                if (!stateDef || typeof stateDef !== 'object') continue;
+
+                // Validate and resolve state animations to clientAnimations
+                if (Array.isArray(stateDef.animations)) {
+                    stateDef.animations = stateDef.animations.map(animRef => {
+                        let refKey = typeof animRef === 'object' ? Object.keys(animRef)[0] : animRef;
+                        if (!refKey) return animRef;
+                        
+                        // If reference already matches an alias in clientAnimations, keep it
+                        if (clientAnimations[refKey]) return animRef;
+
+                        // Try finding matching full key
+                        const fullMatch = Object.keys(animObj.animations || {}).find(k => k === refKey || k.endsWith(`.${refKey}`));
+                        if (fullMatch) {
+                            // Find alias pointing to fullMatch
+                            const existingAlias = Object.keys(clientAnimations).find(a => clientAnimations[a] === fullMatch);
+                            if (existingAlias) {
+                                return typeof animRef === 'object' ? { [existingAlias]: animRef[refKey] } : existingAlias;
+                            }
+                            // Or create new alias
+                            const cleanAlias = refKey.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+                            clientAnimations[cleanAlias] = fullMatch;
+                            return typeof animRef === 'object' ? { [cleanAlias]: animRef[refKey] } : cleanAlias;
+                        }
+
+                        return animRef;
+                    });
+                }
+
+                // Normalize transitions for full Blockbench and Bedrock compatibility
+                if (Array.isArray(stateDef.transitions)) {
+                    const normalizedTransitions = [];
+                    for (const tr of stateDef.transitions) {
+                        let targetState = '';
+                        let condition = '1.0';
+
+                        if (typeof tr === 'string') {
+                            targetState = tr;
+                            condition = '1.0';
+                        } else if (typeof tr === 'object' && tr !== null) {
+                            if (tr.target && tr.condition !== undefined) {
+                                targetState = tr.target;
+                                condition = String(tr.condition).trim() || '1.0';
+                            } else {
+                                const keys = Object.keys(tr);
+                                if (keys.length > 0) {
+                                    targetState = keys[0];
+                                    condition = String(tr[targetState] !== undefined && tr[targetState] !== null ? tr[targetState] : '1.0').trim() || '1.0';
+                                }
+                            }
+                        }
+
+                        if (targetState) {
+                            // Clean single-line Molang expression
+                            condition = condition.replace(/[\r\n]+/g, ' ').trim();
+                            normalizedTransitions.push({ [targetState]: condition });
+                        }
+                    }
+                    stateDef.transitions = normalizedTransitions;
+                }
+            }
+        }
+
         const animControllerJson = JSON.stringify(animControllers, null, 2);
 
-        // Bind animation controllers into clientAnimations and scriptAnimate
-        const controllerMap = animControllers.animation_controllers || {};
-        if (controllerMap[`controller.animation.${entityId}.move`]) {
-            clientAnimations['controller_move'] = `controller.animation.${entityId}.move`;
-            scriptAnimate.push('controller_move');
-        }
-        if (controllerMap[`controller.animation.${entityId}.attack`]) {
-            clientAnimations['controller_attack'] = `controller.animation.${entityId}.attack`;
-            scriptAnimate.push('controller_attack');
-        }
-        if (controllerMap[`controller.animation.${entityId}.eat`]) {
-            clientAnimations['controller_eat'] = `controller.animation.${entityId}.eat`;
-            scriptAnimate.push('controller_eat');
+        // Bind all animation controllers dynamically into clientAnimations and scriptAnimate
+        for (const ctrlKey of Object.keys(controllerMap)) {
+            const parts = ctrlKey.split('.');
+            const ctrlType = parts[parts.length - 1] || 'move';
+            let alias = `controller_${ctrlType}`;
+            let counter = 1;
+            while (clientAnimations[alias] && clientAnimations[alias] !== ctrlKey) {
+                alias = `controller_${ctrlType}_${counter++}`;
+            }
+            clientAnimations[alias] = ctrlKey;
+            if (!scriptAnimate.includes(alias)) {
+                scriptAnimate.push(alias);
+            }
         }
 
         // Smooth head look tracking overlay
-        if (clientAnimations['look_at_target']) {
+        if (clientAnimations['look_at_target'] && !scriptAnimate.some(s => typeof s === 'object' && s.look_at_target)) {
             scriptAnimate.push({ look_at_target: '1.0 - math.min(1.0, query.modified_move_speed * 1.5)' });
-        }
-
-        // Add any remaining animations not handled by the controllers
-        const handledAliases = new Set(['walk', 'run', 'swim', 'fly', 'idle', 'look_at_target', 'attack', 'eat']);
-        for (const alias of Object.keys(clientAnimations)) {
-            if (alias.startsWith('controller_')) continue;
-            const clean = alias.replace(/_\d+$/, '');
-            if (!handledAliases.has(clean) && !scriptAnimate.some(s => s === alias || (typeof s === 'object' && s[alias]))) {
-                scriptAnimate.push(alias);
-            }
         }
 
         const animJson = JSON.stringify(animObj, null, 2);
