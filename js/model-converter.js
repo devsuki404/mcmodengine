@@ -1248,7 +1248,7 @@ class ModelConverter {
             const nat = cp[arr[1]];
             const mName = nat ? (cp[nat[0]] || '') : '';
             const mDesc = nat ? (cp[nat[1]] || '') : '';
-            return { className: cName, name: mName, desc: mDesc };
+            return { className: cName, name: ModelConverter.SRG_METHODS[mName] || mName, desc: mDesc };
         };
 
         const resolveField = fIdx => {
@@ -1257,7 +1257,7 @@ class ModelConverter {
             const cName = resolveClassName(arr[0]);
             const nat = cp[arr[1]];
             const fName = nat ? (cp[nat[0]] || '') : '';
-            return { className: cName, name: fName };
+            return { className: cName, name: ModelConverter.SRG_FIELDS[fName] || fName };
         };
 
         const toFloat = obj => {
@@ -1515,6 +1515,8 @@ class ModelConverter {
                         if (target && target._isBone) target.rotation[1] = toFloat(val);
                     } else if (f.name === 'rotateAngleZ' || f.name === 'zRot' || f.name === 'f_104205_') {
                         if (target && target._isBone) target.rotation[2] = toFloat(val);
+                    } else if (f.name === 'rotationPointX' || f.name === 'rotationPointY' || f.name === 'rotationPointZ') {
+                        if (target && target._isBone) target.pivot['XYZ'.indexOf(f.name.slice(-1))] = toFloat(val);
                     } else if (f.name === 'mirror') {
                         if (target && target._isBone) target.mirror = !!val;
                     } else {
@@ -1607,6 +1609,12 @@ class ModelConverter {
                             bone.pivot = [x, y, z];
                         }
                         if (m.desc.includes(')L')) stack.push(bone);
+                    } else if (name === 'setTextureSize') {
+                        const h = toInt(stack.pop());
+                        const w = toInt(stack.pop());
+                        const bone = stack.pop();
+                        if (w > 0 && h > 0) { geo.texture_width = w; geo.texture_height = h; }
+                        if (m.desc.includes(')L')) stack.push(bone);
                     } else if (name === 'addChild' || name === 'm_104257_') {
                         const child = stack.pop();
                         const parent = stack.pop();
@@ -1623,30 +1631,34 @@ class ModelConverter {
                         }
                         if (m.desc.includes(')L')) stack.push(bone);
                     } else if (name === 'addBox' || name === 'm_104239_' || name === 'm_104245_') {
-                        let mirror = false;
-                        let inflate = 0;
-                        if (m.desc.includes('FFFFFFFZ')) {
-                            mirror = !!stack.pop();
-                            inflate = toFloat(stack.pop());
-                        } else if (m.desc.includes('FFFFFFZ')) {
-                            mirror = !!stack.pop();
-                        } else if (m.desc.includes('FFFFFFF')) {
-                            inflate = toFloat(stack.pop());
-                        }
-
-                        const dz = toFloat(stack.pop());
-                        const dy = toFloat(stack.pop());
-                        const dx = toFloat(stack.pop());
-                        const z = toFloat(stack.pop());
-                        const y = toFloat(stack.pop());
-                        const x = toFloat(stack.pop());
-
-                        if (m.desc.includes('String')) {
-                            stack.pop();
-                        }
-
+                        // read the arguments from the descriptor, so every overload works:
+                        // (FFFFFF) (FFFFFFF inflate) (FFFFFFFFF dx dy dz) (..Z mirror) (FFFIII..) and
+                        // (String;FFFIIIFII) = name, x y z, w h d, inflate, u v
+                        const pm = m.desc.match(/\((.*?)\)/);
+                        const types = (pm ? pm[1] : '').match(/\[?[ZBCSIJFD]|\[?L[^;]+;/g) || [];
+                        const args = new Array(types.length);
+                        for (let i = types.length - 1; i >= 0; i--) args[i] = stack.pop();
                         const bone = stack.pop();
+                        let k = 0;
+                        if (types[0] && types[0].startsWith('L')) k = 1; // box name
+                        const num = i => toFloat(args[i]);
+                        const x = num(k), y = num(k + 1), z = num(k + 2);
+                        const dx = num(k + 3), dy = num(k + 4), dz = num(k + 5);
+                        const rest = types.slice(k + 6);
+                        let inflate = 0, mirror = false, uv = null;
+                        if (k === 1 && rest.length >= 3) {
+                            inflate = num(k + 6);
+                            uv = [toInt(args[k + 7]), toInt(args[k + 8])];
+                        } else {
+                            const floats = [];
+                            rest.forEach((t, i) => {
+                                if (t === 'Z') mirror = !!args[k + 6 + i];
+                                else floats.push(num(k + 6 + i));
+                            });
+                            if (floats.length) inflate = Math.max(...floats.map(Math.abs)) * Math.sign(floats.find(f => f) || 0);
+                        }
                         if (bone && bone._isBone) {
+                            if (uv) bone.currentUv = uv;
                             bone.cubes.push({
                                 origin: [x, y, z],
                                 size: [dx, dy, dz],
@@ -1748,8 +1760,10 @@ class ModelConverter {
                 name: b.name,
                 pivot: worldPivot,
                 rotation: [
-                    ModelConverter.roundVal(-ModelConverter.radToDeg(b.rotation[0])),
-                    ModelConverter.roundVal(-ModelConverter.radToDeg(b.rotation[1])),
+                    // Bedrock bone rotations use the same signs as Java ModelRenderer angles
+                    // (Java cow body xRot = +90deg <-> Bedrock cow body rotation [90, 0, 0])
+                    ModelConverter.roundVal(ModelConverter.radToDeg(b.rotation[0])),
+                    ModelConverter.roundVal(ModelConverter.radToDeg(b.rotation[1])),
                     ModelConverter.roundVal(ModelConverter.radToDeg(b.rotation[2]))
                 ],
                 cubes: bedrockCubes
@@ -2649,6 +2663,35 @@ class ModelConverter {
         return this.parseMinecraftJsonModel(modelJson, cleanId);
     }
 }
+
+// Forge SRG names (1.12-1.16 production jars) for the ModelRenderer API, mapped to the readable names the
+// constructor simulator understands.
+ModelConverter.SRG_METHODS = {
+    func_78793_a: 'setRotationPoint',
+    func_78784_a: 'setTextureOffset',
+    func_78787_b: 'setTextureSize',
+    func_78792_a: 'addChild',
+    func_78789_a: 'addBox',
+    func_78790_a: 'addBox',
+    func_228300_a_: 'addBox',
+    func_228301_a_: 'addBox',
+    func_228302_a_: 'addBox',
+    func_228303_a_: 'addBox',
+    func_228304_a_: 'addBox',
+    func_217178_a: 'addBox'
+};
+ModelConverter.SRG_FIELDS = {
+    field_78795_f: 'rotateAngleX',
+    field_78796_g: 'rotateAngleY',
+    field_78808_h: 'rotateAngleZ',
+    field_78809_i: 'mirror',
+    field_78800_c: 'rotationPointX',
+    field_78797_d: 'rotationPointY',
+    field_78798_e: 'rotationPointZ',
+    field_78806_j: 'showModel',
+    field_78090_t: 'textureWidth',
+    field_78089_u: 'textureHeight'
+};
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = ModelConverter;

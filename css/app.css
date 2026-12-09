@@ -100,6 +100,8 @@ h3{font-size:20px;font-weight:900}
 .tcard .thumb{aspect-ratio:1;border-radius:10px;background:#F1EFE9;display:grid;place-items:center;overflow:hidden;
   background-image:linear-gradient(45deg,#ECE9E1 25%,transparent 25%,transparent 75%,#ECE9E1 75%),linear-gradient(45deg,#ECE9E1 25%,transparent 25%,transparent 75%,#ECE9E1 75%);background-size:16px 16px;background-position:0 0,8px 8px}
 .tcard .thumb img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
+.tcard .thumb img.flat{width:56%;height:56%;opacity:.55}
+.tcard .thumb.r3d img{image-rendering:auto}
 .tcard .thumb.small img{width:56%;height:56%}
 .tcard .thumb .noimg{color:var(--faint);font-weight:900;font-size:28px}
 .tcard .name{font-weight:900;font-size:15px;line-height:1.25;overflow-wrap:anywhere}

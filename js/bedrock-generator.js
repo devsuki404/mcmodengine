@@ -1041,10 +1041,10 @@ class BedrockGenerator {
     }
 
     /**
-     * Formats pack description including mod description and required publishing attribution.
+     * Pack description: the mod's own description, the original authors, and a line saying which tool made it.
      */
     static formatPackDescription(baseSummary = '', options = {}) {
-        const creditDisclaimer = 'Renderphoenix is publishing this , for pocket edition, but credits goes to owners, for contact, visit https://renderphoenix.com';
+        const creditLine = 'Converted by Mod Converter (https://mcaddon.net/mod-converter/). All credit goes to the original mod authors.';
         let modDesc = '';
         if (typeof options.description === 'string' && options.description.trim()) modDesc = options.description.trim();
         else if (options.mod && typeof options.mod.description === 'string' && options.mod.description.trim()) modDesc = options.mod.description.trim();
@@ -1053,7 +1053,7 @@ class BedrockGenerator {
         if (modDesc) parts.push(modDesc);
         if (baseSummary && baseSummary.trim() && baseSummary.trim() !== modDesc) parts.push(baseSummary.trim());
         if (authors && !modDesc.includes(String(authors))) parts.push(`Original mod by: ${authors}`);
-        if (options.attribution !== false) parts.push(creditDisclaimer);
+        if (options.attribution !== false) parts.push(creditLine);
         return parts.join('\n\n');
     }
 

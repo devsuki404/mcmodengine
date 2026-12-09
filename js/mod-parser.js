@@ -131,6 +131,14 @@ class ModParser {
                                     for (const v of obj.variants || []) {
                                         if (v.data) v.url = toUrl(v.data);
                                     }
+                                    if (obj.faceTextures) {
+                                        const seen = new Map();
+                                        for (const t of Object.values(obj.faceTextures)) {
+                                            if (!t || !t.data) continue;
+                                            if (!seen.has(t.data)) seen.set(t.data, toUrl(t.data));
+                                            t.url = seen.get(t.data);
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -615,6 +623,9 @@ class ModParser {
                                     path,
                                     name: basename,
                                     className: basename.replace(/\.class$/i, ''),
+                                    // KoalaModel$Adult -> KoalaModel, so inner pose/age classes match the mob
+                                    baseName: basename.replace(/\.class$/i, '').split('$')[0],
+                                    variantRank: ModParser.classVariantRank(basename),
                                     geometry: parsedGeo
                                 });
                             }
@@ -1243,6 +1254,54 @@ class ModParser {
         return best ? { entry: best, score: bestScore } : null;
     }
 
+    /**
+     * Inner model classes are poses or ages of one mob (Model$Adult, Model$Child, Model$Adult$Sitting,
+     * Model$Flying). Lower rank = better default pose for Bedrock.
+     */
+    static classVariantRank(name) {
+        const parts = String(name).replace(/\.class$/i, '').split('$').slice(1).map(p => p.toLowerCase());
+        if (!parts.length) return 1;
+        let r = 0;
+        for (const p of parts) {
+            if (/^\d+$/.test(p)) return 99; // anonymous class
+            if (/^(adult|default|normal|main|base)/.test(p)) r += 0;
+            else if (/^(adultmale|male|adultfemale|female)|(male|female|adult)$/.test(p)) r += 1;
+            else if (/sit|sleep|lay|lying|rest|stand|swim|fly|flying|child|baby|tadpole|young|juvenile|egg/.test(p)) r += 6;
+            else r += 3;
+        }
+        return r;
+    }
+
+    /**
+     * Best compiled model class for an entity: name score first, then the default pose.
+     * Names tried: the outer class (KoalaModel), the full name, the outer class without the mod prefix
+     * (ZawaCodModel -> CodModel) and each inner class without age/pose words (FrogBaseModel$TreeFrogAdult -> TreeFrog).
+     */
+    static bestClassModel(id, list, modId = '', textureName = '') {
+        const tn = String(textureName || '').toLowerCase();
+        const sex = /female/.test(tn) ? 'female' : /(^|_)male/.test(tn) ? 'male' : '';
+        const prefix = String(modId || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const POSE = /(adult|child|baby|male|female|sitting|standing|flying|swimming|sleeping|default)+$/i;
+        let best = null, bestScore = 64, bestRank = Infinity;
+        for (const c of list || []) {
+            const full = c.className || '';
+            const parts = full.split('$');
+            const names = [c.baseName || parts[0], full];
+            if (prefix && parts[0].toLowerCase().startsWith(prefix) && parts[0].length > prefix.length + 2) names.push(parts[0].slice(prefix.length));
+            for (const inner of parts.slice(1)) {
+                const n = inner.replace(POSE, '');
+                if (n.length >= 3 && !/^\d+$/.test(n)) names.push(n);
+            }
+            let s = 0;
+            for (const n of names) s = Math.max(s, this.nameScore(id, n));
+            let r = c.variantRank != null ? c.variantRank : 1;
+            const cl = full.toLowerCase();
+            if (sex && (sex === 'female' ? /female/.test(cl) : /male/.test(cl) && !/female/.test(cl))) r -= 0.5;
+            if (s > bestScore || (s === bestScore && r < bestRank)) { best = c; bestScore = s; bestRank = r; }
+        }
+        return best ? { entry: best, score: bestScore } : null;
+    }
+
     static titleCase(id) {
         return String(id || '').replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
     }
@@ -1369,7 +1428,7 @@ class ModParser {
             // Model: GeckoLib/Tabula geo > compiled class > java source
             let geometry = null, modelSource = '', modelScore = 0;
             const geoHit = this.bestMatch(id, modInfo.geoModels, g => g.name.replace(/\.geo\.json$/i, ''), 70);
-            const classHit = this.bestMatch(id, modInfo.classModels, c => c.className, 65);
+            const classHit = this.bestClassModel(id, modInfo.classModels, modInfo.modId, texHit && texHit.tex && texHit.tex.name);
             const javaHit = this.bestMatch(id, modInfo.javaModels, j => j.name, 70);
             if (geoHit && (!classHit || geoHit.score >= classHit.score)) {
                 try {

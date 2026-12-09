@@ -213,8 +213,7 @@
     }
 
     function canPreview(o, tab) {
-        if (tab === 'entities') return !!(o.geometry && o.geometry.bones && o.geometry.bones.length);
-        return !!(o.is3D && o.geometry);
+        return !!thumbGeometry(o, tab);
     }
 
     function renderGrid() {
@@ -224,19 +223,124 @@
         const sel = state.selected[tab];
         const small = tab !== 'entities';
         $('grid').innerHTML = list.map(o => {
-            const img = o.textureUrl
-                ? `<img src="${esc(o.textureUrl)}" alt="" loading="lazy" decoding="async">`
+            const has3D = !!thumbGeometry(o, tab);
+            const cached = thumbCache.get(o);
+            const src = cached || o.textureUrl;
+            const img = src
+                ? `<img src="${esc(src)}" alt="" decoding="async"${has3D && !cached ? ' class="flat"' : ''}>`
                 : `<span class="noimg">?</span>`;
             return `<div class="tcard${sel.has(o.id) ? ' on' : ''}" data-id="${esc(o.id)}" tabindex="0" role="checkbox" aria-checked="${sel.has(o.id)}">
                 <span class="check"></span>
                 ${canPreview(o, tab) ? '<button class="btn pv" type="button" data-pv="1">3D</button>' : ''}
-                <div class="thumb${small ? ' small' : ''}">${img}</div>
+                <div class="thumb${small && !has3D ? ' small' : ''}${cached ? ' r3d' : ''}"${has3D && !cached ? ' data-thumb="1"' : ''}>${img}</div>
                 <div><div class="name">${esc(nameOf(o, tab))}</div><div class="id">${esc(o.id)}</div></div>
                 <div class="chips">${chipsFor(o, tab)}</div>
             </div>`;
         }).join('');
         $('gridEmpty').hidden = list.length > 0;
+        observeThumbs();
         updateSummary();
+    }
+
+    // ---------------------------------------------------------------- 3D thumbnails
+    // Every card with a model gets a rendered 3D picture (mobs, custom-shape blocks, full blocks as a cube).
+    // Rendering is lazy (only cards on screen) and spread over frames so big mods stay smooth.
+    const thumbCache = new WeakMap();
+    let thumbObserver = null;
+    const thumbQueue = [];
+    let thumbBusy = false;
+
+    function cubeGeometry(o) {
+        // full block: one 16 px texture on every face, or the up/down/side textures packed in an atlas
+        const g = { identifier: 'geometry.thumb_cube', texture_width: 16, texture_height: 16, bones: [{ name: 'block', pivot: [0, 0, 0], cubes: [] }] };
+        const faces = {};
+        for (const f of ['north', 'south', 'east', 'west', 'up', 'down']) faces[f] = { uv: [0, 0], uv_size: [16, 16] };
+        g.bones[0].cubes.push({ origin: [-8, 0, -8], size: [16, 16, 16], uv: faces });
+        return g;
+    }
+
+    function thumbGeometry(o, tab) {
+        if (tab === 'entities') return o.geometry && o.geometry.bones && o.geometry.bones.length ? o.geometry : null;
+        if (tab === 'blocks') {
+            if (o.is3D && o.geometry && o.geometry.bones && o.geometry.bones.length) return o.geometry;
+            return (o.textureUrl || o.faceTextures) ? cubeGeometry(o) : null;
+        }
+        if (tab === 'items') return o.is3D && o.geometry && o.geometry.bones && o.geometry.bones.length ? o.geometry : null;
+        return null;
+    }
+
+    /** Full blocks with different faces: draw up / side / down into one atlas so the cube shows all three. */
+    async function blockAtlas(o) {
+        const ft = o.faceTextures;
+        const urlOf = t => t && (t.url || t.textureUrl);
+        if (!ft || !(urlOf(ft.up) || urlOf(ft.north) || urlOf(ft.east))) return null;
+        const load = u => u ? Viewport3D.loadImage(u).catch(() => null) : Promise.resolve(null);
+        const [up, down, side, front] = await Promise.all([load(urlOf(ft.up)), load(urlOf(ft.down)), load(urlOf(ft.east) || urlOf(ft.south)), load(urlOf(ft.north))]);
+        const c = document.createElement('canvas');
+        c.width = 64; c.height = 16;
+        const ctx = c.getContext('2d');
+        ctx.imageSmoothingEnabled = false;
+        [up, down, side, front || side].forEach((img, i) => { if (img) ctx.drawImage(img, i * 16, 0, 16, 16); });
+        const g = cubeGeometry(o);
+        g.texture_width = 64;
+        const cube = g.bones[0].cubes[0];
+        cube.uv.up.uv = [0, 0]; cube.uv.down.uv = [16, 0];
+        cube.uv.south.uv = cube.uv.east.uv = cube.uv.west.uv = [32, 0];
+        cube.uv.north.uv = [48, 0];
+        return { geo: g, img: c };
+    }
+
+    async function renderThumb(o, tab) {
+        if (thumbCache.has(o)) return thumbCache.get(o);
+        let url = null;
+        if (tab === 'blocks' && !(o.is3D && o.geometry)) {
+            const atlas = await blockAtlas(o);
+            if (atlas) url = Viewport3D.renderThumbnail(atlas.geo, atlas.img, 132, 132);
+        }
+        if (!url) url = await Viewport3D.thumbnail(thumbGeometry(o, tab), o.textureUrl, 132, 132);
+        if (url) thumbCache.set(o, url);
+        return url;
+    }
+
+    function pumpThumbs() {
+        if (thumbBusy) return;
+        const job = thumbQueue.shift();
+        if (!job) return;
+        thumbBusy = true;
+        const { el, o, tab } = job;
+        renderThumb(o, tab).then(url => {
+            if (url && el.isConnected) {
+                const img = el.querySelector('img') || el.appendChild(document.createElement('img'));
+                img.src = url;
+                img.classList.remove('flat');
+                el.classList.remove('small');
+                el.classList.add('r3d');
+                const q = el.querySelector('.noimg');
+                if (q) q.remove();
+            }
+        }).catch(() => {}).finally(() => {
+            thumbBusy = false;
+            (window.requestAnimationFrame || setTimeout)(pumpThumbs);
+        });
+    }
+
+    function observeThumbs() {
+        if (typeof Viewport3D === 'undefined') return;
+        if (thumbObserver) thumbObserver.disconnect();
+        thumbQueue.length = 0;
+        const tab = state.tab;
+        const byId = new Map(LISTS[tab]().map(o => [o.id, o]));
+        const enqueue = el => {
+            const card = el.closest('.tcard');
+            const o = card && byId.get(card.dataset.id);
+            if (o && !el.dataset.queued) { el.dataset.queued = '1'; thumbQueue.push({ el, o, tab }); pumpThumbs(); }
+        };
+        const els = $('grid').querySelectorAll('.thumb[data-thumb]');
+        if (typeof IntersectionObserver === 'undefined') { els.forEach(enqueue); return; }
+        thumbObserver = new IntersectionObserver(entries => {
+            for (const en of entries) if (en.isIntersecting) { thumbObserver.unobserve(en.target); enqueue(en.target); }
+        }, { rootMargin: '300px' });
+        els.forEach(el => thumbObserver.observe(el));
     }
 
     function toggle(id) {
@@ -382,35 +486,29 @@
     }
 
     // ---------------------------------------------------------------- 3D preview
-    function openPreview(id) {
+    async function openPreview(id) {
         const tab = state.tab;
         const o = LISTS[tab]().find(x => x.id === id);
-        if (!o || !o.geometry) return;
+        const geo = o && thumbGeometry(o, tab);
+        if (!geo) return;
         $('modal').hidden = false;
         $('pvName').textContent = nameOf(o, tab);
-        $('pvMeta').textContent = [o.id, o.modelSource].filter(Boolean).join(' · ');
+        $('pvMeta').textContent = [o.id, o.modelSource || (tab === 'blocks' && !o.is3D ? 'Full block' : '')].filter(Boolean).join(' · ');
         if (!viewport) viewport = new Viewport3D('viewportCanvas');
         viewport.resize();
         viewport.useTexture = true;
-        viewport.animate = true;
+        viewport.animate = tab === 'entities';
+        viewport.rotX = 0.42;
+        viewport.rotY = Math.PI - 0.62;
         $('pvTex').textContent = 'Hide texture';
         $('pvAnim').textContent = 'Pause';
         $('pvAnim').hidden = tab !== 'entities';
-        viewport.setModel(o.geometry, o.textureUrl || null, tab === 'entities' ? o.animations : null);
-        viewport.zoom = fitZoom(o.geometry, viewport.canvas);
-    }
-
-    /** Pixels per model unit so the whole model fits the stage. */
-    function fitZoom(geo, canvas) {
-        let ext = 0;
-        for (const bone of geo.bones || []) {
-            for (const c of bone.cubes || []) {
-                const o = c.origin || [0, 0, 0], s = c.size || [0, 0, 0];
-                ext = Math.max(ext, Math.abs(o[0]), Math.abs(o[0] + s[0]), Math.abs(o[2]), Math.abs(o[2] + s[2]), Math.abs(o[1] + s[1]) / 2);
-            }
+        let tex = o.textureUrl || null, model = geo;
+        if (tab === 'blocks' && !(o.is3D && o.geometry)) {
+            const atlas = await blockAtlas(o);
+            if (atlas) { model = atlas.geo; tex = atlas.img; }
         }
-        if (!ext) return 14;
-        return Math.max(2, Math.min(40, (Math.min(canvas.width, canvas.height) * 0.36) / ext));
+        viewport.setModel(model, tex, tab === 'entities' ? o.animations : null);
     }
 
     function closePreview() {
