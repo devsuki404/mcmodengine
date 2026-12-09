@@ -28,14 +28,17 @@
     let total = null;
     function show() {
         const el = document.getElementById('convCount');
-        if (!el || !total) return;
+        if (!el || total === null) return;
         el.querySelector('b').textContent = total.toLocaleString('en-US');
+        el.querySelector('.lbl').textContent = total === 1 ? 'mod converted' : 'mods converted';
         el.hidden = false;
     }
     function loadTotal() {
-        if (!base) return;
+        // local development (nothing is counted): no number to show
+        if (!base) { const el = document.getElementById('convCount'); if (el) el.hidden = true; return; }
         fetch(base, { credentials: 'omit' }).then(r => r.ok ? r.json() : null)
-            .then(d => { if (d && typeof d.total === 'number') { total = d.total; show(); } }).catch(() => {});
+            .then(d => { if (d && typeof d.total === 'number') { total = d.total; show(); } else throw 0; })
+            .catch(() => { const el = document.getElementById('convCount'); if (el && total === null) el.hidden = true; });
     }
 
     const today = String(Math.floor(Date.now() / 86400000));

@@ -196,3 +196,12 @@ h3{font-size:20px;font-weight:900}
 @keyframes hop{0%,60%,100%{transform:translateY(0) rotate(0)}30%{transform:translateY(-28px) rotate(90deg)}}
 body.noscroll{overflow:hidden}
 @media (prefers-reduced-motion:reduce){.cubes i,.convcount .dot{animation:none}}
+
+/* mcaddon logo */
+.logo img{width:44px;height:44px;border-radius:11px;flex:none}
+.logo span{display:flex;flex-direction:column;line-height:1.05}
+.logo small{font-size:12px;font-weight:800;color:var(--muted);letter-spacing:.2px;margin-top:3px}
+/* bigger public counter */
+.convcount{font-size:17px;padding:10px 22px}
+.convcount b{font-size:22px;min-width:1ch}
+.sitefoot .logo small{color:#AEB4C0}
