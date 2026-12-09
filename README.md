@@ -1,6 +1,6 @@
 # ModEngine: Java to Bedrock Mod Converter
 
-[![CI](https://github.com/cristoparker/mcmodengine/actions/workflows/ci.yml/badge.svg)](https://github.com/cristoparker/mcmodengine/actions/workflows/ci.yml)
+[![CI](https://github.com/devsuki404/mcmodengine/actions/workflows/ci.yml/badge.svg)](https://github.com/devsuki404/mcmodengine/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Convert Minecraft Java Edition mods (Forge, NeoForge, Fabric, Quilt) into Bedrock Edition add-ons, right in the browser. Drop a `.jar`, pick what to convert, and download one `.mcaddon` with a resource pack and a behavior pack. Nothing is uploaded; it is a static site with no server.
