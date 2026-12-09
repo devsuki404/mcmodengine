@@ -207,3 +207,41 @@ body.noscroll{overflow:hidden}
 .convcount{font-size:17px;padding:10px 22px}
 .convcount b{font-size:22px;min-width:1ch}
 .sitefoot .logo small{color:#AEB4C0}
+
+/* guide + FAQ (bottom of the page) */
+.guide .sechead{max-width:820px;margin:0 auto 22px;text-align:center}
+.guide .sechead .lkicker{margin-bottom:10px}
+.guide .sechead h2{margin-bottom:10px;line-height:1.2}
+.gcard h3{margin-bottom:14px}
+.gcard h4{font-size:16px;font-weight:900;margin-bottom:6px}
+.gcard p,.gsteps li,.glist li{color:var(--muted);line-height:1.65}
+.gcard a{color:var(--greenDark);text-decoration:underline;text-underline-offset:2px}
+.gcard b{color:var(--ink)}
+.gcard code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:1px 6px;color:var(--ink)}
+.gsteps{padding-left:22px;display:grid;gap:12px}
+.gsteps.small{gap:6px}
+.gsteps li::marker{color:var(--greenDark);font-weight:900}
+.glist{padding-left:20px;display:grid;gap:10px}
+.gsub{margin:22px 0 10px}
+.ggrid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.ggrid>div{background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:16px}
+.gpair{gap:24px;align-items:stretch}
+.gpair .card{margin-bottom:24px}
+.tablewrap{overflow-x:auto}
+.gtable{width:100%;border-collapse:collapse;font-size:15px}
+.gtable th,.gtable td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+.gtable th{font-weight:900;color:var(--ink);font-size:14px}
+.gtable td:first-child{font-weight:800;white-space:nowrap;color:var(--ink)}
+.gtable td{color:var(--muted);line-height:1.55}
+.gtable .pill{margin-right:6px}
+.faqhead{margin-top:40px!important}
+.faq{max-width:860px;margin:0 auto;display:grid;gap:10px}
+.faqitem{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:0 20px}
+.faqitem summary{cursor:pointer;list-style:none;padding:18px 0;display:flex;justify-content:space-between;gap:16px;align-items:center}
+.faqitem summary::-webkit-details-marker{display:none}
+.faqitem summary::after{content:'+';font-weight:900;font-size:22px;color:var(--greenDark);flex:none}
+.faqitem[open] summary::after{content:'−'}
+.faqitem summary h3{font-size:17px;margin:0}
+.faqitem p{color:var(--muted);line-height:1.65;padding-bottom:18px}
+@media (max-width:1000px){.ggrid{grid-template-columns:1fr 1fr}}
+@media (max-width:860px){.ggrid{grid-template-columns:1fr}.gtable td:first-child{white-space:normal}}

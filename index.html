@@ -3,12 +3,212 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Mod Converter: Java mods to Bedrock add-ons</title>
-<meta name="description" content="Convert Java Edition mods (Forge, NeoForge, Fabric, Quilt) into Minecraft Bedrock add-ons in your browser. Mobs, items, blocks, recipes and loot tables. Nothing is uploaded.">
+<title>Convert Minecraft Java to Bedrock addons</title>
+<meta name="description" content="Free tool to convert Minecraft Java mods to Bedrock addons. Turn Forge, NeoForge, Fabric and Quilt .jar mods into a .mcaddon with mobs, items and blocks.">
+<meta name="keywords" content="minecraft java to bedrock converter, convert java mods to bedrock, java mod to mcaddon, forge to bedrock, fabric to bedrock, mod converter, bedrock addon maker">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta name="author" content="mcaddon.net">
+<meta name="theme-color" content="#15a633">
+<link rel="canonical" href="https://mcaddon.net/mod-converter/">
 <link rel="preload" href="assets/fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
 <link rel="icon" type="image/png" href="assets/mcaddon-logo.png">
-<link rel="canonical" href="https://mcaddon.net/mod-converter/">
+<link rel="apple-touch-icon" href="assets/mcaddon-logo.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="mcaddon.net">
+<meta property="og:title" content="Convert Minecraft Java to Bedrock addons">
+<meta property="og:description" content="Free tool to convert Minecraft Java mods to Bedrock addons. Turn Forge, NeoForge, Fabric and Quilt .jar mods into a .mcaddon with mobs, items and blocks.">
+<meta property="og:url" content="https://mcaddon.net/mod-converter/">
+<meta property="og:image" content="https://mcaddon.net/mod-converter/assets/mcaddon-logo.png">
+<meta property="og:image:alt" content="Mod Converter by mcaddon.net">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Convert Minecraft Java to Bedrock addons">
+<meta name="twitter:description" content="Free tool to convert Minecraft Java mods to Bedrock addons. Turn Forge, NeoForge, Fabric and Quilt .jar mods into a .mcaddon with mobs, items and blocks.">
+<meta name="twitter:image" content="https://mcaddon.net/mod-converter/assets/mcaddon-logo.png">
+<script type="application/ld+json">
+[
+ {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "name": "Mod Converter: Minecraft Java to Bedrock",
+  "url": "https://mcaddon.net/mod-converter/",
+  "description": "Free tool to convert Minecraft Java mods to Bedrock addons. Turn Forge, NeoForge, Fabric and Quilt .jar mods into a .mcaddon with mobs, items and blocks.",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Any (web browser)",
+  "browserRequirements": "Requires JavaScript",
+  "isAccessibleForFree": true,
+  "offers": {
+   "@type": "Offer",
+   "price": "0",
+   "priceCurrency": "USD"
+  },
+  "image": "https://mcaddon.net/mod-converter/assets/mcaddon-logo.png",
+  "featureList": [
+   "Convert Java mods to Bedrock .mcaddon",
+   "Forge, NeoForge, Fabric and Quilt support",
+   "Mobs with 3D models, textures and animations",
+   "Items, blocks, recipes and loot tables",
+   "Spawn eggs and spawn rules",
+   "Runs fully in the browser, nothing is uploaded"
+  ],
+  "publisher": {
+   "@type": "Organization",
+   "name": "mcaddon.net",
+   "url": "https://mcaddon.net/",
+   "logo": "https://mcaddon.net/mod-converter/assets/mcaddon-logo.png"
+  }
+ },
+ {
+  "@context": "https://schema.org",
+  "@type": "HowTo",
+  "name": "How to convert a Minecraft Java mod to a Bedrock addon",
+  "description": "Turn a Java Edition mod .jar into a Bedrock .mcaddon in your browser.",
+  "totalTime": "PT2M",
+  "tool": [
+   {
+    "@type": "HowToTool",
+    "name": "A Java Edition mod file (.jar)"
+   },
+   {
+    "@type": "HowToTool",
+    "name": "Minecraft Bedrock Edition"
+   }
+  ],
+  "step": [
+   {
+    "@type": "HowToStep",
+    "position": 1,
+    "name": "Download the Java mod",
+    "text": "Download the mod .jar from the author's official page (CurseForge, Modrinth or GitHub).",
+    "url": "https://mcaddon.net/mod-converter/#guide"
+   },
+   {
+    "@type": "HowToStep",
+    "position": 2,
+    "name": "Drop the .jar into Mod Converter",
+    "text": "Open Mod Converter and drop the .jar on the upload box. The mod is read in your browser.",
+    "url": "https://mcaddon.net/mod-converter/#convert"
+   },
+   {
+    "@type": "HowToStep",
+    "position": 3,
+    "name": "Choose mobs, items and blocks",
+    "text": "Check the 3D previews and untick anything you do not want. Set the add-on name and namespace.",
+    "url": "https://mcaddon.net/mod-converter/#guide"
+   },
+   {
+    "@type": "HowToStep",
+    "position": 4,
+    "name": "Convert and download",
+    "text": "Press Convert to .mcaddon. One .mcaddon file with a resource pack and a behavior pack is downloaded.",
+    "url": "https://mcaddon.net/mod-converter/#guide"
+   },
+   {
+    "@type": "HowToStep",
+    "position": 5,
+    "name": "Import and enable in Minecraft",
+    "text": "Open the .mcaddon, then turn on the behavior pack in your world settings. Find the mobs as spawn eggs in the creative inventory.",
+    "url": "https://mcaddon.net/mod-converter/#install"
+   }
+  ]
+ },
+ {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+   {
+    "@type": "Question",
+    "name": "Can I convert Minecraft Java mods to Bedrock?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Yes, for content. Mod Converter turns the mobs, items, blocks, textures, 3D models, recipes and loot tables of a Java mod into a Bedrock add-on (.mcaddon). Java code itself cannot run on Bedrock, so special abilities, custom AI, GUIs and dimensions become the closest vanilla Bedrock behavior or are left out."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Is the Java to Bedrock converter free?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Yes. Mod Converter is free, needs no account and has no download limits. It is open source on GitHub."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Is my mod uploaded to a server?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "No. The whole conversion runs in your browser. The mod file never leaves your device."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Which mod loaders and versions are supported?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Forge, NeoForge, Fabric and Quilt mods, from Minecraft 1.12 up to the latest versions. Models made with GeckoLib, Citadel, Tabula, Java model classes and JSON block models are read."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "How do I install the converted .mcaddon?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "On Windows, Android and iOS open the .mcaddon file and Minecraft imports both packs. Then create or edit a world, turn on the behavior pack under Behavior Packs, and the resource pack is added with it."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Why does a mob look like a simple box?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Some mods draw their mobs with code instead of a model file. When no model can be found the mob gets a placeholder model so it still works in game. The Mobs tab shows which mobs have a real 3D model before you convert."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Does it work on Minecraft Pocket Edition, Xbox and PlayStation?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "The add-on works on every Bedrock platform: Windows, Android, iOS, Xbox, PlayStation and Nintendo Switch. Consoles need the packs in a world or Realm first, because they cannot open .mcaddon files directly."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Can I share or publish a converted mod?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Only with the original author's permission. Mods are owned by their authors; check the mod's license before uploading a converted add-on anywhere."
+    }
+   }
+  ]
+ },
+ {
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+   {
+    "@type": "ListItem",
+    "position": 1,
+    "name": "mcaddon.net",
+    "item": "https://mcaddon.net/"
+   },
+   {
+    "@type": "ListItem",
+    "position": 2,
+    "name": "Tools",
+    "item": "https://mcaddon.net/tools"
+   },
+   {
+    "@type": "ListItem",
+    "position": 3,
+    "name": "Mod Converter",
+    "item": "https://mcaddon.net/mod-converter/"
+   }
+  ]
+ }
+]
+</script>
 </head>
 <body>
 <!-- Shown until the page and its scripts have loaded -->
@@ -23,6 +223,7 @@
     <nav>
       <a class="on" href="#convert">Convert</a>
       <a href="#how">How it works</a>
+      <a href="#guide">Guide</a>
       <a href="https://mcaddon.net/tools">More tools</a>
       <a href="https://github.com/devsuki404/mcmodengine" target="_blank" rel="noopener">GitHub</a>
     </nav>
@@ -31,8 +232,8 @@
   <main id="convert">
     <header class="lhead">
       <span class="lkicker">Java → Bedrock</span>
-      <h1>Turn a Java mod into a Bedrock add-on</h1>
-      <p class="llead">Drop a Forge, NeoForge, Fabric or Quilt mod. Mobs, items, blocks, recipes and loot tables are converted in your browser. Nothing is uploaded.</p>
+      <h1>Convert Minecraft Java mods to Bedrock addons</h1>
+      <p class="llead">Drop a Forge, NeoForge, Fabric or Quilt mod and get a ready-to-import Bedrock .mcaddon. Mobs with 3D models, items, blocks, recipes and loot tables are converted in your browser. Free, and nothing is uploaded.</p>
       <p class="convcount" id="convCount"><span class="dot"></span><b>…</b> <span class="lbl">mods converted</span></p>
     </header>
 
@@ -127,6 +328,98 @@
       </div>
       <p class="hint center note">Java code itself can't run on Bedrock. Special abilities, custom AI and GUIs become the closest vanilla Bedrock behavior or are left out; the report lists what was skipped.</p>
     </section>
+
+    <!-- Guide (bottom of the page) -->
+    <section class="sec guide" id="guide" aria-labelledby="guideTitle">
+      <div class="sechead">
+        <span class="lkicker">Guide</span>
+        <h2 id="guideTitle">How to convert a Minecraft Java mod to a Bedrock addon</h2>
+        <p class="hint">Minecraft Java Edition mods (.jar) and Bedrock Edition add-ons (.mcaddon) are built in completely different ways, so a Java mod can't be installed on Bedrock as it is. Mod Converter reads the mod's content and rebuilds it as a Bedrock resource pack and behavior pack. This guide walks through the whole process, from the .jar file to playing with the mobs in your world.</p>
+      </div>
+
+      <div class="card gcard">
+        <h3>Step by step</h3>
+        <ol class="gsteps">
+          <li><b>Download the Java mod.</b> Get the mod .jar from the author's official page on CurseForge, Modrinth or GitHub. Use the file for one Minecraft version (for example <code>examplemod-1.20.1-2.0.jar</code>), not a modpack.</li>
+          <li><b>Drop the .jar into Mod Converter.</b> Scroll up to the <a href="#convert">upload box</a> and drop the file, or click to choose it. The mod is read in your browser, which takes a few seconds even for big mods.</li>
+          <li><b>Choose mobs, items and blocks.</b> Every mob, item and block found in the mod appears as a card with a 3D preview. Click a card to leave it out, or press <em>3D</em> to rotate the model. Set the add-on name and the namespace (the prefix of every id, like <code>examplemod:tiger</code>).</li>
+          <li><b>Convert and download.</b> Press <em>Convert to .mcaddon</em>. One .mcaddon file is downloaded, holding a resource pack (models, textures, animations) and a behavior pack (entities, items, blocks, recipes, loot, spawn rules). The Report tab lists anything that needs attention.</li>
+          <li><b>Import and play.</b> Open the .mcaddon to import it into Minecraft Bedrock, turn the behavior pack on in your world, and find the mobs as spawn eggs in the creative inventory. See <a href="#install">installing the add-on</a> below.</li>
+        </ol>
+      </div>
+
+      <div class="card gcard">
+        <h3>What converts from Java to Bedrock</h3>
+        <div class="tablewrap">
+          <table class="gtable">
+            <thead><tr><th>Mod content</th><th>Result on Bedrock</th></tr></thead>
+            <tbody>
+              <tr><td>Mobs and animals</td><td><span class="pill">Converted</span> Custom entity with its 3D model, texture, skin variants, health, size, spawn egg and spawn rules</td></tr>
+              <tr><td>3D models</td><td><span class="pill">Converted</span> GeckoLib, Citadel, Tabula, Java model classes (Forge 1.12 to 1.21, Fabric, NeoForge) become Bedrock geometry</td></tr>
+              <tr><td>Animations</td><td><span class="pill">Converted</span> GeckoLib and Java keyframe animations become Bedrock animations; otherwise a simple walk cycle is added</td></tr>
+              <tr><td>Items, tools, armor, food</td><td><span class="pill">Converted</span> Bedrock 1.21 items with icon, durability, damage, armor and food values</td></tr>
+              <tr><td>Blocks</td><td><span class="pill">Converted</span> Full blocks and custom shapes (JSON block models) with textures, hardness and light level</td></tr>
+              <tr><td>Recipes and loot tables</td><td><span class="pill">Converted</span> Shaped, shapeless and smelting recipes, mob and block loot</td></tr>
+              <tr><td>Custom AI and abilities</td><td><span class="pill amber">Closest match</span> Mapped to vanilla Bedrock behavior (hostile, neutral, passive, flying, swimming, tameable)</td></tr>
+              <tr><td>GUIs, machines, dimensions, world generation</td><td><span class="pill gray">Not converted</span> These need Java code, which can't run on Bedrock</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card gcard" id="install">
+        <h3>How to install the converted .mcaddon</h3>
+        <div class="ggrid">
+          <div><h4>Windows</h4><p>Double-click the .mcaddon file. Minecraft opens and imports both packs. You will see "Successfully imported" twice.</p></div>
+          <div><h4>Android</h4><p>Open the downloaded .mcaddon from your Files app and choose Minecraft. If it doesn't open, rename it to .zip, extract it, and move the two packs into <code>games/com.mojang/behavior_packs</code> and <code>resource_packs</code>.</p></div>
+          <div><h4>iPhone and iPad</h4><p>Open the file in the Files app, tap Share and pick Minecraft. The packs are imported the same way as on Windows.</p></div>
+          <div><h4>Xbox, PlayStation, Switch</h4><p>Consoles can't open files. Import the add-on on a phone or PC, add it to a world or Realm there, and join that world from your console.</p></div>
+        </div>
+        <h4 class="gsub">Turn the add-on on in a world</h4>
+        <ol class="gsteps small">
+          <li>Create a new world or edit an existing one (make a backup first).</li>
+          <li>Open <em>Behavior Packs</em>, find your add-on under <em>Available</em> and press <em>Activate</em>. The resource pack is added automatically.</li>
+          <li>Play. Mobs are in the creative inventory as spawn eggs, or summon one with <code>/summon namespace:mob_id</code>.</li>
+        </ol>
+      </div>
+
+      <div class="grid2 gpair">
+        <div class="card gcard">
+          <h3>Tips for the best result</h3>
+          <ul class="glist">
+            <li>Use the newest mod file for the newest Minecraft version you can find. Newer mods usually ship real model files.</li>
+            <li>Check the 3D previews before converting. A mob shown as a plain box has no model file in the mod and gets a placeholder.</li>
+            <li>Keep the namespace short and unique, so the add-on doesn't clash with other add-ons.</li>
+            <li>Convert only what you need. Fewer mobs and blocks mean a smaller, faster add-on.</li>
+            <li>Read the Report tab: it lists every mob, item or block that was left out and why.</li>
+          </ul>
+        </div>
+        <div class="card gcard">
+          <h3>Troubleshooting</h3>
+          <ul class="glist">
+            <li><b>"Nothing to convert"</b>: the mod only adds code (performance, AI, compatibility) and has no textures or models.</li>
+            <li><b>The add-on doesn't show in the world settings</b>: import it again and check that both packs appear in <em>Settings &gt; Storage</em>.</li>
+            <li><b>A mob is invisible or purple and black</b>: activate the resource pack too, and update Minecraft Bedrock to the latest version.</li>
+            <li><b>No spawn eggs in creative</b>: make sure the behavior pack is active in that world, not only the resource pack.</li>
+            <li><b>Something else is wrong</b>: <a href="https://github.com/devsuki404/mcmodengine/issues" target="_blank" rel="noopener">report a problem</a> with the mod name and version.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="sechead faqhead" id="faq"><h2>Frequently asked questions</h2></div>
+      <div class="faq">
+        <details class="faqitem"><summary><h3>Can I convert Minecraft Java mods to Bedrock?</h3></summary><p>Yes, for content. Mod Converter turns the mobs, items, blocks, textures, 3D models, recipes and loot tables of a Java mod into a Bedrock add-on (.mcaddon). Java code itself cannot run on Bedrock, so special abilities, custom AI, GUIs and dimensions become the closest vanilla Bedrock behavior or are left out.</p></details>
+        <details class="faqitem"><summary><h3>Is the Java to Bedrock converter free?</h3></summary><p>Yes. Mod Converter is free, needs no account and has no download limits. It is open source on GitHub.</p></details>
+        <details class="faqitem"><summary><h3>Is my mod uploaded to a server?</h3></summary><p>No. The whole conversion runs in your browser. The mod file never leaves your device.</p></details>
+        <details class="faqitem"><summary><h3>Which mod loaders and versions are supported?</h3></summary><p>Forge, NeoForge, Fabric and Quilt mods, from Minecraft 1.12 up to the latest versions. Models made with GeckoLib, Citadel, Tabula, Java model classes and JSON block models are read.</p></details>
+        <details class="faqitem"><summary><h3>How do I install the converted .mcaddon?</h3></summary><p>On Windows, Android and iOS open the .mcaddon file and Minecraft imports both packs. Then create or edit a world, turn on the behavior pack under Behavior Packs, and the resource pack is added with it.</p></details>
+        <details class="faqitem"><summary><h3>Why does a mob look like a simple box?</h3></summary><p>Some mods draw their mobs with code instead of a model file. When no model can be found the mob gets a placeholder model so it still works in game. The Mobs tab shows which mobs have a real 3D model before you convert.</p></details>
+        <details class="faqitem"><summary><h3>Does it work on Minecraft Pocket Edition, Xbox and PlayStation?</h3></summary><p>The add-on works on every Bedrock platform: Windows, Android, iOS, Xbox, PlayStation and Nintendo Switch. Consoles need the packs in a world or Realm first, because they cannot open .mcaddon files directly.</p></details>
+        <details class="faqitem"><summary><h3>Can I share or publish a converted mod?</h3></summary><p>Only with the original author&#x27;s permission. Mods are owned by their authors; check the mod&#x27;s license before uploading a converted add-on anywhere.</p></details>
+      </div>
+
+      <p class="hint center note">Mods belong to their authors. Converted add-ons are for personal use; ask the author before sharing or publishing a converted mod.</p>
+    </section>
   </main>
 
   <footer class="sitefoot">
@@ -135,7 +428,7 @@
         <a class="logo" href="https://mcaddon.net/" title="mcaddon.net"><img src="assets/mcaddon-logo.png" width="44" height="44" alt="mcaddon"><span>Mod Converter<small>by mcaddon</small></span></a>
         <p>A free, open source converter from Java Edition mods to Bedrock add-ons by <a href="https://mcaddon.net">mcaddon.net</a>. Runs fully in your browser.</p>
       </div>
-      <div><h4>Tool</h4><a href="#convert">Convert a mod</a><a href="#how">How it works</a></div>
+      <div><h4>Tool</h4><a href="#convert">Convert a mod</a><a href="#how">How it works</a><a href="#guide">Conversion guide</a><a href="#install">Install an add-on</a><a href="#faq">FAQ</a></div>
       <div><h4>Project</h4><a href="https://github.com/devsuki404/mcmodengine" target="_blank" rel="noopener">Source code</a><a href="https://github.com/devsuki404/mcmodengine/issues" target="_blank" rel="noopener">Report a problem</a></div>
     </div>
     <div class="foot-bottom"><span>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</span><span>Respect each mod's license before sharing converted packs.</span></div>
