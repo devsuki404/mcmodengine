@@ -40,7 +40,7 @@ Then open http://localhost:8765. Opening `index.html` straight from disk also wo
 
 ## Hosting
 
-The site is plain static files: `index.html`, `css/`, `js/`, `lib/` and `assets/`. Copy them to any static host. The CI workflow publishes them to GitHub Pages on every push to `main` once the tests pass (enable Pages with source "GitHub Actions" in the repository settings).
+The site is plain static files: `index.html`, `css/`, `js/`, `lib/` and `assets/`. Copy them to any static host. The CI workflow can publish them to GitHub Pages after the tests pass: set Pages to source "GitHub Actions" in the repository settings (private repositories need a paid plan for Pages), then add the Actions variable `DEPLOY_PAGES` with the value `true`.
 
 ## Development
 
