@@ -319,13 +319,109 @@ class Viewport3D {
         return faces;
     }
 
-    static drawModel(ctx, geo, img, view, pose) {
+    /**
+     * Draws the model with a per-pixel depth buffer (software rasterizer), so overlapping cubes such as a
+     * mane around a face always hide each other correctly. Nearest-texel sampling like the game, alpha-tested
+     * transparency. ss > 1 renders larger and scales down for smooth edges.
+     */
+    static drawModel(ctx, geo, img, view, pose, ss = 1) {
         const tw = geo.texture_width || (geo.description && geo.description.texture_width) || 64;
         const th = geo.texture_height || (geo.description && geo.description.texture_height) || 64;
-        const ok = img && img.naturalWidth > 0;
-        const faces = Viewport3D.collectFaces(geo, view, pose, ok ? img.naturalWidth / tw : 1, ok ? img.naturalHeight / th : 1);
-        ctx.imageSmoothingEnabled = false;
-        for (const f of faces) Viewport3D.drawQuad(ctx, ok ? img : null, f);
+        const tex = img ? Viewport3D.textureData(img) : null;
+        const faces = Viewport3D.collectFaces(geo, view, pose, tex ? tex.w / tw : 1, tex ? tex.h / th : 1);
+        const W = Math.max(1, Math.round(ctx.canvas.width * ss)), H = Math.max(1, Math.round(ctx.canvas.height * ss));
+        const buf = Viewport3D._buffers(W, H);
+        const px = buf.px, zb = buf.zb;
+        px.fill(0);
+        zb.fill(-Infinity);
+        for (const f of faces) {
+            const p = f.pts.map(q => ({ x: q.x * ss, y: q.y * ss, z: q.z }));
+            const t = f.uvs;
+            let color = 0;
+            if (!tex) {
+                const c = parseInt(f.color.slice(1), 16);
+                color = [(c >> 16) & 255, (c >> 8) & 255, c & 255];
+            }
+            // texel bounds of this face, so sampling never bleeds into a neighbour on the sheet
+            const us = t.map(q => q.u), vs = t.map(q => q.v);
+            const rect = [Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)];
+            Viewport3D._raster(px, zb, W, H, p[0], p[1], p[2], t[0], t[1], t[2], tex, rect, f.brightness, color);
+            Viewport3D._raster(px, zb, W, H, p[0], p[2], p[3], t[0], t[2], t[3], tex, rect, f.brightness, color);
+        }
+        buf.ctx.putImageData(buf.image, 0, 0);
+        ctx.save();
+        ctx.imageSmoothingEnabled = ss > 1;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(buf.canvas, 0, 0, W, H, 0, 0, ctx.canvas.width, ctx.canvas.height);
+        ctx.restore();
+    }
+
+    static _buffers(W, H) {
+        let b = Viewport3D._buf;
+        if (!b || b.W !== W || b.H !== H) {
+            const canvas = document.createElement('canvas');
+            canvas.width = W; canvas.height = H;
+            const c = canvas.getContext('2d');
+            const image = c.createImageData(W, H);
+            b = Viewport3D._buf = { W, H, canvas, ctx: c, image, px: new Uint32Array(image.data.buffer), zb: new Float32Array(W * H) };
+        }
+        return b;
+    }
+
+    /** RGBA pixels of a texture (cached per image). */
+    static textureData(img) {
+        const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        if (!w || !h) return null;
+        Viewport3D._tex = Viewport3D._tex || new WeakMap();
+        let t = Viewport3D._tex.get(img);
+        if (!t || t.w !== w || t.h !== h) {
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            const cx = c.getContext('2d');
+            cx.drawImage(img, 0, 0);
+            t = { w, h, data: new Uint32Array(cx.getImageData(0, 0, w, h).data.buffer) };
+            Viewport3D._tex.set(img, t);
+        }
+        return t;
+    }
+
+    static _raster(px, zb, W, H, a, b, c, ta, tb, tc, tex, rect, light, color) {
+        const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (Math.abs(area) < 1e-6) return;
+        const minX = Math.max(0, Math.floor(Math.min(a.x, b.x, c.x))), maxX = Math.min(W - 1, Math.ceil(Math.max(a.x, b.x, c.x)));
+        const minY = Math.max(0, Math.floor(Math.min(a.y, b.y, c.y))), maxY = Math.min(H - 1, Math.ceil(Math.max(a.y, b.y, c.y)));
+        if (minX > maxX || minY > maxY) return;
+        const inv = 1 / area, eps = -1e-4;
+        const L = Math.round((1 - (1 - light) * 0.75) * 256);
+        const u0 = rect[0], v0 = rect[1], u1 = rect[2] - 1e-3, v1 = rect[3] - 1e-3;
+        let solid = 0;
+        if (!tex) solid = (255 << 24) | (((color[2] * L) >> 8) << 16) | (((color[1] * L) >> 8) << 8) | ((color[0] * L) >> 8);
+        for (let y = minY; y <= maxY; y++) {
+            const py = y + 0.5;
+            for (let x = minX; x <= maxX; x++) {
+                const pxx = x + 0.5;
+                const w0 = ((b.x - pxx) * (c.y - py) - (b.y - py) * (c.x - pxx)) * inv;
+                const w1 = ((c.x - pxx) * (a.y - py) - (c.y - py) * (a.x - pxx)) * inv;
+                const w2 = 1 - w0 - w1;
+                if (w0 < eps || w1 < eps || w2 < eps) continue;
+                const z = w0 * a.z + w1 * b.z + w2 * c.z;
+                const i = y * W + x;
+                if (z <= zb[i]) continue;
+                let out = solid;
+                if (tex) {
+                    let u = w0 * ta.u + w1 * tb.u + w2 * tc.u, v = w0 * ta.v + w1 * tb.v + w2 * tc.v;
+                    u = u < u0 ? u0 : u > u1 ? u1 : u;
+                    v = v < v0 ? v0 : v > v1 ? v1 : v;
+                    const tx = Math.floor(u), ty = Math.floor(v);
+                    if (tx < 0 || ty < 0 || tx >= tex.w || ty >= tex.h) continue;
+                    const s = tex.data[ty * tex.w + tx];
+                    if ((s >>> 24) < 128) continue; // transparent texel: see through
+                    out = (255 << 24) | ((((s >> 16) & 255) * L >> 8) << 16) | ((((s >> 8) & 255) * L >> 8) << 8) | (((s & 255) * L) >> 8);
+                }
+                zb[i] = z;
+                px[i] = out;
+            }
+        }
     }
 
     /** Textured quad as two affine triangles, with a small overlap to hide seams. */
@@ -482,7 +578,7 @@ class Viewport3D {
             const rotX = 0.38, rotY = Math.PI - 0.62;
             const s = Viewport3D.fitScale(b, canvas.width, canvas.height, 0.78);
             const view = Viewport3D.makeView(rotX, rotY, s, canvas.width / 2, canvas.height / 2, b.center);
-            Viewport3D.drawModel(ctx, geo, img && img.naturalWidth ? img : null, view, null);
+            Viewport3D.drawModel(ctx, geo, img && (img.naturalWidth || img.width) ? img : null, view, null, 2);
             return canvas.toDataURL('image/png');
         } catch (e) {
             console.warn('thumbnail failed', e);

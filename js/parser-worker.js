@@ -14,12 +14,14 @@ self.onmessage = async function(e) {
     try {
         // Dynamically load required libraries inside the worker context
         if (typeof JSZip === 'undefined') {
+            // same ?v= as the worker URL, so a new deploy never mixes with cached old scripts
+            const q = self.location.search || '';
             importScripts(
                 '../lib/jszip.min.js',
-                'model-converter.js',
-                'behavior-analyzer.js',
-                'bedrock-generator.js',
-                'mod-parser.js'
+                'model-converter.js' + q,
+                'behavior-analyzer.js' + q,
+                'bedrock-generator.js' + q,
+                'mod-parser.js' + q
             );
         }
 

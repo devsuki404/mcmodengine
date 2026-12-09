@@ -91,7 +91,7 @@ class ModParser {
             return await new Promise(async (resolve, reject) => {
                 let worker = null;
                 try {
-                    worker = new Worker('js/parser-worker.js');
+                    worker = new Worker('js/parser-worker.js' + ModParser.assetQuery());
                 } catch (workerErr) {
                     console.warn('Could not initialize parser-worker.js, falling back to main thread:', workerErr);
                     return resolve(this.parseJar(fileOrBlob, onProgress));
@@ -1258,6 +1258,15 @@ class ModParser {
      * Inner model classes are poses or ages of one mob (Model$Adult, Model$Child, Model$Adult$Sitting,
      * Model$Flying). Lower rank = better default pose for Bedrock.
      */
+    /** "?v=N" from the page's own mod-parser.js tag (index.html), reused for the worker scripts. */
+    static assetQuery() {
+        try {
+            const tag = typeof document !== 'undefined' && document.querySelector('script[src*="mod-parser.js"]');
+            const m = tag && tag.getAttribute('src').match(/\?v=[\w.-]+/);
+            return m ? m[0] : '';
+        } catch (e) { return ''; }
+    }
+
     static classVariantRank(name) {
         const parts = String(name).replace(/\.class$/i, '').split('$').slice(1).map(p => p.toLowerCase());
         if (!parts.length) return 1;
