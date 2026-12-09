@@ -1,5 +1,5 @@
 /**
- * ModEngine UI controller.
+ * Mod Converter UI controller.
  * Flow: pick a mod -> parse it (Web Worker when possible) -> choose mobs/items/blocks -> build one .mcaddon.
  */
 (function () {
@@ -35,7 +35,10 @@
         toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
     }
 
+    const track = (e, x) => window.MCTrack && window.MCTrack.send(e, x);
+
     function download(blob, filename) {
+        if (window.MCTrack) window.MCTrack.downloaded(); // every saved .mcaddon / pack counts toward the public total
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = filename;
@@ -43,6 +46,14 @@
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }
+
+    // "Building your add-on" overlay while the packs are written and zipped
+    function busyOverlay(on) {
+        const o = $('building');
+        if (!o) return;
+        o.hidden = !on;
+        document.body.classList.toggle('noscroll', on);
     }
 
     function showError(msg) {
@@ -97,8 +108,10 @@
             if (!mod) throw new Error('The file could not be read.');
             mod.fileName = file.name;
             loadMod(mod);
+            track('read');
         } catch (err) {
             console.error(err);
+            track('error');
             showError(`Could not read this mod: ${err && err.message ? err.message : err}. Make sure it is a Java Edition mod .jar.`);
             resetDrop();
         } finally {
@@ -304,6 +317,7 @@
         const btn = $('convertBtn');
         btn.disabled = true;
         btn.textContent = 'Converting…';
+        busyOverlay(true);
         try {
             const ns = BedrockGenerator.cleanNs($('optNs').value || state.mod.modId);
             const pkg = await BedrockGenerator.generateAddon(state.mod, {
@@ -312,6 +326,7 @@
                 entities, items, blocks
             });
             state.pkg = pkg;
+            track('convert');
             download(pkg.mcaddonBlob, pkg.filenames.mcaddon);
             btn.textContent = 'Download .mcaddon again';
             $('dlRp').hidden = false;
@@ -321,10 +336,12 @@
             toast(w ? `Done. ${w} notes in the Report tab.` : 'Done. Open the .mcaddon to import it.');
         } catch (err) {
             console.error(err);
+            track('error');
             btn.textContent = 'Convert to .mcaddon';
             toast(`Conversion failed: ${err && err.message ? err.message : err}`);
             renderReport(null, err);
         } finally {
+            busyOverlay(false);
             state.busy = false;
             updateSummary();
         }

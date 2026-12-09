@@ -3,19 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Java to Bedrock Mod Converter</title>
+<title>Mod Converter: Java mods to Bedrock add-ons</title>
 <meta name="description" content="Convert Java Edition mods (Forge, NeoForge, Fabric, Quilt) into Minecraft Bedrock add-ons in your browser. Mobs, items, blocks, recipes and loot tables. Nothing is uploaded.">
 <link rel="preload" href="assets/fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
+<link rel="canonical" href="https://mcaddon.net/mod-converter/">
 </head>
 <body>
+<!-- Shown until the page and its scripts have loaded -->
+<div class="loader" id="loader" role="status" aria-label="Loading">
+  <div class="cubes"><i></i><i></i><i></i></div>
+  <b>Loading Mod Converter</b>
+</div>
 <div class="pub">
 
   <header class="pubnav">
-    <a class="logo" href="./"><i></i><span>ModEngine</span></a>
+    <a class="logo" href="./"><i></i><span>Mod Converter</span></a>
     <nav>
       <a class="on" href="#convert">Convert</a>
       <a href="#how">How it works</a>
+      <a href="https://mcaddon.net/tools">More tools</a>
       <a href="https://github.com/devsuki404/mcmodengine" target="_blank" rel="noopener">GitHub</a>
     </nav>
   </header>
@@ -25,6 +32,7 @@
       <span class="lkicker">Java → Bedrock</span>
       <h1>Turn a Java mod into a Bedrock add-on</h1>
       <p class="llead">Drop a Forge, NeoForge, Fabric or Quilt mod. Mobs, items, blocks, recipes and loot tables are converted in your browser. Nothing is uploaded.</p>
+      <p class="convcount" id="convCount" hidden><span class="dot"></span><b>0</b> mods converted</p>
     </header>
 
     <!-- 1. Upload -->
@@ -123,8 +131,8 @@
   <footer class="sitefoot">
     <div class="foot-top">
       <div class="foot-brand">
-        <a class="logo" href="./"><i></i><span>ModEngine</span></a>
-        <p>A free, open source converter from Java Edition mods to Bedrock add-ons. Runs fully in your browser.</p>
+        <a class="logo" href="./"><i></i><span>Mod Converter</span></a>
+        <p>A free, open source converter from Java Edition mods to Bedrock add-ons by <a href="https://mcaddon.net">mcaddon.net</a>. Runs fully in your browser.</p>
       </div>
       <div><h4>Tool</h4><a href="#convert">Convert a mod</a><a href="#how">How it works</a></div>
       <div><h4>Project</h4><a href="https://github.com/devsuki404/mcmodengine" target="_blank" rel="noopener">Source code</a><a href="https://github.com/devsuki404/mcmodengine/issues" target="_blank" rel="noopener">Report a problem</a></div>
@@ -148,8 +156,16 @@
   </div>
 </div>
 
+<!-- Shown while the add-on is being built -->
+<div class="loader over" id="building" role="status" aria-live="polite" hidden>
+  <div class="cubes"><i></i><i></i><i></i></div>
+  <b>Building your add-on</b>
+  <span>Writing the resource and behavior packs…</span>
+</div>
+
 <div class="toast" id="toast" hidden></div>
 
+<script src="js/track.js"></script>
 <script src="lib/jszip.min.js"></script>
 <script src="js/behavior-analyzer.js"></script>
 <script src="js/model-converter.js"></script>
@@ -157,5 +173,13 @@
 <script src="js/mod-parser.js"></script>
 <script src="js/viewport3d.js"></script>
 <script src="js/app.js"></script>
+<script>
+  // hide the page loader once everything is loaded (or after 8 s, whatever happens)
+  (function () {
+    var l = document.getElementById('loader'), done = function () { if (!l || l.classList.contains('out')) return; l.classList.add('out'); setTimeout(function () { l.hidden = true; }, 400); };
+    if (document.readyState === 'complete') done(); else window.addEventListener('load', done);
+    setTimeout(done, 8000);
+  })();
+</script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-/* ModEngine: Java to Bedrock mod converter. Visual language shared with mcaddon.net. */
+/* Mod Converter: Java to Bedrock mod converter. Visual language shared with mcaddon.net. */
 @font-face{font-family:'Nunito';font-style:normal;font-weight:500 900;font-display:swap;src:url(../assets/fonts/nunito-latin-ext.woff2) format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 @font-face{font-family:'Nunito';font-style:normal;font-weight:500 900;font-display:swap;src:url(../assets/fonts/nunito-latin.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 
@@ -175,3 +175,24 @@ h3{font-size:20px;font-weight:900}
   .foot-bottom{flex-direction:column}
   .sitefoot{padding:32px 22px 20px;border-radius:22px}
 }
+
+/* Landing counter */
+.convcount{display:inline-flex;align-items:center;gap:8px;margin:22px auto 0;background:#fff;border:2px solid var(--border);border-radius:99px;padding:8px 18px;font-size:15px;color:var(--muted)}
+.convcount b{color:var(--ink);font-weight:900}
+.convcount .dot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 0 0 rgba(21,166,51,.5);animation:pulse 2s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 9px rgba(21,166,51,0)}100%{box-shadow:0 0 0 0 rgba(21,166,51,0)}}
+
+/* Loading animation: three blocks hopping (page load and while building) */
+.loader{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;transition:opacity .35s}
+.loader.out{opacity:0;pointer-events:none}
+.loader.over{background:rgba(250,249,245,.88);backdrop-filter:blur(4px)}
+.loader[hidden]{display:none}
+.loader b{font-size:20px;font-weight:900}
+.loader span{color:var(--muted);font-size:15px;margin-top:-10px}
+.cubes{display:flex;gap:10px;height:58px;align-items:flex-end}
+.cubes i{width:26px;height:26px;border-radius:7px;background:var(--green);animation:hop 1s cubic-bezier(.4,0,.2,1) infinite}
+.cubes i:nth-child(2){background:var(--ink);animation-delay:.15s}
+.cubes i:nth-child(3){animation-delay:.3s}
+@keyframes hop{0%,60%,100%{transform:translateY(0) rotate(0)}30%{transform:translateY(-28px) rotate(90deg)}}
+body.noscroll{overflow:hidden}
+@media (prefers-reduced-motion:reduce){.cubes i,.convcount .dot{animation:none}}

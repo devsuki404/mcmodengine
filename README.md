@@ -1,9 +1,11 @@
-# ModEngine: Java to Bedrock Mod Converter
+# Mod Converter: Java mods to Bedrock add-ons
 
 [![CI](https://github.com/devsuki404/mcmodengine/actions/workflows/ci.yml/badge.svg)](https://github.com/devsuki404/mcmodengine/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Convert Minecraft Java Edition mods (Forge, NeoForge, Fabric, Quilt) into Bedrock Edition add-ons, right in the browser. Drop a `.jar`, pick what to convert, and download one `.mcaddon` with a resource pack and a behavior pack. Nothing is uploaded; it is a static site with no server.
+
+The page counts how it is used (page opened, mod opened, add-on built, file downloaded, error) for mcaddon.net, see `js/track.js`. Only the event name is sent: no cookies, nothing about the mod or the visitor. Locally nothing is sent.
 
 ## What gets converted
 
@@ -25,7 +27,7 @@ Java code can't run on Bedrock. Custom abilities, GUIs, dimensions and world gen
 
 ## Use it
 
-Open the hosted page, or run it locally:
+Use it on **[mcaddon.net/mod-converter](https://mcaddon.net/mod-converter/)** (or the GitHub Pages copy), or run it locally:
 
 ```powershell
 python -m http.server 8765
