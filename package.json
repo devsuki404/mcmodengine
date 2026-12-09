@@ -1,0 +1,14 @@
+{
+  "name": "mcmodengine",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Browser-based converter from Minecraft Java Edition mods to Bedrock add-ons.",
+  "license": "MIT",
+  "scripts": {
+    "start": "python -m http.server 8765",
+    "test": "node --test tests/converter.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

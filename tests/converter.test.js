@@ -1,0 +1,110 @@
+// End-to-end tests: synthetic mod -> parse -> generate -> structural validation.
+// Run: npm test   (add real jars with: MOD_JARS="a.jar;b.jar" npm test)
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { ModParser, BedrockGenerator, parseFile, unpack } = require('./env');
+const { buildTestMod, buildCodeOnlyMod } = require('./fixture');
+const { validateAddon, printReport } = require('./validate');
+
+const tmp = name => fs.mkdtempSync(path.join(os.tmpdir(), `mcmodengine-${name}-`));
+
+test('parses the fixture mod into mobs, items and blocks', async () => {
+    const mod = await ModParser.parseJar(await buildTestMod(), () => {});
+    assert.equal(mod.modId, 'testmod');
+    assert.equal(mod.displayName, 'Test Mod');
+
+    const ids = mod.entities.map(e => e.id).sort();
+    assert.deepEqual(ids, ['glow_bug', 'rock_golem']);
+
+    const bug = mod.entities.find(e => e.id === 'glow_bug');
+    assert.equal(bug.name, 'Glow Bug');
+    assert.ok(bug.hasModel, 'glow_bug uses its GeckoLib model');
+    assert.equal(bug.geometry.bones.length, 4);
+    assert.ok(bug.hasAnimation, 'glow_bug animation is linked');
+    assert.ok(bug.textureData && bug.textureData.length > 0);
+
+    const golem = mod.entities.find(e => e.id === 'rock_golem');
+    assert.equal(golem.hasModel, false, 'rock_golem has no model and gets a placeholder');
+    assert.match(golem.texturePath, /rock_golem/);
+
+    assert.deepEqual(mod.items.map(i => i.id), ['ruby'], 'spawn eggs and block items are not separate items');
+    assert.equal(mod.blocks.length, 1);
+    assert.equal(mod.blocks[0].id, 'ruby_block');
+    assert.equal(mod.blocks[0].is3D, false, 'cube_all is a full block');
+    assert.ok(mod.blocks[0].faceTextures, 'full block resolves per-face textures');
+});
+
+test('generates a valid add-on from the fixture mod', async () => {
+    const mod = await ModParser.parseJar(await buildTestMod(), () => {});
+    const pkg = await BedrockGenerator.generateAddon(mod, {});
+    assert.equal(pkg.entityCount, 2);
+    assert.equal(pkg.itemCount, 1);
+    assert.equal(pkg.blockCount, 1);
+    assert.equal(pkg.namespace, 'testmod');
+    assert.ok(pkg.report.counts.recipes >= 1, 'shaped recipe converted');
+
+    const dir = await unpack(pkg.mcaddonBlob, tmp('fixture'));
+    const res = validateAddon(dir);
+    if (res.total) printReport(res, 10);
+    assert.equal(res.total, 0, 'generated add-on passes structural validation');
+
+    const rp = fs.readdirSync(dir).find(d => d.endsWith('_RP'));
+    const bp = fs.readdirSync(dir).find(d => d.endsWith('_BP'));
+    const client = JSON.parse(fs.readFileSync(path.join(dir, rp, 'entity/glow_bug.entity.json'), 'utf8'));
+    assert.equal(client['minecraft:client_entity'].description.identifier, 'testmod:glow_bug');
+    assert.ok(fs.existsSync(path.join(dir, bp, 'loot_tables/entities/testmod/glow_bug.json')));
+});
+
+test('selection limits what is written', async () => {
+    const mod = await ModParser.parseJar(await buildTestMod(), () => {});
+    const pkg = await BedrockGenerator.generateAddon(mod, {
+        entities: mod.entities.filter(e => e.id === 'glow_bug'), items: [], blocks: []
+    });
+    assert.equal(pkg.entityCount, 1);
+    assert.equal(pkg.itemCount, 0);
+    assert.equal(pkg.blockCount, 0);
+    const res = validateAddon(await unpack(pkg.mcaddonBlob, tmp('selection')));
+    if (res.total) printReport(res, 10);
+    assert.equal(res.total, 0);
+});
+
+test('code-only mods report nothing to convert', async () => {
+    const mod = await ModParser.parseJar(await buildCodeOnlyMod(), () => {});
+    assert.equal(mod.modId, 'codeonly');
+    assert.equal(mod.entities.length + mod.items.length + mod.blocks.length, 0);
+    await assert.rejects(() => BedrockGenerator.generateAddon(mod, {}), /Nothing selected/);
+});
+
+test('PNG encoder writes a decodable PNG', () => {
+    const bytes = ModParser.generatePlaceholderPng(16, '#3366cc');
+    assert.deepEqual([...bytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    const text = Buffer.from(bytes).toString('latin1');
+    assert.ok(text.includes('IHDR') && text.includes('IDAT') && text.includes('IEND'));
+});
+
+test('name matching prefers the closest name', () => {
+    assert.equal(ModParser.nameScore('grizzly_bear', 'grizzly_bear'), 100);
+    assert.equal(ModParser.nameScore('crocodile_egg', 'crocodile'), 0, 'an egg never borrows the mob model');
+    assert.ok(ModParser.nameScore('helicopter', 'VillagerHelicopterJavaModel') >= 70, 'qualified model names match');
+    assert.equal(ModParser.nameScore('fly', 'flying_fish'), 0, 'short ids only match exactly');
+});
+
+// Optional: real mods from disk (not in CI, the jars are not redistributable)
+const jars = (process.env.MOD_JARS || '').split(/[;,]/).map(s => s.trim()).filter(Boolean);
+for (const jar of jars) {
+    test(`real mod: ${path.basename(jar)}`, async () => {
+        const mod = await parseFile(jar);
+        const total = mod.entities.length + mod.items.length + mod.blocks.length;
+        if (!total) {
+            await assert.rejects(() => BedrockGenerator.generateAddon(mod, {}), /Nothing selected/);
+            return;
+        }
+        const pkg = await BedrockGenerator.generateAddon(mod, {});
+        const res = validateAddon(await unpack(pkg.mcaddonBlob, tmp('real')));
+        if (res.total) printReport(res, 10);
+        assert.equal(res.total, 0);
+    });
+}

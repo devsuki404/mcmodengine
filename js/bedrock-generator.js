@@ -347,13 +347,13 @@ class BedrockGenerator {
      * Generates standard Minecraft Bedrock 1.10.0 Animation Controllers
      * providing smooth blending, transitions, and state management for movement, attack, and actions.
      */
-    static generateAnimationControllers(entityId, animObj, geo) {
+    static generateAnimationControllers(entityId, animObj, geo, aliasMap = null) {
         const controllers = {};
         const anims = (animObj && animObj.animations) ? animObj.animations : {};
 
-        // Collect available animation aliases
-        const aliases = {};
-        for (const fullKey of Object.keys(anims)) {
+        // Collect available animation aliases (callers may pass their own alias -> key map)
+        const aliases = aliasMap ? Object.assign({}, aliasMap) : {};
+        for (const fullKey of (aliasMap ? [] : Object.keys(anims))) {
             const parts = fullKey.split('.');
             let alias = parts.length > 2 ? parts.slice(2).join('_') : (parts.pop() || 'anim');
             alias = alias.toLowerCase().replace(/[^a-z0-9_]/g, '_');
@@ -449,13 +449,13 @@ class BedrockGenerator {
                 states: {
                     default: {
                         transitions: [
-                            { attacking: 'query.all_animations_finished == 0.0' }
+                            { attacking: 'variable.attack_time > 0' }
                         ]
                     },
                     attacking: {
                         animations: [attackAlias],
                         transitions: [
-                            { default: 'query.all_animations_finished' }
+                            { default: 'variable.attack_time <= 0 && query.all_animations_finished' }
                         ],
                         blend_transition: 0.1
                     }
@@ -530,2265 +530,1283 @@ class BedrockGenerator {
         return 'passive';
     }
 
+    // ======================================================================
+    // Bedrock validity tables
+    // ======================================================================
+
+    /** Entity components that exist in Bedrock (without the minecraft: prefix). */
+    static get ENTITY_COMPONENTS() {
+        if (!this._entComps) {
+            this._entComps = new Set(('addrider admire_item ageable ambient_sound_interval anger_level angry annotation.break_door annotation.open_door area_attack attack attack_cooldown attack_damage balloonable barter block_climber block_sensor boostable boss break_blocks breathable breedable bribeable buoyant burns_in_daylight can_climb can_fly can_join_raid can_power_jump cannot_be_attacked celebrate_hunt collision_box color color2 combat_regeneration conditional_bandwidth_optimization custom_hit_test damage_over_time damage_sensor dash default_look_angle despawn dimension_bound drying_out_timer dweller economy_trade_table entity_sensor environment_sensor equip_item equipment equippable exhaustion_values experience_reward explode fall_damage fire_immune floats_in_liquid flocking flying_speed follow_range friction_modifier game_event_movement_tracking genetics giveable ground_offset group_size grows_crop healable health heartbeat hide home horse.jump_strength hurt_on_condition input_ground_controlled insomnia instant_despawn interact inventory is_baby is_charged is_chested is_dyeable is_hidden_when_invisible is_ignited is_illager_captain is_pregnant is_saddled is_shaking is_sheared is_stackable is_stunned is_tamed item_controllable item_hopper jump.dynamic jump.static knockback_resistance lava_movement leashable lookat loot luck managed_wandering_trader mark_variant mob_effect mob_effect_immunity movement movement.amphibious movement.basic movement.fly movement.generic movement.glide movement.hover movement.jump movement.skip movement.sway nameable navigation.climb navigation.float navigation.fly navigation.generic navigation.hover navigation.swim navigation.walk npc out_of_control peek persistent physics preferred_path projectile push_through pushable rail_movement rail_sensor ravager_blocked rideable scaffolding_climber scale scale_by_age scheduler shareables shooter sittable skin_id sound_volume spawn_entity spell_effects strength suffocate_on_block suspect_tracking tameable tamemount target_nearby_sensor teleport tick_world timer trade_resupply trade_table trail transformation trust trusting type_family underwater_movement variable_max_auto_step variant vibration_damper vibration_listener walk_animation_speed wants_jockey water_movement').split(' '));
+        }
+        return this._entComps;
+    }
+
+    /** AI goals that exist in Bedrock (behavior.<name>). */
+    static get ENTITY_BEHAVIORS() {
+        if (!this._entBeh) {
+            this._entBeh = new Set(('avoid_block avoid_mob_type barter beg break_door breed celebrate celebrate_survive charge_attack charge_held_item circle_around_anchor controlled_by_player croak defend_trusted_target defend_village_target delayed_attack dig door_interact drink_milk drink_potion drop_item_for eat_block eat_carried_item eat_mob emerge equip_item explore_outskirts fertilize_farm_block find_cover find_mount find_underwater_treasure fire_at_target flee_sun float float_tempt float_wander follow_caravan follow_mob follow_owner follow_parent follow_target_captain go_and_give_items_to_noteblock go_and_give_items_to_owner go_home guardian_attack harvest_farm_block hide hold_ground hurt_by_target inspect_bookshelf investigate_suspicious_location jump_around_target jump_to_block knockback_roar lay_down lay_egg leap_at_target look_at_entity look_at_player look_at_target look_at_trading_player make_love melee_attack melee_box_attack mingle mount_pathing move_around_target move_indoors move_through_village move_to_block move_to_land move_to_lava move_to_liquid move_to_poi move_to_random_block move_to_village move_to_water move_towards_dwelling_restriction move_towards_home_restriction move_towards_restriction move_towards_target nap nearest_attackable_target nearest_prioritized_attackable_target ocelot_sit_on_block ocelotattack offer_flower open_door owner_hurt_by_target owner_hurt_target panic pet_sleep_with_owner pickup_items play play_dead player_ride_tamed raid_garden ram_attack random_breach random_fly random_hover random_look_around random_look_around_and_sit random_search_and_dig random_sitting random_stroll random_swim ranged_attack receive_love restrict_open_door restrict_sun rise_to_liquid_level roar roll run_around_like_crazy scared send_event share_items silverfish_merge_with_stone silverfish_wake_up_friends sleep slime_attack slime_float slime_keep_on_jumping slime_random_direction snacking sneeze sniff sonic_boom squid_dive squid_flee squid_idle squid_move_away_from_ground squid_out_of_water stalk_and_pounce_on_target stay_near_noteblock stay_while_sitting stomp_attack stomp_turtle_egg stroll_towards_village summon_entity swim_idle swim_up_for_breath swim_wander swim_with_entity swoop_attack take_flower teleport_to_owner tempt timer_flag_1 timer_flag_2 timer_flag_3 trade_interest trade_with_player vex_copy_owner_target vex_random_move wither_random_attack_pos_goal wither_target_highest_damage work work_composter').split(' '));
+        }
+        return this._entBeh;
+    }
+
+    /** Java goal names that the analyzer may emit, mapped to their Bedrock equivalent. */
+    static get BEHAVIOR_ALIASES() {
+        return {
+            'behavior.flying_random_stroll': 'behavior.random_fly',
+            'behavior.water_avoiding_random_stroll': 'behavior.random_stroll',
+            'behavior.random_swimming': 'behavior.random_swim',
+            'behavior.leap_at': 'behavior.leap_at_target',
+            'behavior.avoid_entity': 'behavior.avoid_mob_type',
+            'behavior.look_at_entity_goal': 'behavior.look_at_entity',
+            'behavior.move_towards_restriction_goal': 'behavior.move_towards_restriction',
+            'behavior.follow_mob_goal': 'behavior.follow_mob',
+            'behavior.sit': 'behavior.stay_while_sitting'
+        };
+    }
+
+    /** Bedrock biome tags, plus Java biome tag names mapped onto them. */
+    static mapBiomeTag(raw) {
+        const known = new Set('animal monster ocean deep frozen cold warm lukewarm river beach jungle bamboo savanna mesa desert plains forest birch roofed taiga mega extreme_hills mountains swamp mangrove_swamp mushroom_island nether the_end overworld hills ice ice_plains flower_forest cherry_grove lush_caves dripstone_caves deep_dark meadow grove snowy_slopes jagged_peaks frozen_peaks stony_peaks caves warped_forest crimson_forest soulsand_valley basalt_deltas nether_wastes stone'.split(' '));
+        const alias = {
+            mountain: 'mountains', badlands: 'mesa', dark_forest: 'roofed', snowy: 'frozen', end: 'the_end',
+            deep_ocean: 'deep', warm_ocean: 'warm', frozen_ocean: 'frozen', cold_ocean: 'cold', lukewarm_ocean: 'lukewarm',
+            windswept: 'extreme_hills', windswept_hills: 'extreme_hills', mushroom: 'mushroom_island', mushroom_fields: 'mushroom_island',
+            hill: 'hills', snow: 'frozen', icy: 'ice', glacier: 'ice', wooded: 'forest', woodland: 'forest', marsh: 'swamp',
+            bog: 'swamp', mangrove: 'mangrove_swamp', cherry: 'cherry_grove', peaks: 'stony_peaks', cave: 'caves', underground: 'caves',
+            shore: 'beach', coast: 'beach', arid: 'desert', dry: 'savanna', hot: 'desert', in_overworld: 'overworld', in_nether: 'nether',
+            in_end: 'the_end', spooky: 'roofed'
+        };
+        let t = String(raw || '').toLowerCase().split(':').pop().split('/').pop().replace(/^#/, '').replace(/^(is_|has_)/, '');
+        if (known.has(t)) return t;
+        if (alias[t]) return alias[t];
+        t = t.replace(/s$/, '');
+        if (known.has(t)) return t;
+        if (alias[t]) return alias[t];
+        return null;
+    }
+
+    static cleanNs(ns) {
+        return String(ns || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^_+|_+$/g, '') || 'custom';
+    }
+
+    static cleanId(id) {
+        return String(id || 'unnamed').toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^_+|_+$/g, '') || 'unnamed';
+    }
+
+    /** Converts any texture form (Uint8Array, ArrayBuffer, data URL) to bytes, or null. */
+    static toBytes(data) {
+        if (!data) return null;
+        if (data instanceof Uint8Array) return data;
+        if (typeof ArrayBuffer !== 'undefined' && data instanceof ArrayBuffer) return new Uint8Array(data);
+        if (data.buffer instanceof ArrayBuffer) return new Uint8Array(data.buffer, data.byteOffset || 0, data.byteLength || data.length);
+        if (typeof data === 'string' && data.startsWith('data:') && typeof atob === 'function') {
+            const bin = atob(data.split(',')[1] || '');
+            const out = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+            return out;
+        }
+        return null;
+    }
+
+    static placeholderPng(size, hex) {
+        const MP = typeof ModParser !== 'undefined' ? ModParser : _ModParser;
+        return MP && MP.generatePlaceholderPng ? MP.generatePlaceholderPng(size, hex) : null;
+    }
+
+    /** Renames animation / controller keys so they can never collide with vanilla or another mod. */
+    static namespaceAnimationKeys(obj, root, prefix, scope) {
+        const map = {};
+        if (!obj || !obj[root]) return { obj, map };
+        const out = {};
+        for (const [key, val] of Object.entries(obj[root])) {
+            const tail = key.replace(/^(controller\.)?animation\./, '').split('.').slice(1).join('.') || key.split('.').pop();
+            const newKey = `${prefix}.${scope}.${tail.replace(/[^a-z0-9_.]/gi, '_').toLowerCase()}`;
+            let unique = newKey, n = 1;
+            while (out[unique]) unique = `${newKey}_${n++}`;
+            out[unique] = val;
+            map[key] = unique;
+        }
+        return { obj: Object.assign({}, obj, { [root]: out }), map };
+    }
+
+    /** Exports geometry under a given identifier, in the standard Bedrock 1.12.0 file format. */
+    static geometryFile(geo, identifier, rootBinding = null) {
+        const copy = JSON.parse(JSON.stringify(geo || { bones: [] }));
+        copy.identifier = identifier;
+        if (rootBinding && Array.isArray(copy.bones) && copy.bones.length) {
+            const top = copy.bones.find(b => !b.parent) || copy.bones[0];
+            top.binding = rootBinding;
+        }
+        // de-duplicate bone names (Bedrock refuses duplicates)
+        const seen = {};
+        for (const b of copy.bones || []) {
+            const base = b.name || 'bone';
+            if (seen[base] !== undefined) {
+                let n = ++seen[base];
+                while (seen[`${base}_${n}`] !== undefined) n++;
+                b.name = `${base}_${n}`;
+                seen[b.name] = 0;
+            } else seen[base] = 0;
+        }
+        const names = new Set((copy.bones || []).map(b => b.name));
+        for (const b of copy.bones || []) if (b.parent && !names.has(b.parent)) delete b.parent;
+        return ModelConverter.exportBedrock(copy);
+    }
+
+    // ======================================================================
+    // Entities
+    // ======================================================================
+
     /**
-     * Builds complete Resource Pack files.
+     * Builds the resource-pack files for one entity.
+     * ctx: { ns, rcName } shared pack context.
      */
-    static buildResourcePack(entity, options, rpUuid, rpModuleUuid) {
-        const entityId = entity.id;
-        const modId = options.namespace || entity.modid || 'custom';
-        const fullId = `${modId}:${entityId}`;
-        const geoIdentifier = `geometry.${entityId}`;
+    static buildResourcePack(entity, options = {}, ctx = null) {
+        const ns = this.cleanNs(options.namespace || entity.modid);
+        const entityId = this.cleanId(entity.id);
+        const fullId = `${ns}:${entityId}`;
+        const scope = `${ns}.${entityId}`;
+        const geoIdentifier = `geometry.${scope}`;
+        const files = {};
 
-        // Ensure geometry has correct identifier
-        const geoCopy = JSON.parse(JSON.stringify(entity.geometry));
-        geoCopy.identifier = geoIdentifier;
-        const bedrockGeoJson = ModelConverter.exportBedrock(geoCopy);
+        const geo = JSON.parse(JSON.stringify(entity.geometry || { bones: [] }));
+        files[`models/entity/${entityId}.geo.json`] = this.geometryFile(geo, geoIdentifier);
 
-        // Animations: prioritize converted Java / GeckoLib animations, or generate tailored procedural animations
-        let animObj = entity.animations;
-        if (!animObj || !animObj.animations || Object.keys(animObj.animations).length === 0) {
-            animObj = this.generateAnimations(entityId, geoCopy);
-        } else {
-            // Clone to avoid mutating original
-            animObj = JSON.parse(JSON.stringify(animObj));
+        // Animations: converted Java/GeckoLib animations, or procedural walk/idle animations
+        let animObj = entity.animations && entity.animations.animations && Object.keys(entity.animations.animations).length
+            ? JSON.parse(JSON.stringify(entity.animations))
+            : this.generateAnimations(entityId, geo);
+        // Always offer a head-look idle when the source has none
+        const procedural = this.generateAnimations(entityId, geo);
+        if (!Object.keys(animObj.animations).some(k => /idle|look/i.test(k))) {
+            animObj.animations[`animation.${entityId}.idle`] = procedural.animations[`animation.${entityId}.idle`];
         }
+        const renamed = this.namespaceAnimationKeys(animObj, 'animations', 'animation', scope);
+        animObj = renamed.obj;
+        animObj.format_version = animObj.format_version || '1.8.0';
 
-        // Build client entity animation references and scripts
         const clientAnimations = {};
+        for (const fullKey of Object.keys(animObj.animations)) {
+            let alias = fullKey.split('.').slice(3).join('_').toLowerCase().replace(/[^a-z0-9_]/g, '_') || 'anim';
+            let unique = alias, n = 1;
+            while (clientAnimations[unique]) unique = `${alias}_${n++}`;
+            clientAnimations[unique] = fullKey;
+        }
+
+        const controllers = this.generateAnimationControllers(scope, animObj, geo, Object.assign({}, clientAnimations));
+        // the generator builds aliases with the same rule as above, so states already reference clientAnimations
         const scriptAnimate = [];
-
-        for (const fullAnimKey of Object.keys(animObj.animations || {})) {
-            const parts = fullAnimKey.split('.');
-            let alias = parts.length > 2 ? parts.slice(2).join('_') : (parts.pop() || 'anim');
-            alias = alias.toLowerCase().replace(/[^a-z0-9_]/g, '_');
-
-            let uniqueAlias = alias;
-            let counter = 1;
-            while (clientAnimations[uniqueAlias]) {
-                uniqueAlias = `${alias}_${counter++}`;
-            }
-            clientAnimations[uniqueAlias] = fullAnimKey;
-        }
-
-        // Ensure smooth head look tracking is included if not present in custom animation
-        if (!Object.keys(clientAnimations).some(k => /idle|look/i.test(k))) {
-            const proceduralIdleKey = `animation.${entityId}.idle`;
-            const procAnims = this.generateAnimations(entityId, geoCopy);
-            if (procAnims.animations[proceduralIdleKey]) {
-                animObj.animations[proceduralIdleKey] = procAnims.animations[proceduralIdleKey];
-                clientAnimations['look_at_target'] = proceduralIdleKey;
-            }
-        } else if (!clientAnimations['look_at_target']) {
-            // Find existing idle/look animation key to alias as look_at_target for head blending
-            const lookKey = Object.keys(clientAnimations).find(k => /idle|look/i.test(k));
-            if (lookKey) {
-                clientAnimations['look_at_target'] = clientAnimations[lookKey];
-            }
-        }
-
-        // 1. Resolve or Generate Animation Controllers
-        // Prioritize existing/source animation controllers if provided on entity
-        let animControllers = entity.animationControllers || entity.animation_controllers;
-        if (!animControllers || !animControllers.animation_controllers || Object.keys(animControllers.animation_controllers).length === 0) {
-            animControllers = this.generateAnimationControllers(entityId, animObj, geoCopy);
-        } else {
-            // Deep clone to avoid mutating source
-            animControllers = JSON.parse(JSON.stringify(animControllers));
-        }
-
-        // Normalize controller transitions for Blockbench & Bedrock: { [targetState]: conditionString }
-        const controllerMap = animControllers.animation_controllers || {};
-        for (const [ctrlId, ctrlDef] of Object.entries(controllerMap)) {
-            if (!ctrlDef || typeof ctrlDef !== 'object' || !ctrlDef.states) continue;
-            for (const [stateName, stateDef] of Object.entries(ctrlDef.states)) {
-                if (!stateDef || typeof stateDef !== 'object') continue;
-
-                // Validate and resolve state animations to clientAnimations
-                if (Array.isArray(stateDef.animations)) {
-                    stateDef.animations = stateDef.animations.map(animRef => {
-                        let refKey = typeof animRef === 'object' ? Object.keys(animRef)[0] : animRef;
-                        if (!refKey) return animRef;
-                        
-                        // If reference already matches an alias in clientAnimations, keep it
-                        if (clientAnimations[refKey]) return animRef;
-
-                        // Try finding matching full key
-                        const fullMatch = Object.keys(animObj.animations || {}).find(k => k === refKey || k.endsWith(`.${refKey}`));
-                        if (fullMatch) {
-                            // Find alias pointing to fullMatch
-                            const existingAlias = Object.keys(clientAnimations).find(a => clientAnimations[a] === fullMatch);
-                            if (existingAlias) {
-                                return typeof animRef === 'object' ? { [existingAlias]: animRef[refKey] } : existingAlias;
-                            }
-                            // Or create new alias
-                            const cleanAlias = refKey.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
-                            clientAnimations[cleanAlias] = fullMatch;
-                            return typeof animRef === 'object' ? { [cleanAlias]: animRef[refKey] } : cleanAlias;
-                        }
-
-                        return animRef;
-                    });
-                }
-
-                // Normalize transitions for full Blockbench and Bedrock compatibility
-                if (Array.isArray(stateDef.transitions)) {
-                    const normalizedTransitions = [];
-                    for (const tr of stateDef.transitions) {
-                        let targetState = '';
-                        let condition = '1.0';
-
-                        if (typeof tr === 'string') {
-                            targetState = tr;
-                            condition = '1.0';
-                        } else if (typeof tr === 'object' && tr !== null) {
-                            if (tr.target && tr.condition !== undefined) {
-                                targetState = tr.target;
-                                condition = String(tr.condition).trim() || '1.0';
-                            } else {
-                                const keys = Object.keys(tr);
-                                if (keys.length > 0) {
-                                    targetState = keys[0];
-                                    condition = String(tr[targetState] !== undefined && tr[targetState] !== null ? tr[targetState] : '1.0').trim() || '1.0';
-                                }
-                            }
-                        }
-
-                        if (targetState) {
-                            // Clean single-line Molang expression
-                            condition = condition.replace(/[\r\n]+/g, ' ').trim();
-                            normalizedTransitions.push({ [targetState]: condition });
-                        }
-                    }
-                    stateDef.transitions = normalizedTransitions;
-                }
-            }
-        }
-
-        const animControllerJson = JSON.stringify(animControllers, null, 2);
-
-        // Bind all animation controllers dynamically into clientAnimations and scriptAnimate
-        for (const ctrlKey of Object.keys(controllerMap)) {
-            const parts = ctrlKey.split('.');
-            const ctrlType = parts[parts.length - 1] || 'move';
-            let alias = `controller_${ctrlType}`;
-            let counter = 1;
-            while (clientAnimations[alias] && clientAnimations[alias] !== ctrlKey) {
-                alias = `controller_${ctrlType}_${counter++}`;
-            }
+        for (const ctrlKey of Object.keys(controllers.animation_controllers)) {
+            const alias = `ctrl_${ctrlKey.split('.').pop()}`;
             clientAnimations[alias] = ctrlKey;
-            if (!scriptAnimate.includes(alias)) {
-                scriptAnimate.push(alias);
+            scriptAnimate.push(alias);
+        }
+        const lookAlias = Object.keys(clientAnimations).find(a => /^(idle|look)/.test(a));
+        if (lookAlias && !Object.values(controllers.animation_controllers).some(c => JSON.stringify(c.states).includes(`"${lookAlias}"`))) {
+            scriptAnimate.push({ [lookAlias]: '1.0 - math.min(1.0, query.modified_move_speed * 1.5)' });
+        }
+        // drop controller states that reference missing aliases
+        for (const c of Object.values(controllers.animation_controllers)) {
+            for (const st of Object.values(c.states || {})) {
+                if (Array.isArray(st.animations)) {
+                    st.animations = st.animations.filter(a => clientAnimations[typeof a === 'string' ? a : Object.keys(a)[0]]);
+                }
             }
         }
 
-        // Smooth head look tracking overlay
-        if (clientAnimations['look_at_target'] && !scriptAnimate.some(s => typeof s === 'object' && s.look_at_target)) {
-            scriptAnimate.push({ look_at_target: '1.0 - math.min(1.0, query.modified_move_speed * 1.5)' });
+        files[`animations/${entityId}.animation.json`] = JSON.stringify(animObj, null, 2);
+        files[`animation_controllers/${entityId}.animation_controllers.json`] = JSON.stringify(controllers, null, 2);
+
+        // Textures, including skin variants
+        const textures = {};
+        const variants = Array.isArray(entity.variants) ? entity.variants.filter(v => v && v.data) : [];
+        if (variants.length > 1) {
+            variants.forEach((v, i) => {
+                textures[`v${i}`] = `textures/entity/${ns}/${entityId}_${i}`;
+                files[`textures/entity/${ns}/${entityId}_${i}.png`] = this.toBytes(v.data);
+            });
+            textures.default = textures.v0;
+        } else {
+            textures.default = `textures/entity/${ns}/${entityId}`;
+            files[`textures/entity/${ns}/${entityId}.png`] = this.toBytes(entity.textureData) || this.placeholderPng(64, '#8a8f98');
         }
 
-        const animJson = JSON.stringify(animObj, null, 2);
+        let renderController = ctx && ctx.rcName ? ctx.rcName : `controller.render.${ns}.entity`;
+        if (variants.length > 1) {
+            renderController = `controller.render.${scope}`;
+            files[`render_controllers/${entityId}.render_controllers.json`] = JSON.stringify({
+                format_version: '1.8.0',
+                render_controllers: {
+                    [renderController]: {
+                        arrays: { textures: { 'Array.skins': variants.map((v, i) => `Texture.v${i}`) } },
+                        geometry: 'Geometry.default',
+                        materials: [{ '*': 'Material.default' }],
+                        textures: ['Array.skins[query.variant]']
+                    }
+                }
+            }, null, 2);
+        } else if (!ctx) {
+            files['render_controllers/entity.render_controllers.json'] = JSON.stringify(this.sharedRenderController(renderController), null, 2);
+        }
 
-        // Client Entity Definition
+        const colors = entity.spawnEggColors || {};
         const clientEntity = {
             format_version: '1.10.0',
             'minecraft:client_entity': {
                 description: {
                     identifier: fullId,
-                    materials: {
-                        default: 'entity_alphatest'
-                    },
-                    textures: {
-                        default: `textures/entity/${entityId}`
-                    },
-                    geometry: {
-                        default: geoIdentifier
-                    },
+                    materials: { default: 'entity_alphatest' },
+                    textures,
+                    geometry: { default: geoIdentifier },
                     animations: clientAnimations,
-                    scripts: {
-                        animate: scriptAnimate
-                    },
-                    render_controllers: [
-                        'controller.render.default'
-                    ],
+                    scripts: { animate: scriptAnimate },
+                    render_controllers: [renderController],
                     spawn_egg: {
-                        base_color: (entity.spawnEggColors && entity.spawnEggColors.primary) || '#4f46e5',
-                        overlay_color: (entity.spawnEggColors && entity.spawnEggColors.secondary) || '#10b981'
+                        base_color: colors.primary || '#4f6d7a',
+                        overlay_color: colors.secondary || '#c0d6df'
                     }
                 }
             }
         };
+        if (entity.isProjectile) delete clientEntity['minecraft:client_entity'].description.spawn_egg;
+        files[`entity/${entityId}.entity.json`] = JSON.stringify(clientEntity, null, 2);
 
-        // Render controller
-        const renderController = {
+        const name = entity.name || this.titleCaseId(entityId);
+        files['texts/en_US.lang'] = `entity.${fullId}.name=${name}\n` +
+            (entity.isProjectile ? '' : `item.spawn_egg.entity.${fullId}.name=${name} Spawn Egg\n`);
+        return files;
+    }
+
+    static sharedRenderController(name) {
+        return {
             format_version: '1.8.0',
             render_controllers: {
-                'controller.render.default': {
+                [name]: {
                     geometry: 'Geometry.default',
                     materials: [{ '*': 'Material.default' }],
                     textures: ['Texture.default']
                 }
             }
         };
+    }
 
-        // RP Manifest
-        const rpManifest = {
-            format_version: 2,
-            header: {
-                name: `${entity.name || entityId} RP`,
-                description: BedrockGenerator.formatPackDescription(
-                    `Resource Pack for ${entity.name || entityId} converted from Java mod`,
-                    options,
-                    'RP'
-                ),
-                uuid: rpUuid,
-                version: [1, 0, 0],
-                min_engine_version: [1, 20, 0]
-            },
-            modules: [
-                {
-                    type: 'resources',
-                    uuid: rpModuleUuid,
-                    version: [1, 0, 0]
-                }
-            ]
-        };
-
-        // Localization
-        const langText = `entity.${fullId}.name=${entity.name || entityId}\nitem.spawn_egg.entity.${fullId}.name=Spawn ${entity.name || entityId}\n`;
-
-        return {
-            'manifest.json': JSON.stringify(rpManifest, null, 2),
-            [`models/entity/${entityId}.geo.json`]: bedrockGeoJson,
-            [`entity/${entityId}.entity.json`]: JSON.stringify(clientEntity, null, 2),
-            [`animations/${entityId}.animation.json`]: animJson,
-            [`animation_controllers/${entityId}.animation_controllers.json`]: animControllerJson,
-            ['render_controllers/default.render_controllers.json']: JSON.stringify(renderController, null, 2),
-            ['texts/en_US.lang']: langText,
-            [`textures/entity/${entityId}.png`]: entity.textureData // binary or ArrayBuffer
-        };
+    static titleCaseId(id) {
+        return String(id || '').replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
     }
 
     /**
-     * Builds complete Behavior Pack files with intelligent mob archetypes.
+     * Removes components Bedrock does not know (they make the whole entity fail to load)
+     * and renames Java goal names that have a Bedrock equivalent.
      */
-    static buildBehaviorPack(entity, options, bpUuid, bpModuleUuid, rpUuid) {
-        const entityId = entity.id;
-        const modId = options.namespace || entity.modid || 'custom';
-        const fullId = `${modId}:${entityId}`;
+    static sanitizeEntityComponents(components, report = null, entityId = '') {
+        const out = {};
+        const aliases = this.BEHAVIOR_ALIASES;
+        for (const [rawKey, val] of Object.entries(components || {})) {
+            let key = rawKey.startsWith('minecraft:') ? rawKey.slice(10) : rawKey;
+            if (aliases[key]) key = aliases[key];
+            const ok = key.startsWith('behavior.')
+                ? this.ENTITY_BEHAVIORS.has(key.slice(9))
+                : this.ENTITY_COMPONENTS.has(key);
+            if (!ok) {
+                if (report) report.push(`${entityId}: removed unsupported component ${rawKey}`);
+                continue;
+            }
+            if (out[`minecraft:${key}`] === undefined) out[`minecraft:${key}`] = val;
+        }
+        return out;
+    }
 
-        // Detect or use specified archetype
+    /**
+     * Builds the behavior-pack files for one entity.
+     */
+    static buildBehaviorPack(entity, options = {}, report = null) {
+        const ns = this.cleanNs(options.namespace || entity.modid);
+        const entityId = this.cleanId(entity.id);
+        const fullId = `${ns}:${entityId}`;
+        const files = {};
+
         const archetype = options.archetype || entity.archetype || this.detectMobArchetype(entityId, entity.name);
+        const num = (...vals) => { for (const v of vals) { const n = Number(v); if (v !== undefined && v !== null && v !== '' && isFinite(n)) return n; } return undefined; };
+        const attr = entity.attributes || {};
+        const walkSpeed = Math.min(1.5, Math.max(0.05, num(options.walkSpeed, entity.walkSpeed, attr.speed) ?? (archetype === 'hostile' ? 0.28 : 0.25)));
+        const health = Math.max(1, Math.round(num(options.health, entity.health, attr.health) ?? (archetype === 'hostile' ? 24 : 16)));
+        const attackDamage = Math.max(0, num(options.attackDamage, entity.attackDamage, attr.attack) ?? (archetype === 'hostile' ? 4 : 3));
+        const geo = entity.geometry || {};
+        const colWidth = Math.min(8, Math.max(0.1, num(options.collisionWidth, entity.collision_width, geo.collision_width) ?? 0.8));
+        const colHeight = Math.min(16, Math.max(0.1, num(options.collisionHeight, entity.collision_height, geo.collision_height) ?? 1.0));
 
-        // Behavior parameters: prioritize extracted Java mod attributes
-        const walkSpeed = (entity.walkSpeed !== undefined && entity.walkSpeed !== null)
-            ? entity.walkSpeed
-            : ((entity.attributes && entity.attributes.speed !== undefined)
-                ? entity.attributes.speed
-                : (options.walkSpeed || (archetype === 'hostile' ? 0.28 : 0.25)));
-
-        const health = (entity.health !== undefined && entity.health !== null)
-            ? entity.health
-            : ((entity.attributes && entity.attributes.health !== undefined)
-                ? entity.attributes.health
-                : (options.health || (archetype === 'hostile' ? 30 : (archetype === 'neutral' ? 25 : 20))));
-
-        const attackDamage = (entity.attackDamage !== undefined && entity.attackDamage !== null)
-            ? entity.attackDamage
-            : ((entity.attributes && entity.attributes.attack !== undefined)
-                ? entity.attributes.attack
-                : (options.attackDamage || (archetype === 'hostile' ? 5 : 4)));
-
-        // Accurate collision box detection (prioritize extracted bytecode dimensions)
-        const colWidth = (options.collisionWidth !== undefined && options.collisionWidth !== null) 
-            ? options.collisionWidth 
-            : ((entity.collision_width !== undefined && entity.collision_width !== null)
-                ? entity.collision_width
-                : (entity.geometry && entity.geometry.collision_width ? entity.geometry.collision_width : 0.8));
-
-        const colHeight = (options.collisionHeight !== undefined && options.collisionHeight !== null) 
-            ? options.collisionHeight 
-            : ((entity.collision_height !== undefined && entity.collision_height !== null)
-                ? entity.collision_height
-                : (entity.geometry && entity.geometry.collision_height ? entity.geometry.collision_height : 1.0));
-
-        // Base components
-        const components = {
-            'minecraft:collision_box': {
-                width: colWidth,
-                height: colHeight
-            },
-            'minecraft:health': {
-                value: health,
-                max: health
-            },
-            'minecraft:movement': {
-                value: walkSpeed
-            },
-            'minecraft:movement.basic': {},
-            'minecraft:jump.static': {},
-            'minecraft:can_climb': {},
+        let components = {
+            'minecraft:collision_box': { width: colWidth, height: colHeight },
+            'minecraft:health': { value: health, max: health },
             'minecraft:physics': {},
-            'minecraft:pushable': {
-                is_pushable: true,
-                is_pushable_by_piston: true
-            },
+            'minecraft:pushable': { is_pushable: true, is_pushable_by_piston: true },
             'minecraft:nameable': {}
         };
-
-        // Follow range & knockback resistance attributes if defined in Java mod
-        const followRange = entity.followRange || (entity.attributes && entity.attributes.followRange);
-        if (followRange) {
-            components['minecraft:follow_range'] = {
-                value: followRange
-            };
-        }
-        const knockbackRes = entity.knockbackResistance || (entity.attributes && entity.attributes.knockbackResistance);
-        if (knockbackRes) {
-            components['minecraft:knockback_resistance'] = {
-                value: knockbackRes
-            };
-        }
-
-        // Support Mob Modifiers & Boss components (e.g. Eldritch Mobs)
-        if (entity.isBoss || (entity.rank && entity.rank.includes('Boss'))) {
-            components['minecraft:boss'] = {
-                should_darken_sky: false,
-                hud_range: 24,
-                name: entity.name
-            };
-        }
-        if (entity.lootTable || entity.lootTableId) {
-            const ltId = (entity.lootTableId || entityId).toLowerCase().replace(/[^a-z0-9_]/g, '_');
-            components['minecraft:loot'] = {
-                table: `loot_tables/entities/${ltId}.json`
-            };
-        }
-        if (entity.abilities && Array.isArray(entity.abilities)) {
-            components['minecraft:type_family'] = {
-                family: Array.from(new Set(['mob', entityId, 'monster', 'eldritch', ...entity.abilities]))
-            };
-        }
-
-        const addTypeFamily = (families) => {
-            if (!components['minecraft:type_family']) {
-                components['minecraft:type_family'] = { family: families };
-            } else {
-                components['minecraft:type_family'].family = Array.from(new Set([
-                    ...components['minecraft:type_family'].family,
-                    ...families
-                ]));
-            }
-        };
-
-        // Check for analyzed behaviors from Java mod code (Forge or Fabric)
-        const customBehaviors = (options && options.behaviorComponents) || entity.behaviorComponents;
-        if (customBehaviors && Object.keys(customBehaviors).length > 0) {
-            const defaultFamily = archetype === 'hostile' ? ['mob', entityId, 'monster'] : ['mob', entityId, 'animal'];
-            addTypeFamily(defaultFamily);
-
-            // Determine navigation & movement based on active behaviors
-            if (customBehaviors['minecraft:behavior.random_hover'] || customBehaviors['minecraft:behavior.circle_around_anchor'] || customBehaviors['minecraft:behavior.swoop_attack'] || archetype === 'flying') {
-                components['minecraft:can_fly'] = {};
-                components['minecraft:movement.fly'] = {};
-                components['minecraft:navigation.fly'] = { can_path_over_water: true };
-            } else if (customBehaviors['minecraft:behavior.random_swim'] || customBehaviors['minecraft:behavior.swim_idle'] || archetype === 'aquatic') {
-                components['minecraft:navigation.swim'] = { can_swim: true, can_path_over_water: false };
-                components['minecraft:movement.swimming'] = {};
-                components['minecraft:breathable'] = {
-                    breathes_water: true,
-                    breathes_air: false,
-                    generates_bubbles: true
-                };
-            } else {
-                components['minecraft:navigation.walk'] = {
-                    can_path_over_water: true,
-                    avoid_water: !customBehaviors['minecraft:behavior.random_swim']
-                };
-            }
-
-            // Attack capability
-            if (customBehaviors['minecraft:behavior.melee_attack'] || customBehaviors['minecraft:behavior.ranged_attack'] || customBehaviors['minecraft:behavior.swoop_attack'] || archetype === 'hostile') {
-                components['minecraft:attack'] = {
-                    damage: attackDamage
-                };
-            }
-
-            // Inject all analyzed behavior components directly
-            Object.assign(components, customBehaviors);
-
-        } else if (archetype === 'hostile') {
-            addTypeFamily(['mob', entityId, 'monster']);
-            components['minecraft:navigation.walk'] = {
-                can_path_over_water: true,
-                avoid_water: false
-            };
-            components['minecraft:attack'] = {
-                damage: attackDamage
-            };
-            components['minecraft:behavior.float'] = { priority: 0 };
-            components['minecraft:behavior.hurt_by_target'] = { priority: 1 };
-            components['minecraft:behavior.nearest_attackable_target'] = {
-                priority: 2,
-                entity_types: [
-                    { filters: { test: 'is_family', subject: 'other', value: 'player' }, max_dist: 16 },
-                    { filters: { test: 'is_family', subject: 'other', value: 'villager' }, max_dist: 16 },
-                    { filters: { test: 'is_family', subject: 'other', value: 'iron_golem' }, max_dist: 16 }
-                ],
-                must_see: true
-            };
-            components['minecraft:behavior.melee_attack'] = {
-                priority: 3,
-                speed_multiplier: 1.25,
-                track_target: true
-            };
-            components['minecraft:behavior.random_stroll'] = {
-                priority: 6,
-                speed_multiplier: 0.9
-            };
-            components['minecraft:behavior.look_at_player'] = {
-                priority: 7,
-                look_distance: 8.0,
-                probability: 0.05
-            };
-            components['minecraft:behavior.random_look_around'] = { priority: 8 };
-
-        } else if (archetype === 'neutral') {
-            addTypeFamily(['mob', entityId, 'animal', 'neutral']);
-            components['minecraft:navigation.walk'] = {
-                can_path_over_water: true,
-                avoid_water: true
-            };
-            components['minecraft:attack'] = {
-                damage: attackDamage
-            };
-            components['minecraft:behavior.float'] = { priority: 0 };
-            components['minecraft:behavior.hurt_by_target'] = { priority: 1 };
-            components['minecraft:behavior.melee_attack'] = {
-                priority: 2,
-                speed_multiplier: 1.25,
-                track_target: true
-            };
-            components['minecraft:behavior.random_stroll'] = {
-                priority: 6,
-                speed_multiplier: 0.8
-            };
-            components['minecraft:behavior.look_at_player'] = {
-                priority: 7,
-                look_distance: 6.0,
-                probability: 0.02
-            };
-            components['minecraft:behavior.random_look_around'] = { priority: 8 };
-
-        } else if (archetype === 'aquatic') {
-            addTypeFamily(['mob', entityId, 'animal', 'aquatic']);
-            components['minecraft:breathable'] = {
-                breathes_water: true,
-                breathes_air: false,
-                generates_bubbles: true
-            };
-            components['minecraft:navigation.swim'] = {
-                can_swim: true,
-                can_path_over_water: false
-            };
-            components['minecraft:movement.swimming'] = {};
-            components['minecraft:behavior.panic'] = {
-                priority: 1,
-                speed_multiplier: 1.4
-            };
-            components['minecraft:behavior.swim_wander'] = {
-                priority: 4,
-                interval: 0.1,
-                speed_multiplier: 1.0
-            };
-            components['minecraft:behavior.random_look_around'] = { priority: 8 };
-
-        } else if (archetype === 'amphibious' || archetype === 'semi_aquatic') {
-            addTypeFamily(['mob', entityId, 'animal', 'amphibious']);
-            components['minecraft:breathable'] = {
-                breathes_water: true,
-                breathes_air: true,
-                generates_bubbles: false
-            };
-            components['minecraft:navigation.walk'] = {
-                can_path_over_water: true,
-                avoid_water: false
-            };
-            components['minecraft:movement.amphibious'] = {};
-            components['minecraft:behavior.random_stroll'] = {
-                priority: 6,
-                speed_multiplier: 0.8
-            };
-            components['minecraft:behavior.random_swim'] = {
-                priority: 5,
-                speed_multiplier: 1.0
-            };
-            components['minecraft:behavior.look_at_player'] = {
-                priority: 7,
-                look_distance: 6.0,
-                probability: 0.02
-            };
-            components['minecraft:behavior.random_look_around'] = { priority: 8 };
-
-        } else if (archetype === 'flying') {
-            addTypeFamily(['mob', entityId, 'animal', 'flying']);
-            components['minecraft:can_fly'] = {};
-            components['minecraft:navigation.fly'] = {
-                can_path_over_water: true
-            };
-            components['minecraft:movement.fly'] = {};
-            components['minecraft:behavior.float'] = { priority: 0 };
-            components['minecraft:behavior.panic'] = {
-                priority: 1,
-                speed_multiplier: 1.4
-            };
-            components['minecraft:behavior.random_stroll'] = {
-                priority: 6,
-                speed_multiplier: 1.0
-            };
-            components['minecraft:behavior.look_at_player'] = {
-                priority: 7,
-                look_distance: 8.0,
-                probability: 0.02
-            };
-            components['minecraft:behavior.random_look_around'] = { priority: 8 };
-
-        } else { // default: passive
-            addTypeFamily(['mob', entityId, 'animal', 'passive']);
-            components['minecraft:navigation.walk'] = {
-                can_path_over_water: true,
-                avoid_water: true,
-                can_pass_doors: false,
-                can_open_doors: false
-            };
-            components['minecraft:behavior.float'] = { priority: 0 };
-            components['minecraft:behavior.panic'] = {
-                priority: 1,
-                speed_multiplier: 1.35
-            };
-            components['minecraft:behavior.tempt'] = {
-                priority: 2,
-                speed_multiplier: 1.1,
-                items: ['wheat', 'carrot', 'potato', 'beetroot', 'wheat_seeds']
-            };
-            components['minecraft:behavior.breed'] = {
-                priority: 3,
-                speed_multiplier: 1.0
-            };
-            components['minecraft:behavior.random_stroll'] = {
-                priority: 6,
-                speed_multiplier: 0.8
-            };
-            components['minecraft:behavior.look_at_player'] = {
-                priority: 7,
-                look_distance: 6.0,
-                probability: 0.02
-            };
-            components['minecraft:behavior.random_look_around'] = { priority: 8 };
-        }
-
-        // Breeding & Baby configuration (strictly derived from Java mod goals, not mob names)
-        const hasBreed = !!(components['minecraft:behavior.breed'] || (customBehaviors && customBehaviors['minecraft:behavior.breed']));
-        const hasTempt = !!(components['minecraft:behavior.tempt'] || (customBehaviors && customBehaviors['minecraft:behavior.tempt']));
-        const isBreedable = hasBreed || (hasTempt && archetype === 'passive');
-
         let componentGroups = {};
         let events = {};
 
-        if (isBreedable) {
-            const tempt = components['minecraft:behavior.tempt'] || (customBehaviors && customBehaviors['minecraft:behavior.tempt']);
-            const breedItems = (tempt && Array.isArray(tempt.items) && tempt.items.length > 0)
-                ? tempt.items
-                : ['wheat', 'carrot', 'potato', 'beetroot', 'wheat_seeds', 'apple'];
+        // Projectiles and thrown objects: no AI, not spawnable, no spawn rules
+        if (entity.isProjectile) {
+            components['minecraft:physics'] = {};
+            components['minecraft:projectile'] = {
+                on_hit: { impact_damage: { damage: Math.max(1, Math.round(attackDamage)), knockback: true }, remove_on_hit: {} },
+                power: 1.5, gravity: 0.03, uncertainty_base: 1, uncertainty_multiplier: 0, anchor: 1, offset: [0, -0.1, 0]
+            };
+            delete components['minecraft:pushable'];
+            delete components['minecraft:nameable'];
+            const entityDef = {
+                description: { identifier: fullId, is_spawnable: false, is_summonable: true, is_experimental: false },
+                components: this.sanitizeEntityComponents(components, report, entityId)
+            };
+            files[`entities/${entityId}.json`] = JSON.stringify({ format_version: '1.20.80', 'minecraft:entity': entityDef }, null, 2);
+            return files;
+        }
 
-            const breedSpeed = components['minecraft:behavior.breed']?.speed_multiplier || 1.0;
-            const breedPriority = components['minecraft:behavior.breed']?.priority || 3;
+        components['minecraft:movement'] = { value: walkSpeed };
+        components['minecraft:jump.static'] = {};
+        components['minecraft:type_family'] = { family: ['mob', entityId, archetype === 'hostile' ? 'monster' : 'animal'] };
+        components['minecraft:despawn'] = { despawn_from_distance: {} };
+        components['minecraft:conditional_bandwidth_optimization'] = {};
 
-            // Remove behavior.breed from general components so babies do not attempt to breed
+        const followRange = num(entity.followRange, attr.followRange);
+        if (followRange) components['minecraft:follow_range'] = { value: Math.round(followRange), max: Math.round(followRange) };
+        const kb = num(entity.knockbackResistance, attr.knockbackResistance);
+        if (kb) components['minecraft:knockback_resistance'] = { value: Math.min(1, kb) };
+
+        // Movement & navigation by archetype
+        const movementFor = arch => {
+            if (arch === 'flying') {
+                components['minecraft:can_fly'] = {};
+                components['minecraft:movement.fly'] = {};
+                components['minecraft:navigation.fly'] = { can_path_over_water: true, can_path_from_air: true };
+                components['minecraft:flying_speed'] = { value: Math.max(0.1, walkSpeed * 1.6) };
+                components['minecraft:fall_damage'] = { value: 0 };
+                components['minecraft:behavior.random_fly'] = { priority: 6, xz_dist: 14, y_dist: 7, y_offset: -2, speed_multiplier: 1.0, can_land_on_trees: true };
+            } else if (arch === 'aquatic') {
+                components['minecraft:navigation.generic'] = { is_amphibious: false, can_path_over_water: false, can_swim: true, can_walk: false, can_breach: false, can_sink: false };
+                components['minecraft:movement.sway'] = { sway_amplitude: 0.0 };
+                components['minecraft:underwater_movement'] = { value: Math.max(0.1, walkSpeed) };
+                components['minecraft:breathable'] = { total_supply: 15, suffocate_time: 0, breathes_air: false, breathes_water: true };
+                components['minecraft:physics'] = { has_gravity: false };
+                components['minecraft:behavior.swim_wander'] = { priority: 4, interval: 0.0166, look_ahead: 5.0, speed_multiplier: 1.0, wander_time: 5.0 };
+            } else if (arch === 'amphibious') {
+                components['minecraft:navigation.generic'] = { is_amphibious: true, can_path_over_water: false, can_swim: true, can_walk: true, can_sink: false, avoid_damage_blocks: true };
+                components['minecraft:movement.amphibious'] = { max_turn: 5.0 };
+                components['minecraft:underwater_movement'] = { value: Math.max(0.1, walkSpeed * 0.8) };
+                components['minecraft:breathable'] = { total_supply: 15, suffocate_time: 0, breathes_air: true, breathes_water: true };
+                components['minecraft:behavior.random_stroll'] = { priority: 6, speed_multiplier: 1.0 };
+                components['minecraft:behavior.random_swim'] = { priority: 7, speed_multiplier: 1.0, xz_dist: 16, y_dist: 4, interval: 60 };
+            } else {
+                components['minecraft:movement.basic'] = {};
+                components['minecraft:navigation.walk'] = { can_path_over_water: true, avoid_water: true, avoid_damage_blocks: true };
+                components['minecraft:behavior.random_stroll'] = { priority: 6, speed_multiplier: 1.0 };
+            }
+        };
+        movementFor(archetype);
+
+        // Shared goals
+        if (archetype !== 'aquatic') components['minecraft:behavior.float'] = { priority: 0 };
+        components['minecraft:behavior.look_at_player'] = { priority: 8, look_distance: 6.0, probability: 0.02 };
+        components['minecraft:behavior.random_look_around'] = { priority: 9 };
+
+        // Combat profile
+        if (archetype === 'hostile') {
+            components['minecraft:attack'] = { damage: attackDamage };
+            components['minecraft:behavior.hurt_by_target'] = { priority: 1 };
+            components['minecraft:behavior.nearest_attackable_target'] = {
+                priority: 2, must_see: true, reselect_targets: true,
+                entity_types: [{ filters: { any_of: [{ test: 'is_family', subject: 'other', value: 'player' }, { test: 'is_family', subject: 'other', value: 'irongolem' }] }, max_dist: 16 }]
+            };
+            components['minecraft:behavior.melee_attack'] = { priority: 3, speed_multiplier: 1.2, track_target: true };
+            components['minecraft:type_family'].family.push('monster');
+        } else if (archetype === 'neutral') {
+            components['minecraft:attack'] = { damage: attackDamage };
+            components['minecraft:behavior.hurt_by_target'] = { priority: 1 };
+            components['minecraft:behavior.melee_attack'] = { priority: 3, speed_multiplier: 1.2, track_target: true };
+        } else {
+            components['minecraft:behavior.panic'] = { priority: 1, speed_multiplier: 1.25 };
+        }
+
+        // Goals analysed from the Java mod's bytecode / source override the archetype defaults
+        const custom = (options && options.behaviorComponents) || entity.behaviorComponents;
+        if (custom && Object.keys(custom).length > 0) {
+            const movementKeys = /^minecraft:(navigation\.|movement\.|can_fly|underwater_movement|breathable|physics)/;
+            for (const [k, v] of Object.entries(custom)) {
+                if (movementKeys.test(k)) continue; // movement stays consistent with the archetype
+                components[k] = v;
+            }
+            const attacks = custom['minecraft:behavior.melee_attack'] || custom['minecraft:behavior.ranged_attack'];
+            if (attacks && !components['minecraft:attack']) components['minecraft:attack'] = { damage: attackDamage };
+        }
+        if (components['minecraft:behavior.melee_attack'] && !components['minecraft:attack']) {
+            components['minecraft:attack'] = { damage: attackDamage };
+        }
+        components['minecraft:type_family'].family = [...new Set(components['minecraft:type_family'].family)];
+
+        // Breeding (only when the Java mob actually breeds or is tempted)
+        const tempt = components['minecraft:behavior.tempt'];
+        const canBreed = !!components['minecraft:behavior.breed'] || (archetype === 'passive' && !!tempt);
+        if (canBreed) {
+            const breedItems = (tempt && Array.isArray(tempt.items) && tempt.items.length) ? tempt.items : ['wheat'];
+            const breed = components['minecraft:behavior.breed'] || { priority: 3, speed_multiplier: 1.0 };
             delete components['minecraft:behavior.breed'];
-
-            componentGroups = {
-                baby: {
-                    'minecraft:is_baby': {},
-                    'minecraft:scale': {
-                        value: 0.5
-                    },
-                    'minecraft:ageable': {
-                        duration: 1200,
-                        feed_items: breedItems,
-                        grow_up: {
-                            event: 'grow_up',
-                            target: 'self'
-                        }
-                    },
-                    'minecraft:behavior.follow_parent': {
-                        priority: 5,
-                        speed_multiplier: 1.1
-                    }
-                },
-                adult: {
-                    'minecraft:experience_reward': {
-                        on_bred: 'math.random(1, 7)',
-                        on_death: 'query.last_hit_by_player ? math.random(1, 3) : 0'
-                    },
-                    'minecraft:breedable': {
-                        require_tame: false,
-                        breed_items: breedItems,
-                        breeds_with: {
-                            mate_type: fullId,
-                            baby_type: fullId,
-                            breed_event: {
-                                event: 'minecraft:entity_born',
-                                target: 'baby'
-                            }
-                        }
-                    },
-                    'minecraft:behavior.breed': {
-                        priority: breedPriority,
-                        speed_multiplier: breedSpeed
-                    }
-                }
+            componentGroups.baby = {
+                'minecraft:is_baby': {},
+                'minecraft:scale': { value: 0.5 },
+                'minecraft:ageable': { duration: 1200, feed_items: breedItems, grow_up: { event: 'grow_up', target: 'self' } },
+                'minecraft:behavior.follow_parent': { priority: 5, speed_multiplier: 1.1 }
             };
-
-            events = {
-                'minecraft:entity_spawned': {
-                    randomize: [
-                        { weight: 95, add: { component_groups: ['adult'] } },
-                        { weight: 5, add: { component_groups: ['baby'] } }
-                    ]
+            componentGroups.adult = {
+                'minecraft:experience_reward': { on_bred: 'math.random(1,7)', on_death: 'query.last_hit_by_player ? math.random(1,3) : 0' },
+                'minecraft:breedable': {
+                    require_tame: false, breed_items: breedItems,
+                    breeds_with: { mate_type: fullId, baby_type: fullId, breed_event: { event: 'minecraft:entity_born', target: 'baby' } }
                 },
-                'minecraft:entity_born': {
-                    add: { component_groups: ['baby'] }
-                },
-                grow_up: {
-                    remove: { component_groups: ['baby'] },
-                    add: { component_groups: ['adult'] }
-                }
+                'minecraft:behavior.breed': { priority: breed.priority || 3, speed_multiplier: breed.speed_multiplier || 1.0 }
             };
+            events['minecraft:entity_born'] = { add: { component_groups: ['baby'] } };
+            events.grow_up = { remove: { component_groups: ['baby'] }, add: { component_groups: ['adult'] } };
+        } else {
+            components['minecraft:experience_reward'] = { on_death: 'query.last_hit_by_player ? math.random(1,3) : 0' };
         }
 
-        // Server Entity Definition
+        // Skin variants picked at spawn
+        const variantCount = Array.isArray(entity.variants) ? entity.variants.filter(v => v && v.data).length : 0;
+        const spawnSteps = [];
+        if (canBreed) {
+            spawnSteps.push({ randomize: [{ weight: 95, add: { component_groups: ['adult'] } }, { weight: 5, add: { component_groups: ['baby'] } }] });
+        }
+        if (variantCount > 1) {
+            const pick = [];
+            for (let i = 0; i < variantCount; i++) {
+                componentGroups[`variant_${i}`] = { 'minecraft:variant': { value: i } };
+                pick.push({ weight: 1, add: { component_groups: [`variant_${i}`] } });
+            }
+            spawnSteps.push({ randomize: pick });
+        }
+        if (spawnSteps.length === 1) events['minecraft:entity_spawned'] = spawnSteps[0];
+        else if (spawnSteps.length > 1) events['minecraft:entity_spawned'] = { sequence: spawnSteps };
+
+        // Loot table converted from the Java mod
+        if (entity.lootTable && typeof entity.lootTable === 'object') {
+            const conv = this.convertLootTable(entity.lootTable, ns);
+            if (conv && conv.pools && conv.pools.length) {
+                files[`loot_tables/entities/${ns}/${entityId}.json`] = JSON.stringify(conv, null, 2);
+                components['minecraft:loot'] = { table: `loot_tables/entities/${ns}/${entityId}.json` };
+            }
+        }
+
+        components = this.sanitizeEntityComponents(components, report, entityId);
+        for (const [g, comps] of Object.entries(componentGroups)) componentGroups[g] = this.sanitizeEntityComponents(comps, report, entityId);
+
         const entityDef = {
-            description: {
-                identifier: fullId,
-                is_spawnable: true,
-                is_summonable: true,
-                is_experimental: false
-            },
-            component_groups: componentGroups,
-            components: components
+            description: { identifier: fullId, is_spawnable: true, is_summonable: true, is_experimental: false },
+            components
         };
-        if (Object.keys(events).length > 0) {
-            entityDef.events = events;
+        if (Object.keys(componentGroups).length) entityDef.component_groups = componentGroups;
+        if (Object.keys(events).length) entityDef.events = events;
+        files[`entities/${entityId}.json`] = JSON.stringify({ format_version: '1.20.80', 'minecraft:entity': entityDef }, null, 2);
+
+        if (options.spawnRules !== false) {
+            const spawnRule = this.buildSpawnRule(entity, Object.assign({}, options, { namespace: ns }));
+            if (spawnRule) files[`spawn_rules/${entityId}.json`] = JSON.stringify(spawnRule, null, 2);
         }
-
-        const serverEntity = {
-            format_version: '1.16.0',
-            'minecraft:entity': entityDef
-        };
-
-        // BP Manifest
-        const bpManifest = {
-            format_version: 2,
-            header: {
-                name: `${entity.name || entityId} BP`,
-                description: BedrockGenerator.formatPackDescription(
-                    `Behavior Pack for ${entity.name || entityId} converted from Java mod`,
-                    options,
-                    'BP'
-                ),
-                uuid: bpUuid,
-                version: [1, 0, 0],
-                min_engine_version: [1, 20, 0]
-            },
-            modules: [
-                {
-                    type: 'data',
-                    uuid: bpModuleUuid,
-                    version: [1, 0, 0]
-                }
-            ],
-            dependencies: [
-                {
-                    uuid: rpUuid,
-                    version: [1, 0, 0]
-                }
-            ]
-        };
-
-        const cleanEntityId = (entity.id || 'entity').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const bpOutput = {
-            'manifest.json': JSON.stringify(bpManifest, null, 2),
-            [`entities/${cleanEntityId}.json`]: JSON.stringify(serverEntity, null, 2),
-            ['texts/en_US.lang']: `entity.${fullId}.name=${entity.name || entityId}\n`
-        };
-
-        if (entity.lootTable) {
-            const ltId = (entity.lootTableId || cleanEntityId).toLowerCase().replace(/[^a-z0-9_]/g, '_');
-            const conv = typeof entity.lootTable === 'object'
-                ? BedrockGenerator.convertLootTable(entity.lootTable, modId)
-                : null;
-            if (conv) {
-                bpOutput[`loot_tables/entities/${ltId}.json`] = JSON.stringify(conv, null, 2);
-            }
-        }
-
-        // Entity Natural World Spawn Rule & Biome Filter
-        if (!entity.isBlock && !entity.isItem && entity.type !== 'block' && entity.type !== 'item') {
-            const spawnRule = BedrockGenerator.buildSpawnRule(entity, options);
-            if (spawnRule) {
-                bpOutput[`spawn_rules/${cleanEntityId}.json`] = JSON.stringify(spawnRule, null, 2);
-            }
-        }
-
-        return bpOutput;
+        files['texts/en_US.lang'] = `entity.${fullId}.name=${entity.name || this.titleCaseId(entityId)}\n`;
+        return files;
     }
 
     /**
-     * Generates a 64x64 PNG pack icon as binary array buffer.
+     * Generates a 64x64 PNG pack icon.
      */
     static createDefaultPackIcon() {
-        if (typeof document === 'undefined' || !document.createElement) {
-            if (typeof ModParser !== 'undefined' && ModParser.generateSpawnEggPng) {
-                return ModParser.generateSpawnEggPng('#2563eb', '#059669');
-            }
-            return new Uint8Array([
-                0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
-                0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-                0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
-                0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x60,
-                0x00, 0x00, 0x00, 0x05, 0x00, 0x01, 0xa7, 0x35, 0x18, 0xd5, 0x00, 0x00,
-                0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
-            ]);
+        const MP = typeof ModParser !== 'undefined' ? ModParser : _ModParser;
+        if (MP && MP.encodePng) {
+            const g = [21, 166, 51], d = [20, 22, 26];
+            return MP.encodePng(64, 64, (x, y) => {
+                const inner = x >= 16 && x < 48 && y >= 16 && y < 48;
+                const core = x >= 26 && x < 38 && y >= 26 && y < 38;
+                return core ? [...d, 255] : inner ? [...g, 255] : [250, 249, 245, 255];
+            });
         }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = 128;
-        canvas.height = 128;
-        const ctx = canvas.getContext('2d');
-
-        // Clean modern icon
-        const grad = ctx.createLinearGradient(0, 0, 128, 128);
-        grad.addColorStop(0, '#2563eb');
-        grad.addColorStop(1, '#059669');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 128, 128);
-
-        // Subtle border
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 4;
-        ctx.strokeRect(6, 6, 116, 116);
-
-        // Icon Graphic: Isometric Block
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-        ctx.beginPath();
-        ctx.moveTo(64, 28);
-        ctx.lineTo(96, 46);
-        ctx.lineTo(64, 64);
-        ctx.lineTo(32, 46);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-        ctx.beginPath();
-        ctx.moveTo(32, 46);
-        ctx.lineTo(64, 64);
-        ctx.lineTo(64, 100);
-        ctx.lineTo(32, 82);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-        ctx.beginPath();
-        ctx.moveTo(64, 64);
-        ctx.lineTo(96, 46);
-        ctx.lineTo(96, 82);
-        ctx.lineTo(64, 100);
-        ctx.closePath();
-        ctx.fill();
-
-        // Convert canvas to binary blob/Uint8Array
-        const dataUrl = canvas.toDataURL('image/png');
-        const bin = atob(dataUrl.split(',')[1]);
-        const arr = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-        return arr;
+        return new Uint8Array(0);
     }
 
-    /**
-     * Resolves the pack icon from options, mod metadata, or entity textures.
-     * Falls back to default generated pack icon if none is provided.
-     */
-    static resolvePackIcon(options = {}, entity = null) {
-        let rawIcon = options.packIcon ||
-                      options.customIcon ||
-                      options.iconData ||
-                      (options.mod && (options.mod.customIcon || options.mod.packIcon || options.mod.iconUrl)) ||
-                      (entity && (entity.packIcon || entity.customIcon || entity.iconData));
-
-        if (!rawIcon) {
-            return this.createDefaultPackIcon();
-        }
-
-        // If it's already a Uint8Array
-        if (rawIcon instanceof Uint8Array) {
-            return rawIcon;
-        }
-        // If it's an ArrayBuffer
-        if (typeof ArrayBuffer !== 'undefined' && rawIcon instanceof ArrayBuffer) {
-            return new Uint8Array(rawIcon);
-        }
-        if (rawIcon.buffer && rawIcon.buffer instanceof ArrayBuffer) {
-            return new Uint8Array(rawIcon.buffer, rawIcon.byteOffset || 0, rawIcon.byteLength || rawIcon.length);
-        }
-
-        // If it's a data URL string
-        if (typeof rawIcon === 'string') {
-            if (rawIcon.startsWith('data:')) {
-                try {
-                    const base64 = rawIcon.split(',')[1];
-                    if (typeof atob === 'function') {
-                        const bin = atob(base64);
-                        const arr = new Uint8Array(bin.length);
-                        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-                        return arr;
-                    }
-                } catch (e) {
-                    console.warn('Failed to decode base64 pack icon:', e);
-                }
-            }
-        }
-
+    static resolvePackIcon(options = {}) {
+        const raw = options.packIcon || options.customIcon || options.iconData || (options.mod && options.mod.customIcon);
+        const bytes = this.toBytes(raw);
+        // must be a real PNG (signature check)
+        if (bytes && bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50) return bytes;
         return this.createDefaultPackIcon();
     }
 
     /**
      * Formats pack description including mod description and required publishing attribution.
      */
-    static formatPackDescription(baseSummary = '', options = {}, packType = 'RP') {
+    static formatPackDescription(baseSummary = '', options = {}) {
         const creditDisclaimer = 'Renderphoenix is publishing this , for pocket edition, but credits goes to owners, for contact, visit https://renderphoenix.com';
-
         let modDesc = '';
-        if (typeof options.description === 'string' && options.description.trim()) {
-            modDesc = options.description.trim();
-        } else if (options.mod && typeof options.mod.description === 'string' && options.mod.description.trim()) {
-            modDesc = options.mod.description.trim();
-        }
-
-        const authorInfo = (options.authors || (options.mod && options.mod.authors))
-            ? `Original mod by: ${options.authors || options.mod.authors}`
-            : '';
-
+        if (typeof options.description === 'string' && options.description.trim()) modDesc = options.description.trim();
+        else if (options.mod && typeof options.mod.description === 'string' && options.mod.description.trim()) modDesc = options.mod.description.trim();
+        const authors = options.authors || (options.mod && options.mod.authors);
         const parts = [];
-        if (modDesc) {
-            parts.push(modDesc);
-        }
-        if (baseSummary && baseSummary.trim() && baseSummary.trim() !== modDesc) {
-            parts.push(baseSummary.trim());
-        }
-        if (authorInfo && !modDesc.includes(authorInfo)) {
-            parts.push(authorInfo);
-        }
-        if (!parts.some(p => p.includes('Renderphoenix is publishing this'))) {
-            parts.push(creditDisclaimer);
-        }
-
+        if (modDesc) parts.push(modDesc);
+        if (baseSummary && baseSummary.trim() && baseSummary.trim() !== modDesc) parts.push(baseSummary.trim());
+        if (authors && !modDesc.includes(String(authors))) parts.push(`Original mod by: ${authors}`);
+        if (options.attribution !== false) parts.push(creditDisclaimer);
         return parts.join('\n\n');
     }
 
-    /**
-     * Packs all RP and BP files into JSZip instances.
-     */
-    static async generateAddonPackage(entity, options = {}) {
-        if (typeof JSZip === 'undefined') {
-            throw new Error('JSZip library is required to build Bedrock add-ons');
-        }
+    // ======================================================================
+    // Items
+    // ======================================================================
 
-        const rpUuid = this.generateUUID();
-        const rpModuleUuid = this.generateUUID();
-        const bpUuid = this.generateUUID();
-        const bpModuleUuid = this.generateUUID();
-
-        const rpFiles = this.buildResourcePack(entity, options, rpUuid, rpModuleUuid);
-        const bpFiles = this.buildBehaviorPack(entity, options, bpUuid, bpModuleUuid, rpUuid);
-        const iconData = this.resolvePackIcon(options, entity);
-
-        // 1. Build RP Zip
-        const rpZip = new JSZip();
-        for (const [path, content] of Object.entries(rpFiles)) {
-            if (content) rpZip.file(path, content);
-        }
-        rpZip.file('pack_icon.png', iconData);
-
-        // 2. Build BP Zip
-        const bpZip = new JSZip();
-        for (const [path, content] of Object.entries(bpFiles)) {
-            if (content) bpZip.file(path, content);
-        }
-        bpZip.file('pack_icon.png', iconData);
-
-        // 3. Build .mcaddon Zip (Contains RP and BP folders)
-        const mcaddonZip = new JSZip();
-        const rpFolder = mcaddonZip.folder(`${entity.id}_RP`);
-        for (const [path, content] of Object.entries(rpFiles)) {
-            if (content) rpFolder.file(path, content);
-        }
-        rpFolder.file('pack_icon.png', iconData);
-
-        const bpFolder = mcaddonZip.folder(`${entity.id}_BP`);
-        for (const [path, content] of Object.entries(bpFiles)) {
-            if (content) bpFolder.file(path, content);
-        }
-        bpFolder.file('pack_icon.png', iconData);
-
-        const mcaddonBlob = await mcaddonZip.generateAsync({ type: 'blob' });
-        const rpBlob = await rpZip.generateAsync({ type: 'blob' });
-        const bpBlob = await bpZip.generateAsync({ type: 'blob' });
-
-        return {
-            mcaddonBlob,
-            rpBlob,
-            bpBlob,
-            entityId: entity.id,
-            entityName: entity.name || entity.id,
-            filenames: {
-                mcaddon: `${entity.id}_bedrock_addon.mcaddon`,
-                rp: `${entity.id}_RP.mcpack`,
-                bp: `${entity.id}_BP.mcpack`
-            }
-        };
-    }
-
-    /**
-     * Builds Bedrock Behavior Pack files for a converted Item.
-     * Conforms to Bedrock 1.20.0+ item format with components.
-     */
-    static buildItemBehaviorPack(item, options = {}) {
-        const namespace = (options.namespace || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const cleanId = (item.id || 'item').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const identifier = `${namespace}:${cleanId}`;
-        const displayName = item.displayName || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+    static buildItemBehaviorPack(item, options = {}, ctx = {}) {
+        const ns = this.cleanNs(options.namespace);
+        const cleanId = this.cleanId(item.id);
+        const identifier = `${ns}:${cleanId}`;
+        const displayName = item.displayName || this.titleCaseId(cleanId);
+        const iType = item.itemType || '';
+        const iconKey = ctx.iconKey || `${ns}_${cleanId}`;
 
         let category = 'items';
-        let group = 'itemGroup.name.misc';
+        let group;
+        if (item.isFood) { category = 'nature'; group = 'itemGroup.name.miscFood'; }
+        else if (iType === 'bow') { category = 'equipment'; group = 'itemGroup.name.bow'; }
+        else if (iType === 'crossbow') { category = 'equipment'; group = 'itemGroup.name.crossbow'; }
+        else if (iType === 'shield') { category = 'equipment'; group = 'itemGroup.name.shield'; }
+        else if (['sword', 'dagger', 'trident'].includes(iType) || item.category === 'Weapon') { category = 'equipment'; group = 'itemGroup.name.sword'; }
+        else if (['pickaxe', 'axe', 'shovel', 'hoe'].includes(iType)) { category = 'equipment'; group = `itemGroup.name.${iType}`; }
+        else if (item.armor) {
+            category = 'equipment';
+            const slot = item.armor.slot || item.wearableSlot;
+            group = slot === 'slot.armor.head' ? 'itemGroup.name.helmet' : slot === 'slot.armor.legs' ? 'itemGroup.name.leggings' : slot === 'slot.armor.feet' ? 'itemGroup.name.boots' : 'itemGroup.name.chestplate';
+        } else if (iType === 'arrow') { group = 'itemGroup.name.arrow'; }
 
-        const iType = item.itemType || '';
+        const handEquipped = !!(item.tool || ['sword', 'dagger', 'trident', 'axe', 'pickaxe', 'shovel', 'hoe', 'bow', 'crossbow'].includes(iType));
+        const isTool = ['sword', 'dagger', 'trident', 'axe', 'pickaxe', 'shovel', 'hoe', 'shears', 'fishing_rod', 'bow', 'crossbow'].includes(iType) || !!item.tool;
+        const maxStack = isTool || item.armor || iType === 'shield' ? 1 : Math.min(64, Math.max(1, Number(item.maxStackSize) || 64));
 
-        if (item.isFood) {
-            category = 'nature';
-            group = 'itemGroup.name.miscFood';
-        } else if (item.category === 'Egg' || iType === 'throwable') {
-            category = 'nature';
-            group = 'itemGroup.name.egg';
-        } else if (item.category === 'Spawn Egg' || iType === 'spawn_egg') {
-            category = 'nature';
-            group = 'itemGroup.name.spawnEgg';
-        } else if (item.category === 'Drink' || iType === 'drink') {
-            category = 'items';
-            group = 'itemGroup.name.potion';
-        } else if (iType === 'bow') {
-            category = 'equipment';
-            group = 'itemGroup.name.bow';
-        } else if (iType === 'crossbow') {
-            category = 'equipment';
-            group = 'itemGroup.name.crossbow';
-        } else if (iType === 'shield') {
-            category = 'equipment';
-            group = 'itemGroup.name.shield';
-        } else if (item.category === 'Weapon' || iType === 'sword' || iType === 'dagger' || iType === 'trident') {
-            category = 'equipment';
-            group = 'itemGroup.name.sword';
-        } else if (item.category === 'Tool' || iType === 'pickaxe' || iType === 'axe' || iType === 'shovel' || iType === 'hoe' || iType === 'shears' || iType === 'fishing_rod') {
-            category = 'equipment';
-            group = iType === 'axe' || cleanId.includes('axe') ? 'itemGroup.name.axe' :
-                    iType === 'pickaxe' || cleanId.includes('pickaxe') ? 'itemGroup.name.pickaxe' :
-                    iType === 'shovel' || cleanId.includes('shovel') ? 'itemGroup.name.shovel' :
-                    iType === 'hoe' || cleanId.includes('hoe') ? 'itemGroup.name.hoe' : 'itemGroup.name.misc';
-        } else if (item.isBlock || item.category === '3D Block Item' || item.category === 'Block' || iType === 'block_item') {
-            category = 'construction';
-            group = 'itemGroup.name.construction';
-        } else if (item.category === 'Armor' || item.armor || iType === 'helmet' || iType === 'chestplate' || iType === 'leggings' || iType === 'boots') {
-            category = 'equipment';
-            const slot = (item.armor && item.armor.slot) || item.wearableSlot || '';
-            group = slot === 'slot.armor.head' || iType === 'helmet' ? 'itemGroup.name.helmet' :
-                    slot === 'slot.armor.legs' || iType === 'leggings' ? 'itemGroup.name.leggings' :
-                    slot === 'slot.armor.feet' || iType === 'boots' ? 'itemGroup.name.boots' :
-                    'itemGroup.name.chestplate';
-        } else if (iType === 'arrow') {
-            category = 'items';
-            group = 'itemGroup.name.arrow';
-        }
-
-        const bpItem = {
-            format_version: '1.20.0',
-            'minecraft:item': {
-                description: {
-                    identifier: identifier,
-                    menu_category: {
-                        category: category,
-                        group: group
-                    }
-                },
-                components: {
-                    'minecraft:icon': {
-                        texture: item.textureId || cleanId
-                    },
-                    'minecraft:display_name': {
-                        value: displayName
-                    },
-                    'minecraft:max_stack_size': item.maxStackSize || (item.isFood ? 64 : item.tool ? 1 : 64),
-                    'minecraft:hand_equipped': !!(item.is3D || item.tool || item.category === 'Weapon' || item.category === 'Tool' || item.isBlock || item.category === '3D Block Item' || item.category === 'Block' || iType === 'sword' || iType === 'axe' || iType === 'pickaxe' || iType === 'shovel' || iType === 'hoe' || iType === 'bow' || iType === 'crossbow' || iType === 'shield')
-                }
-            }
+        const comps = {
+            'minecraft:icon': { textures: { default: iconKey } },
+            'minecraft:display_name': { value: displayName },
+            'minecraft:max_stack_size': { value: maxStack }
         };
+        if (handEquipped) comps['minecraft:hand_equipped'] = { value: true };
+        if (item.foil) comps['minecraft:glint'] = true;
+        const tags = [];
 
-        const comps = bpItem['minecraft:item'].components;
-
-        // Enchanted glint
-        if (item.foil) {
-            comps['minecraft:foil'] = true;
-        }
-
-        // 1. Food Properties
         if (item.isFood && item.food) {
             comps['minecraft:food'] = {
-                nutrition: item.food.nutrition || 4,
+                nutrition: Math.max(0, Math.round(item.food.nutrition || 4)),
                 saturation_modifier: typeof item.food.saturation_modifier === 'number' ? item.food.saturation_modifier : 0.6,
                 can_always_eat: !!item.food.canAlwaysEat
             };
-            if (cleanId.includes('stew') || cleanId.includes('soup')) {
-                comps['minecraft:food'].using_converts_to = 'minecraft:bowl';
-            } else if (cleanId.includes('bottle') || cleanId.includes('flask') || cleanId.includes('ambrosia')) {
-                comps['minecraft:food'].using_converts_to = 'minecraft:glass_bottle';
-            }
-            comps['minecraft:use_animation'] = (item.category === 'Drink' || iType === 'drink') ? 'drink' : 'eat';
-            comps['minecraft:use_modifiers'] = {
-                use_duration: item.food.fast ? 0.8 : 1.6,
-                movement_modifier: 0.35
-            };
-            if (item.food.effects && item.food.effects.length > 0) {
-                comps['minecraft:food'].effects = item.food.effects;
-            }
-        }
-
-        // 2. Drink Properties
-        if (item.category === 'Drink' || iType === 'drink') {
+            if (/stew|soup/.test(cleanId)) comps['minecraft:food'].using_converts_to = 'minecraft:bowl';
+            else if (/bottle|flask/.test(cleanId)) comps['minecraft:food'].using_converts_to = 'minecraft:glass_bottle';
+            comps['minecraft:use_animation'] = iType === 'drink' ? 'drink' : 'eat';
+            comps['minecraft:use_modifiers'] = { use_duration: item.food.fast ? 0.8 : 1.6, movement_modifier: 0.35 };
+            if (item.food.isMeat) tags.push('minecraft:is_meat');
+            tags.push('minecraft:is_food');
+        } else if (iType === 'drink') {
+            comps['minecraft:food'] = { nutrition: 0, saturation_modifier: 0, can_always_eat: true, using_converts_to: 'minecraft:glass_bottle' };
             comps['minecraft:use_animation'] = 'drink';
-            if (!comps['minecraft:use_modifiers']) {
-                comps['minecraft:use_modifiers'] = {
-                    use_duration: 1.6,
-                    movement_modifier: 0.35
-                };
-            }
+            comps['minecraft:use_modifiers'] = { use_duration: 1.6, movement_modifier: 0.35 };
         }
 
-        // 3. Ranged Weapons: Bow, Crossbow, Shield
-        if (iType === 'bow') {
-            comps['minecraft:use_animation'] = 'bow';
-            comps['minecraft:use_modifiers'] = { use_duration: 1.0, movement_modifier: 0.35 };
+        if (iType === 'bow' || iType === 'crossbow') {
+            comps['minecraft:use_animation'] = iType === 'bow' ? 'bow' : 'crossbow';
+            comps['minecraft:use_modifiers'] = { use_duration: iType === 'bow' ? 72000 : 1.25, movement_modifier: 0.35 };
             comps['minecraft:shooter'] = {
-                charge_on_draw: true,
-                max_draw_duration: 1.0,
-                scale_power_by_draw_duration: true,
-                ammunition: [
-                    { item: 'minecraft:arrow', use_offhand: true, search_inventory: true }
-                ]
+                charge_on_draw: iType === 'bow', max_draw_duration: 1.0, scale_power_by_draw_duration: true,
+                ammunition: [{ item: 'minecraft:arrow', use_offhand: true, search_inventory: true, use_in_creative: true }]
             };
-        } else if (iType === 'crossbow') {
-            comps['minecraft:use_animation'] = 'cross_bow';
-            comps['minecraft:use_modifiers'] = { use_duration: 1.25, movement_modifier: 0.25 };
-            comps['minecraft:shooter'] = {
-                charge_on_draw: true,
-                max_draw_duration: 1.25,
-                scale_power_by_draw_duration: true,
-                ammunition: [
-                    { item: 'minecraft:arrow', use_offhand: true, search_inventory: true }
-                ]
-            };
+            comps['minecraft:enchantable'] = { slot: iType, value: 1 };
         } else if (iType === 'shield') {
             comps['minecraft:wearable'] = { slot: 'slot.weapon.offhand' };
-            comps['minecraft:use_animation'] = 'block';
-            comps['minecraft:use_modifiers'] = { use_duration: 72000.0, movement_modifier: 0.35 };
+            comps['minecraft:allow_off_hand'] = { value: true };
         }
 
-        // 4. Throwable Properties
-        if (item.category === 'Egg' || iType === 'throwable') {
-            comps['minecraft:throwable'] = {
-                do_swing: true,
-                max_draw_duration: 0.0,
-                min_draw_duration: 0.0,
-                scale_power_by_draw_duration: false
-            };
-            comps['minecraft:projectile'] = {
-                projectile_entity: 'minecraft:egg'
-            };
-            comps['minecraft:use_modifiers'] = {
-                use_duration: 0.0,
-                movement_modifier: 1.0
-            };
+        if (iType === 'throwable') {
+            comps['minecraft:throwable'] = { do_swing_animation: true, launch_power_scale: 1.0, max_launch_power: 1.0 };
+            comps['minecraft:projectile'] = { projectile_entity: 'minecraft:snowball', minimum_critical_power: 1.0 };
+            comps['minecraft:max_stack_size'] = { value: Math.min(16, maxStack) };
         }
 
-        // 5. Spawn Egg Properties
-        if (item.category === 'Spawn Egg' || iType === 'spawn_egg') {
-            const spawnedEntId = cleanId.endsWith('_spawn_egg') ? cleanId.replace(/_spawn_egg$/, '') : cleanId;
-            comps['minecraft:entity_placer'] = {
-                entity: `${namespace}:${spawnedEntId}`
-            };
-        }
-
-        // 6. Weapon / Tool Properties
         if (item.tool) {
-            if (item.tool.damage) {
-                comps['minecraft:damage'] = item.tool.damage;
-            }
-            if (item.tool.durability) {
-                comps['minecraft:durability'] = {
-                    max_durability: item.tool.durability
-                };
-            }
+            if (item.tool.damage) comps['minecraft:damage'] = { value: Math.max(1, Math.round(item.tool.damage)) };
+            if (item.tool.durability) comps['minecraft:durability'] = { max_durability: Math.max(1, Math.round(item.tool.durability)) };
+        }
+        const diggerTags = { pickaxe: "query.any_tag('stone','metal','minecraft:is_pickaxe_item_destructible')", axe: "query.any_tag('wood','pumpkin','plant','minecraft:is_axe_item_destructible')", shovel: "query.any_tag('dirt','sand','gravel','grass','snow','minecraft:is_shovel_item_destructible')", hoe: "query.any_tag('minecraft:is_hoe_item_destructible','plant','crop')" };
+        if (diggerTags[iType]) {
+            comps['minecraft:digger'] = { use_efficiency: true, destroy_speeds: [{ block: { tags: diggerTags[iType] }, speed: 6 }] };
+            comps['minecraft:enchantable'] = { slot: iType, value: 10 };
+            tags.push(`minecraft:is_${iType}`, 'minecraft:is_tool');
+        } else if (['sword', 'dagger'].includes(iType)) {
+            comps['minecraft:enchantable'] = { slot: 'sword', value: 10 };
+            tags.push('minecraft:is_sword', 'minecraft:is_tool');
         }
 
-        // 7. Armor Properties
         if (item.armor) {
-            comps['minecraft:wearable'] = {
-                slot: item.armor.slot || item.wearableSlot || 'slot.armor.chest',
-                dispensable: true
-            };
-            if (item.armor.protection) {
-                comps['minecraft:armor'] = {
-                    protection: item.armor.protection
-                };
-            }
-            if (item.armor.durability && !comps['minecraft:durability']) {
-                comps['minecraft:durability'] = {
-                    max_durability: item.armor.durability
-                };
-            }
+            const slot = item.armor.slot || item.wearableSlot || 'slot.armor.chest';
+            comps['minecraft:wearable'] = { slot, protection: Math.max(0, Math.round(item.armor.protection || 0)) };
+            if (item.armor.durability && !comps['minecraft:durability']) comps['minecraft:durability'] = { max_durability: Math.round(item.armor.durability) };
+            const enchSlot = { 'slot.armor.head': 'armor_head', 'slot.armor.chest': 'armor_torso', 'slot.armor.legs': 'armor_legs', 'slot.armor.feet': 'armor_feet' }[slot];
+            if (enchSlot) comps['minecraft:enchantable'] = { slot: enchSlot, value: 10 };
+            tags.push('minecraft:is_armor');
         }
 
-        // 8. Block Placer (for items that place blocks)
-        if (item.isBlock || item.category === '3D Block Item' || item.category === 'Block' || iType === 'block_item') {
-            comps['minecraft:block_placer'] = {
-                block: identifier
-            };
-        }
+        if (item.cooldown && typeof item.cooldown === 'object') comps['minecraft:cooldown'] = item.cooldown;
+        if (tags.length) comps['minecraft:tags'] = { tags: [...new Set(tags)] };
 
-        // 9. Cooldown
-        if (item.cooldown) {
-            comps['minecraft:cooldown'] = item.cooldown;
-        }
-
-        const bpFiles = {};
-        bpFiles[`items/${cleanId}.json`] = JSON.stringify(bpItem, null, 2);
-
-        // Localization
-        const bpLang = `item.${identifier}=${displayName}\nitem.${identifier}.name=${displayName}\n`;
-        bpFiles['texts/en_US.lang'] = bpLang;
-
-        return bpFiles;
+        const description = { identifier, menu_category: group ? { category, group } : { category } };
+        return {
+            [`items/${cleanId}.json`]: JSON.stringify({ format_version: '1.21.0', 'minecraft:item': { description, components: comps } }, null, 2),
+            'texts/en_US.lang': `item.${identifier}.name=${displayName}\n`
+        };
     }
 
-    /**
-     * Builds Bedrock Resource Pack files for a converted Item.
-     * Conforms to Bedrock 1.10.0+ item format and attachables for 3D items.
-     */
-    static buildItemResourcePack(item, options = {}) {
-        const namespace = (options.namespace || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const cleanId = (item.id || 'item').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const identifier = `${namespace}:${cleanId}`;
-        const textureId = item.textureId || cleanId;
-        const displayName = item.displayName || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+    static buildItemResourcePack(item, options = {}, ctx = {}) {
+        const ns = this.cleanNs(options.namespace);
+        const cleanId = this.cleanId(item.id);
+        const identifier = `${ns}:${cleanId}`;
+        const files = {};
+        const texPath = `textures/items/${ns}/${cleanId}`;
+        files[`${texPath}.png`] = this.toBytes(item.textureData) || this.placeholderPng(16, '#b07ad9');
 
-        const rpFiles = {};
-
-        // 1. RP Item definition (v1.10.0)
-        const rpItem = {
-            format_version: '1.10.0',
-            'minecraft:item': {
-                description: {
-                    identifier: identifier,
-                    category: item.isFood ? 'nature' : item.tool ? 'equipment' : 'items'
-                },
-                components: {
-                    'minecraft:icon': textureId
-                }
-            }
-        };
-        rpFiles[`items/${cleanId}.json`] = JSON.stringify(rpItem, null, 2);
-
-        // 2. Texture file
-        if (item.textureData) {
-            rpFiles[`textures/items/${cleanId}.png`] = item.textureData;
-        }
-
-        // 3. 3D Item Attachable & Geometry (if 3D item)
-        if (item.is3D && item.geometry) {
-            const geoId = item.geometry.identifier || `geometry.${cleanId}`;
-            const attachable = {
+        // 3D items: attachable rendered in hand
+        if (item.is3D && item.geometry && Array.isArray(item.geometry.bones) && item.geometry.bones.some(b => (b.cubes || []).length)) {
+            const geoId = `geometry.${ns}.item.${cleanId}`;
+            files[`models/entity/items/${cleanId}.geo.json`] = this.geometryFile(item.geometry, geoId, 'q.item_slot_to_bone_name(c.item_slot)');
+            const rc = (ctx && ctx.itemRcName) || `controller.render.${ns}.item`;
+            files[`attachables/${cleanId}.json`] = JSON.stringify({
                 format_version: '1.10.0',
                 'minecraft:attachable': {
                     description: {
-                        identifier: identifier,
-                        item: {
-                            [identifier]: "query.is_owner_identifier_any('minecraft:player')"
-                        },
-                        materials: {
-                            default: 'entity_alphatest'
-                        },
-                        textures: {
-                            default: `textures/items/${cleanId}`
-                        },
-                        geometry: {
-                            default: geoId
-                        },
-                        scripts: {
-                            parent_setup: 'variable.item_scale = 1.0;'
-                        },
-                        render_controllers: [
-                            'controller.render.item_default'
-                        ]
-                    }
-                }
-            };
-            rpFiles[`attachables/${cleanId}.json`] = JSON.stringify(attachable, null, 2);
-
-            // Shared item render controller
-            rpFiles['render_controllers/item_default.render_controllers.json'] = JSON.stringify({
-                format_version: '1.8.0',
-                render_controllers: {
-                    'controller.render.item_default': {
-                        geometry: 'Geometry.default',
-                        materials: [{ '*': 'Material.default' }],
-                        textures: ['Texture.default']
+                        identifier,
+                        materials: { default: 'entity_alphatest', enchanted: 'entity_alphatest_glint' },
+                        textures: { default: texPath, enchanted: 'textures/misc/enchanted_item_glint' },
+                        geometry: { default: geoId },
+                        render_controllers: [rc]
                     }
                 }
             }, null, 2);
-
-            // Item Bedrock Geometry: deep copy and bind top-level bone dynamically
-            const copiedGeo = JSON.parse(JSON.stringify(item.geometry));
-            copiedGeo.identifier = geoId;
-            if (Array.isArray(copiedGeo.bones) && copiedGeo.bones.length > 0) {
-                const topBone = copiedGeo.bones.find(b => !b.parent) || copiedGeo.bones[0];
-                if (topBone && !topBone.binding) {
-                    topBone.binding = 'q.item_slot_to_bone_name(context.item_slot)';
-                }
-            }
-
-            const geoFile = {
-                format_version: '1.12.0',
-                'minecraft:geometry': [
-                    copiedGeo
-                ]
-            };
-            rpFiles[`models/entity/${cleanId}.geo.json`] = JSON.stringify(geoFile, null, 2);
         }
-
-        // 4. Localization
-        const rpLang = `item.${identifier}=${displayName}\nitem.${identifier}.name=${displayName}\n`;
-        rpFiles['texts/en_US.lang'] = rpLang;
-
-        return rpFiles;
+        files['texts/en_US.lang'] = `item.${identifier}.name=${item.displayName || this.titleCaseId(cleanId)}\n`;
+        return { files, texPath };
     }
 
-    /**
-     * Packs MULTIPLE entities AND ITEMS into a single unified Resource Pack and Behavior Pack (.mcaddon).
-     */
-    static async generateMultiAddonPackage(entities = [], options = {}) {
-        const entityList = Array.isArray(entities) ? entities : [];
-        const itemList = Array.isArray(options.items) ? options.items : [];
-        const blockList = Array.isArray(options.blocks) ? options.blocks : [];
+    // ======================================================================
+    // Blocks
+    // ======================================================================
 
-        if (entityList.length === 0 && itemList.length === 0 && blockList.length === 0) {
-            throw new Error('No entities, items, or blocks selected for addon package');
-        }
-        if (typeof JSZip === 'undefined') {
-            throw new Error('JSZip library is required to build Bedrock add-ons');
-        }
-
-        const namespace = (options.namespace || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const packName = options.packName || `${namespace.toUpperCase()} Addon`;
-        const rpUuid = this.generateUUID();
-        const rpModuleUuid = this.generateUUID();
-        const bpUuid = this.generateUUID();
-        const bpModuleUuid = this.generateUUID();
-        const iconData = this.resolvePackIcon(options);
-
-        const rpFiles = {};
-        const bpFiles = {};
-        let combinedRpLang = '';
-        let combinedBpLang = '';
-
-        // Shared render controller
-        const renderController = {
-            format_version: '1.8.0',
-            render_controllers: {
-                'controller.render.default': {
-                    geometry: 'Geometry.default',
-                    materials: [{ '*': 'Material.default' }],
-                    textures: ['Texture.default']
-                }
-            }
-        };
-        rpFiles['render_controllers/default.render_controllers.json'] = JSON.stringify(renderController, null, 2);
-
-        // 1. Convert & Package Entities
-        for (const entity of entityList) {
-            const entOptions = Object.assign({}, options, { namespace });
-            const entRp = this.buildResourcePack(entity, entOptions, rpUuid, rpModuleUuid);
-            const entBp = this.buildBehaviorPack(entity, entOptions, bpUuid, bpModuleUuid, rpUuid);
-
-            for (const [p, content] of Object.entries(entRp)) {
-                if (p === 'manifest.json' || p === 'texts/en_US.lang') continue;
-                rpFiles[p] = content;
-            }
-            for (const [p, content] of Object.entries(entBp)) {
-                if (p === 'manifest.json' || p === 'texts/en_US.lang') continue;
-                bpFiles[p] = content;
-            }
-
-            combinedRpLang += entRp['texts/en_US.lang'] || '';
-            combinedBpLang += entBp['texts/en_US.lang'] || '';
-        }
-
-        // 2. Convert & Package Items (2D & 3D)
-        const itemTextureAtlas = {
-            resource_pack_name: packName,
-            texture_name: 'atlas.items',
-            texture_data: {}
-        };
-
-        for (const item of itemList) {
-            const itemOptions = Object.assign({}, options, { namespace });
-            const itemRp = this.buildItemResourcePack(item, itemOptions);
-            const itemBp = this.buildItemBehaviorPack(item, itemOptions);
-
-            for (const [p, content] of Object.entries(itemRp)) {
-                if (p === 'texts/en_US.lang') continue;
-                rpFiles[p] = content;
-            }
-            for (const [p, content] of Object.entries(itemBp)) {
-                if (p === 'texts/en_US.lang') continue;
-                bpFiles[p] = content;
-            }
-
-            combinedRpLang += itemRp['texts/en_US.lang'] || '';
-            combinedBpLang += itemBp['texts/en_US.lang'] || '';
-
-            // Register in item texture atlas
-            const cleanId = (item.id || 'item').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-            const texKey = item.textureId || cleanId;
-            itemTextureAtlas.texture_data[texKey] = {
-                textures: `textures/items/${cleanId}`
-            };
-            if (texKey !== cleanId) {
-                itemTextureAtlas.texture_data[cleanId] = {
-                    textures: `textures/items/${cleanId}`
-                };
-            }
-        }
-
-        // Also add entity spawn eggs to item texture atlas and generate textures
-        for (const entity of entityList) {
-            const cleanId = (entity.id || 'entity').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-            const eggKey = `spawn_egg_${cleanId}`;
-            itemTextureAtlas.texture_data[eggKey] = {
-                textures: `textures/items/${eggKey}`
-            };
-
-            const eggPath = `textures/items/${eggKey}.png`;
-            if (!rpFiles[eggPath] && typeof ModParser !== 'undefined' && ModParser.generateSpawnEggPng) {
-                const pColor = (entity.spawnEggColors && entity.spawnEggColors.primary) || '#4f46e5';
-                const sColor = (entity.spawnEggColors && entity.spawnEggColors.secondary) || '#10b981';
-                rpFiles[eggPath] = ModParser.generateSpawnEggPng(pColor, sColor);
-            }
-        }
-
-        rpFiles['textures/item_texture.json'] = JSON.stringify(itemTextureAtlas, null, 2);
-
-        // 3. Convert & Package Blocks
-        const terrainTextureAtlas = {
-            resource_pack_name: packName,
-            texture_name: 'atlas.terrain',
-            padding: 8,
-            num_mip_levels: 4,
-            texture_data: {}
-        };
-        const blocksJson = {};
-
-        for (const block of blockList) {
-            const blockOptions = Object.assign({}, options, { namespace });
-            const blockRp = this.buildBlockResourcePack(block, blockOptions);
-            const blockBp = this.buildBlockBehaviorPack(block, blockOptions);
-
-            for (const [p, content] of Object.entries(blockRp)) {
-                if (p === 'texts/en_US.lang' || p === 'textures/terrain_texture.json' || p === 'blocks.json') continue;
-                rpFiles[p] = content;
-            }
-            for (const [p, content] of Object.entries(blockBp)) {
-                if (p === 'texts/en_US.lang') continue;
-                bpFiles[p] = content;
-            }
-
-            combinedRpLang += blockRp['texts/en_US.lang'] || '';
-            combinedBpLang += blockBp['texts/en_US.lang'] || '';
-
-            // Merge terrain texture atlas entries (register both cleanId and textureName)
-            const cleanId = (block.id || 'block').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-            const texKey = block.textureName || cleanId;
-            terrainTextureAtlas.texture_data[cleanId] = {
-                textures: `textures/blocks/${cleanId}`
-            };
-            if (texKey !== cleanId) {
-                terrainTextureAtlas.texture_data[texKey] = {
-                    textures: `textures/blocks/${cleanId}`
-                };
-            }
-
-            // Merge blocks.json sound entries
-            const bIdentifier = `${namespace}:${cleanId}`;
-            blocksJson[bIdentifier] = {
-                sound: block.soundType || 'stone'
-            };
-        }
-
-        if (blockList.length > 0) {
-            rpFiles['textures/terrain_texture.json'] = JSON.stringify(terrainTextureAtlas, null, 2);
-            rpFiles['blocks.json'] = JSON.stringify(blocksJson, null, 2);
-        }
-
-        // 4. Convert & Package Recipes
-        const recipeList = Array.isArray(options.recipes) ? options.recipes : [];
-        for (const recipe of recipeList) {
-            try {
-                const conv = this.convertRecipe(recipe, namespace);
-                if (conv && conv.path && conv.content) {
-                    bpFiles[conv.path] = conv.content;
-                }
-            } catch (e) {}
-        }
-
-        // 5. Convert & Package Entity & Block Loot Tables
-        const entityLootList = Array.isArray(options.entityLootTables) ? options.entityLootTables : [];
-        for (const lt of entityLootList) {
-            try {
-                const cleanId = (lt.name || 'loot').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-                const conv = this.convertLootTable(lt.json, namespace);
-                if (conv) {
-                    bpFiles[`loot_tables/entities/${cleanId}.json`] = JSON.stringify(conv, null, 2);
-                }
-            } catch (e) {}
-        }
-
-        const blockLootList = Array.isArray(options.blockLootTables) ? options.blockLootTables : [];
-        for (const bl of blockLootList) {
-            try {
-                const cleanId = (bl.name || 'loot').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-                const conv = this.convertLootTable(bl.json, namespace);
-                if (conv) {
-                    bpFiles[`loot_tables/blocks/${cleanId}.json`] = JSON.stringify(conv, null, 2);
-                }
-            } catch (e) {}
-        }
-
-        // Unified RP Manifest
-        const descParts = [];
-        if (entityList.length > 0) descParts.push(`${entityList.length} entities`);
-        if (itemList.length > 0) descParts.push(`${itemList.length} items`);
-        if (blockList.length > 0) descParts.push(`${blockList.length} blocks`);
-        if (recipeList.length > 0) descParts.push(`${recipeList.length} recipes`);
-        if (entityLootList.length > 0) descParts.push(`${entityLootList.length} loot tables`);
-        const descSummary = descParts.join(', ');
-
-        const rpManifest = {
-            format_version: 2,
-            header: {
-                name: `${packName} RP`,
-                description: BedrockGenerator.formatPackDescription(
-                    `Resource Pack for ${descSummary} converted to Bedrock`,
-                    options,
-                    'RP'
-                ),
-                uuid: rpUuid,
-                version: [1, 0, 0],
-                min_engine_version: [1, 20, 0]
-            },
-            modules: [
-                {
-                    type: 'resources',
-                    uuid: rpModuleUuid,
-                    version: [1, 0, 0]
-                }
-            ]
-        };
-        rpFiles['manifest.json'] = JSON.stringify(rpManifest, null, 2);
-        rpFiles['texts/en_US.lang'] = combinedRpLang;
-
-        // Unified BP Manifest
-        const bpManifest = {
-            format_version: 2,
-            header: {
-                name: `${packName} BP`,
-                description: BedrockGenerator.formatPackDescription(
-                    `Behavior Pack for ${descSummary} converted to Bedrock`,
-                    options,
-                    'BP'
-                ),
-                uuid: bpUuid,
-                version: [1, 0, 0],
-                min_engine_version: [1, 20, 0]
-            },
-            modules: [
-                {
-                    type: 'data',
-                    uuid: bpModuleUuid,
-                    version: [1, 0, 0]
-                }
-            ],
-            dependencies: [
-                {
-                    uuid: rpUuid,
-                    version: [1, 0, 0]
-                }
-            ]
-        };
-        bpFiles['manifest.json'] = JSON.stringify(bpManifest, null, 2);
-        bpFiles['texts/en_US.lang'] = combinedBpLang;
-
-        // 1. Build RP Zip
-        const rpZip = new JSZip();
-        for (const [path, content] of Object.entries(rpFiles)) {
-            if (content) rpZip.file(path, content);
-        }
-        rpZip.file('pack_icon.png', iconData);
-
-        // 2. Build BP Zip
-        const bpZip = new JSZip();
-        for (const [path, content] of Object.entries(bpFiles)) {
-            if (content) bpZip.file(path, content);
-        }
-        bpZip.file('pack_icon.png', iconData);
-
-        // 3. Build .mcaddon Zip (Contains RP and BP folders)
-        const mcaddonZip = new JSZip();
-        const rpFolder = mcaddonZip.folder(`${namespace}_RP`);
-        for (const [path, content] of Object.entries(rpFiles)) {
-            if (content) rpFolder.file(path, content);
-        }
-        rpFolder.file('pack_icon.png', iconData);
-
-        const bpFolder = mcaddonZip.folder(`${namespace}_BP`);
-        for (const [path, content] of Object.entries(bpFiles)) {
-            if (content) bpFolder.file(path, content);
-        }
-        bpFolder.file('pack_icon.png', iconData);
-
-        const mcaddonBlob = await mcaddonZip.generateAsync({ type: 'blob' });
-        const rpBlob = await rpZip.generateAsync({ type: 'blob' });
-        const bpBlob = await bpZip.generateAsync({ type: 'blob' });
-
-        return {
-            mcaddonBlob,
-            rpBlob,
-            bpBlob,
-            entityCount: entityList.length,
-            itemCount: itemList.length,
-            blockCount: blockList.length,
-            totalCount: entityList.length + itemList.length + blockList.length,
-            namespace,
-            filenames: {
-                mcaddon: `${namespace}_multi_addon.mcaddon`,
-                rp: `${namespace}_RP.mcpack`,
-                bp: `${namespace}_BP.mcpack`
-            }
-        };
+    static clampBox(box) {
+        if (!box || !Array.isArray(box.origin) || !Array.isArray(box.size)) return null;
+        const o = box.origin.map(Number), s = box.size.map(Number);
+        if (o.concat(s).some(v => !isFinite(v))) return null;
+        const lo = [-8, 0, -8], hi = [8, 16, 8];
+        const origin = o.map((v, i) => Math.min(hi[i], Math.max(lo[i], v)));
+        const size = s.map((v, i) => Math.max(0, Math.min(hi[i] - origin[i], v)));
+        if (size.some(v => v <= 0)) return null;
+        return { origin, size };
     }
 
-    /**
-     * Builds Bedrock Behavior Pack files for a converted Block.
-     * Conforms to Bedrock 1.20+ block format.
-     */
-    static buildBlockBehaviorPack(block, options = {}) {
-        const namespace = (options.namespace || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const cleanId = (block.id || 'block').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const identifier = `${namespace}:${cleanId}`;
-        const displayName = block.displayName || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+    static buildBlockBehaviorPack(block, options = {}, ctx = {}) {
+        const ns = this.cleanNs(options.namespace);
+        const cleanId = this.cleanId(block.id);
+        const identifier = `${ns}:${cleanId}`;
+        const displayName = block.displayName || this.titleCaseId(cleanId);
+        const files = {};
 
-        const geoId = (block.is3D && block.geometry)
-            ? (block.geometry.identifier || `geometry.${cleanId}`)
-            : 'minecraft:geometry.full_block';
-
-        // Build material instances
-        const textureName = block.textureName || cleanId;
-        const renderMethod = block.isTransparent ? 'alpha_test' : 'opaque';
-        const materialInstances = {
-            '*': {
-                texture: textureName,
-                render_method: renderMethod
+        const is3D = !!(block.is3D && block.geometry && Array.isArray(block.geometry.bones) && block.geometry.bones.some(b => (b.cubes || []).length));
+        const geoId = is3D ? `geometry.${ns}.block.${cleanId}` : 'minecraft:geometry.full_block';
+        const renderMethod = (block.renderMethod) || (block.isTransparent || is3D ? 'alpha_test' : 'opaque');
+        const faceKeys = ctx.faceKeys || null;
+        const materialInstances = {};
+        if (faceKeys) {
+            materialInstances['*'] = { texture: faceKeys.north || faceKeys.up, render_method: renderMethod };
+            for (const f of ['up', 'down', 'north', 'south', 'east', 'west']) {
+                if (faceKeys[f] && faceKeys[f] !== materialInstances['*'].texture) materialInstances[f] = { texture: faceKeys[f], render_method: renderMethod };
             }
-        };
-
-        // Determine collision and selection boxes
-        let collisionBox = { origin: [-8, 0, -8], size: [16, 16, 16] };
-        let selectionBox = { origin: [-8, 0, -8], size: [16, 16, 16] };
-
-        if (block.collisionBox) {
-            collisionBox = block.collisionBox;
-            selectionBox = block.collisionBox;
-        } else if (block.is3D && block.geometry && block.geometry.collision_box) {
-            collisionBox = block.geometry.collision_box;
-            selectionBox = block.geometry.collision_box;
-        }
-
-        const components = {
-            'minecraft:destructible_by_mining': {
-                seconds_to_destroy: block.hardness != null ? block.hardness : 1.5
-            },
-            'minecraft:destructible_by_explosion': {
-                explosion_resistance: block.resistance != null ? block.resistance : 6.0
-            },
-            'minecraft:friction': block.friction != null ? block.friction : 0.6,
-            'minecraft:light_dampening': block.isTransparent ? 0 : 15,
-            'minecraft:loot': `loot_tables/blocks/${cleanId}.json`,
-            'minecraft:geometry': {
-                identifier: geoId
-            },
-            'minecraft:material_instances': materialInstances,
-            'minecraft:selection_box': selectionBox
-        };
-
-        if (block.noCollision) {
-            components['minecraft:collision_box'] = false;
         } else {
-            components['minecraft:collision_box'] = collisionBox;
+            materialInstances['*'] = { texture: ctx.textureKey || `${ns}_${cleanId}`, render_method: renderMethod };
         }
 
-        if (block.lightEmission && block.lightEmission > 0) {
-            components['minecraft:light_emission'] = Math.min(15, Math.max(1, block.lightEmission));
-        }
+        const hardness = Number(block.hardness);
+        const components = {
+            'minecraft:destructible_by_mining': { seconds_to_destroy: isFinite(hardness) && hardness >= 0 ? hardness : 1.5 },
+            'minecraft:destructible_by_explosion': { explosion_resistance: Math.max(0, Number(block.resistance) || 6) },
+            'minecraft:geometry': geoId,
+            'minecraft:material_instances': materialInstances,
+            'minecraft:light_dampening': (block.isTransparent || is3D) ? 0 : 15,
+            'minecraft:loot': `loot_tables/blocks/${ns}/${cleanId}.json`,
+            'minecraft:map_color': block.mapColor || '#8a8a8a'
+        };
+        const light = Math.round(Number(block.lightEmission) || 0);
+        if (light > 0) components['minecraft:light_emission'] = Math.min(15, light);
 
-        const bpBlock = {
-            format_version: '1.20.0',
+        const box = this.clampBox(block.collisionBox || (is3D && block.geometry && block.geometry.collision_box));
+        if (block.noCollision) components['minecraft:collision_box'] = false;
+        else if (box) components['minecraft:collision_box'] = box;
+        if (box) components['minecraft:selection_box'] = box;
+
+        files[`blocks/${cleanId}.json`] = JSON.stringify({
+            format_version: '1.21.0',
             'minecraft:block': {
-                description: {
-                    identifier,
-                    menu_category: {
-                        category: 'construction',
-                        group: 'itemGroup.name.construction'
-                    }
-                },
+                description: { identifier, menu_category: { category: 'construction' } },
                 components
             }
-        };
+        }, null, 2);
 
-        const bpFiles = {};
-        bpFiles[`blocks/${cleanId}.json`] = JSON.stringify(bpBlock, null, 2);
-
-        // Block loot table
-        if (block.lootTable) {
-            let ltStr = JSON.stringify(block.lootTable, null, 2);
-            if (block.modid && block.modid !== namespace) {
-                ltStr = ltStr.replaceAll(`"${block.modid}:`, `"${namespace}:`);
-            }
-            bpFiles[`loot_tables/blocks/${cleanId}.json`] = ltStr;
-        } else {
-            // Default: drop self
-            bpFiles[`loot_tables/blocks/${cleanId}.json`] = JSON.stringify({
-                pools: [{
-                    rolls: 1,
-                    entries: [{ type: 'item', name: identifier }]
-                }]
-            }, null, 2);
-        }
-
-        // Localization
-        bpFiles['texts/en_US.lang'] = `tile.${identifier}.name=${displayName}\n`;
-
-        return bpFiles;
+        // Loot: converted Java table, or drop itself
+        let loot = block.lootTable ? this.convertLootTable(block.lootTable, ns) : null;
+        if (!loot || !loot.pools || !loot.pools.length) loot = { pools: [{ rolls: 1, entries: [{ type: 'item', name: identifier, weight: 1 }] }] };
+        files[`loot_tables/blocks/${ns}/${cleanId}.json`] = JSON.stringify(loot, null, 2);
+        files['texts/en_US.lang'] = `tile.${identifier}.name=${displayName}\n`;
+        return files;
     }
 
-    /**
-     * Builds Bedrock Resource Pack files for a converted Block.
-     * Emits blocks.json sound, terrain_texture.json atlas entry, block texture PNG,
-     * optional 3D geometry, and localization.
-     */
     static buildBlockResourcePack(block, options = {}) {
-        const namespace = (options.namespace || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const cleanId = (block.id || 'block').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const identifier = `${namespace}:${cleanId}`;
-        const displayName = block.displayName || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-        const textureName = block.textureName || cleanId;
+        const ns = this.cleanNs(options.namespace);
+        const cleanId = this.cleanId(block.id);
+        const files = {};
+        const atlas = {};
+        let faceKeys = null;
 
-        const rpFiles = {};
-
-        // blocks.json sound entry
-        rpFiles['blocks.json'] = JSON.stringify({
-            [identifier]: {
-                sound: block.soundType || 'stone'
+        if (block.faceTextures) {
+            faceKeys = {};
+            const byPath = {};
+            for (const [face, tex] of Object.entries(block.faceTextures)) {
+                if (!tex || !tex.data) continue;
+                const base = this.cleanId(String(tex.name || face).replace(/\.png$/i, ''));
+                const key = `${ns}_${base}`;
+                if (!byPath[key]) {
+                    byPath[key] = true;
+                    files[`textures/blocks/${ns}/${base}.png`] = this.toBytes(tex.data);
+                    atlas[key] = { textures: `textures/blocks/${ns}/${base}` };
+                }
+                faceKeys[face] = key;
             }
-        }, null, 2);
+            if (!Object.keys(faceKeys).length) faceKeys = null;
+        }
+        const textureKey = `${ns}_${cleanId}`;
+        if (!faceKeys) {
+            files[`textures/blocks/${ns}/${cleanId}.png`] = this.toBytes(block.textureData) || this.placeholderPng(16, '#9aa0a6');
+            atlas[textureKey] = { textures: `textures/blocks/${ns}/${cleanId}` };
+        }
 
-        // terrain_texture.json atlas entry (register both textureName and cleanId)
-        const atlasData = {
-            [textureName]: {
-                textures: `textures/blocks/${cleanId}`
-            }
+        const is3D = !!(block.is3D && block.geometry && Array.isArray(block.geometry.bones) && block.geometry.bones.some(b => (b.cubes || []).length));
+        if (is3D) {
+            files[`models/blocks/${cleanId}.geo.json`] = this.geometryFile(block.geometry, `geometry.${ns}.block.${cleanId}`);
+        }
+        files['texts/en_US.lang'] = `tile.${ns}:${cleanId}.name=${block.displayName || this.titleCaseId(cleanId)}\n`;
+        return { files, atlas, faceKeys, textureKey, sound: block.soundType || 'stone' };
+    }
+
+    // ======================================================================
+    // Recipes, loot tables, spawn rules
+    // ======================================================================
+
+    static get TAG_TO_BEDROCK() {
+        return {
+            'forge:rods/wooden': 'minecraft:stick', 'c:rods/wooden': 'minecraft:stick', 'c:wooden_rods': 'minecraft:stick',
+            'forge:ingots/iron': 'minecraft:iron_ingot', 'c:ingots/iron': 'minecraft:iron_ingot', 'c:iron_ingots': 'minecraft:iron_ingot',
+            'forge:ingots/gold': 'minecraft:gold_ingot', 'c:ingots/gold': 'minecraft:gold_ingot', 'c:gold_ingots': 'minecraft:gold_ingot',
+            'forge:ingots/copper': 'minecraft:copper_ingot', 'c:ingots/copper': 'minecraft:copper_ingot', 'c:copper_ingots': 'minecraft:copper_ingot',
+            'forge:ingots/netherite': 'minecraft:netherite_ingot', 'c:ingots/netherite': 'minecraft:netherite_ingot',
+            'forge:gems/diamond': 'minecraft:diamond', 'c:gems/diamond': 'minecraft:diamond', 'c:diamonds': 'minecraft:diamond',
+            'forge:gems/emerald': 'minecraft:emerald', 'c:gems/emerald': 'minecraft:emerald', 'c:emeralds': 'minecraft:emerald',
+            'forge:gems/amethyst': 'minecraft:amethyst_shard', 'c:gems/amethyst': 'minecraft:amethyst_shard',
+            'forge:gems/quartz': 'minecraft:quartz', 'c:gems/quartz': 'minecraft:quartz',
+            'forge:gems/lapis': 'minecraft:lapis_lazuli', 'c:gems/lapis': 'minecraft:lapis_lazuli',
+            'forge:dusts/redstone': 'minecraft:redstone', 'c:dusts/redstone': 'minecraft:redstone', 'c:redstone_dusts': 'minecraft:redstone',
+            'forge:dusts/glowstone': 'minecraft:glowstone_dust', 'c:dusts/glowstone': 'minecraft:glowstone_dust',
+            'forge:leather': 'minecraft:leather', 'c:leathers': 'minecraft:leather', 'c:leather': 'minecraft:leather',
+            'forge:bones': 'minecraft:bone', 'c:bones': 'minecraft:bone', 'forge:feathers': 'minecraft:feather', 'c:feathers': 'minecraft:feather',
+            'forge:string': 'minecraft:string', 'c:strings': 'minecraft:string', 'c:string': 'minecraft:string',
+            'forge:cobblestone': 'minecraft:cobblestone', 'c:cobblestones': 'minecraft:cobblestone', 'forge:stone': 'minecraft:stone', 'c:stones': 'minecraft:stone',
+            'forge:glass': 'minecraft:glass', 'c:glass_blocks': 'minecraft:glass', 'forge:obsidian': 'minecraft:obsidian', 'c:obsidians': 'minecraft:obsidian',
+            'forge:nuggets/iron': 'minecraft:iron_nugget', 'c:nuggets/iron': 'minecraft:iron_nugget', 'forge:nuggets/gold': 'minecraft:gold_nugget', 'c:nuggets/gold': 'minecraft:gold_nugget',
+            'forge:chests/wooden': 'minecraft:chest', 'c:chests/wooden': 'minecraft:chest', 'forge:ender_pearls': 'minecraft:ender_pearl', 'c:ender_pearls': 'minecraft:ender_pearl',
+            'forge:slimeballs': 'minecraft:slime_ball', 'c:slime_balls': 'minecraft:slime_ball', 'forge:gunpowder': 'minecraft:gunpowder', 'c:gunpowders': 'minecraft:gunpowder',
+            'forge:eggs': 'minecraft:egg', 'c:eggs': 'minecraft:egg', 'forge:sand': 'minecraft:sand', 'c:sands': 'minecraft:sand', 'minecraft:sand': 'minecraft:sand',
+            'forge:gravel': 'minecraft:gravel', 'c:gravels': 'minecraft:gravel', 'forge:crops/wheat': 'minecraft:wheat', 'c:crops/wheat': 'minecraft:wheat',
+            'forge:seeds': 'minecraft:wheat_seeds', 'c:seeds': 'minecraft:wheat_seeds', 'forge:rods/blaze': 'minecraft:blaze_rod', 'c:rods/blaze': 'minecraft:blaze_rod',
+            'forge:dyes/black': 'minecraft:black_dye', 'forge:dyes/white': 'minecraft:white_dye', 'forge:dyes/red': 'minecraft:red_dye',
+            'forge:heads': 'minecraft:skull', 'minecraft:coals': 'minecraft:coal', 'minecraft:arrows': 'minecraft:arrow', 'minecraft:fishes': 'minecraft:cod',
+            'minecraft:boats': 'minecraft:oak_boat', 'minecraft:saplings': 'minecraft:oak_sapling', 'minecraft:flowers': 'minecraft:dandelion',
+            'minecraft:small_flowers': 'minecraft:dandelion', 'minecraft:leaves': 'minecraft:oak_leaves', 'minecraft:sand': 'minecraft:sand',
+            'minecraft:wooden_slabs': 'minecraft:oak_slab', 'minecraft:wooden_stairs': 'minecraft:oak_stairs', 'minecraft:carpets': 'minecraft:white_carpet',
+            'minecraft:beds': 'minecraft:bed', 'minecraft:candles': 'minecraft:candle', 'minecraft:anvil': 'minecraft:anvil'
         };
-        if (textureName !== cleanId) {
-            atlasData[cleanId] = {
-                textures: `textures/blocks/${cleanId}`
-            };
-        }
+    }
 
-        rpFiles['textures/terrain_texture.json'] = JSON.stringify({
-            resource_pack_name: `${namespace}_addon`,
-            texture_name: 'atlas.terrain',
-            padding: 8,
-            num_mip_levels: 4,
-            texture_data: atlasData
-        }, null, 2);
+    /** Bedrock item tags that recipes may reference directly with { "tag": ... }. */
+    static get RECIPE_TAGS() {
+        return { 'minecraft:planks': 'minecraft:planks', 'minecraft:logs': 'minecraft:logs', 'minecraft:logs_that_burn': 'minecraft:logs_that_burn', 'minecraft:wool': 'minecraft:wool', 'forge:wool': 'minecraft:wool', 'c:wools': 'minecraft:wool', 'minecraft:stone_crafting_materials': 'minecraft:stone_crafting_materials', 'minecraft:stone_tool_materials': 'minecraft:stone_tool_materials', 'minecraft:soul_fire_base_blocks': 'minecraft:soul_fire_base_blocks', 'minecraft:wooden_slabs': 'minecraft:wooden_slabs', 'forge:rods/wooden_planks': 'minecraft:planks' };
+    }
 
-        // Texture PNG (Uint8Array or Data URI)
-        if (block.textureData) {
-            rpFiles[`textures/blocks/${cleanId}.png`] = block.textureData;
-        } else if (block.textureUrl && block.textureUrl.startsWith('data:image/png;base64,')) {
-            try {
-                const b64 = block.textureUrl.replace(/^data:image\/png;base64,/, '');
-                const binStr = atob(b64);
-                const bytes = new Uint8Array(binStr.length);
-                for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
-                rpFiles[`textures/blocks/${cleanId}.png`] = bytes;
-            } catch (e) {}
-        }
-
-        // 3D geometry (for custom block models)
-        if (block.is3D && block.geometry) {
-            const geoId = block.geometry.identifier || `geometry.${cleanId}`;
-            const copiedGeo = JSON.parse(JSON.stringify(block.geometry));
-            copiedGeo.identifier = geoId;
-
-            const geoFile = {
-                format_version: '1.12.0',
-                'minecraft:geometry': [copiedGeo]
-            };
-            const geoJson = JSON.stringify(geoFile, null, 2);
-            rpFiles[`models/blocks/${cleanId}.geo.json`] = geoJson;
-            rpFiles[`models/entity/${cleanId}.geo.json`] = geoJson;
-        }
-
-        // Localization
-        rpFiles['texts/en_US.lang'] = `tile.${identifier}.name=${displayName}\n`;
-
-        return rpFiles;
+    /** Java item ids that changed name in Bedrock. */
+    static get JAVA_TO_BEDROCK_ITEMS() {
+        return {
+            'minecraft:turtle_scute': 'minecraft:turtle_scute', 'minecraft:scute': 'minecraft:turtle_scute',
+            'minecraft:snow_block': 'minecraft:snow', 'minecraft:melon_slice': 'minecraft:melon_slice',
+            'minecraft:zombified_piglin_spawn_egg': 'minecraft:zombie_pigman_spawn_egg', 'minecraft:mooshroom_spawn_egg': 'minecraft:mooshroom_spawn_egg',
+            'minecraft:cod': 'minecraft:cod', 'minecraft:enchanted_golden_apple': 'minecraft:enchanted_golden_apple',
+            'minecraft:magma_block': 'minecraft:magma', 'minecraft:nether_bricks': 'minecraft:nether_brick', 'minecraft:nether_brick': 'minecraft:netherbrick',
+            'minecraft:red_nether_bricks': 'minecraft:red_nether_brick', 'minecraft:end_stone_bricks': 'minecraft:end_bricks',
+            'minecraft:slime_block': 'minecraft:slime', 'minecraft:dead_bush': 'minecraft:deadbush', 'minecraft:lily_pad': 'minecraft:waterlily',
+            'minecraft:cobweb': 'minecraft:web', 'minecraft:sugar_cane': 'minecraft:sugar_cane', 'minecraft:terracotta': 'minecraft:hardened_clay',
+            'minecraft:rose_bush': 'minecraft:rose_bush', 'minecraft:jack_o_lantern': 'minecraft:lit_pumpkin', 'minecraft:spawner': 'minecraft:mob_spawner',
+            'minecraft:note_block': 'minecraft:noteblock', 'minecraft:powered_rail': 'minecraft:golden_rail', 'minecraft:shulker_shell': 'minecraft:shulker_shell',
+            'minecraft:popped_chorus_fruit': 'minecraft:popped_chorus_fruit', 'minecraft:nether_quartz_ore': 'minecraft:quartz_ore',
+            'minecraft:map': 'minecraft:empty_map', 'minecraft:filled_map': 'minecraft:filled_map', 'minecraft:firework_rocket': 'minecraft:firework_rocket',
+            'minecraft:dirt_path': 'minecraft:grass_path', 'minecraft:grass_block': 'minecraft:grass_block', 'minecraft:short_grass': 'minecraft:short_grass'
+        };
     }
 
     /**
-     * Converts a Java shaped, shapeless, or furnace recipe into a Bedrock 1.20+ recipe definition.
+     * Converts a Java recipe. ctx.known(id) tells whether a custom item/block exists in the pack;
+     * recipes using unknown ingredients are skipped (Bedrock rejects the whole file otherwise).
      */
-    static convertRecipe(recipe, namespace = 'custom') {
+    static convertRecipe(recipe, namespace = 'custom', ctx = {}) {
         if (!recipe || !recipe.json) return null;
         const j = recipe.json;
-        const rawType = (j.type || '').replace(/^minecraft:/, '');
-        const cleanId = (recipe.name || 'recipe').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const identifier = `${namespace}:${cleanId}`;
+        const ns = this.cleanNs(namespace);
+        const rawType = String(j.type || '').replace(/^minecraft:/, '');
+        const cleanId = this.cleanId(recipe.name || 'recipe');
+        const identifier = `${ns}:${cleanId}`;
+        const known = ctx.known || (() => true);
+        let failed = null;
 
-        // Helper to translate Java items / tags to Bedrock items
-        const translateIngredient = (ing) => {
-            if (!ing) return 'minecraft:air';
-            let itemStr = null;
-            if (typeof ing === 'string') {
-                itemStr = ing;
-            } else if (ing.item) {
-                itemStr = ing.item;
-            } else if (ing.tag) {
-                const tag = ing.tag.toLowerCase();
-                const tagMap = {
-                    'forge:rods/wooden': 'minecraft:stick',
-                    'forge:rods/wood': 'minecraft:stick',
-                    'c:wooden_rods': 'minecraft:stick',
-                    'forge:ingots/iron': 'minecraft:iron_ingot',
-                    'c:iron_ingots': 'minecraft:iron_ingot',
-                    'forge:ingots/gold': 'minecraft:gold_ingot',
-                    'c:gold_ingots': 'minecraft:gold_ingot',
-                    'forge:ingots/copper': 'minecraft:copper_ingot',
-                    'c:copper_ingots': 'minecraft:copper_ingot',
-                    'forge:ingots/netherite': 'minecraft:netherite_ingot',
-                    'c:netherite_ingots': 'minecraft:netherite_ingot',
-                    'forge:gems/diamond': 'minecraft:diamond',
-                    'c:diamonds': 'minecraft:diamond',
-                    'forge:gems/emerald': 'minecraft:emerald',
-                    'c:emeralds': 'minecraft:emerald',
-                    'forge:gems/amethyst': `${namespace}:amythest_gem`,
-                    'c:amethysts': `${namespace}:amythest_gem`,
-                    'forge:storage_blocks/amethyst': `${namespace}:amythest_block`,
-                    'forge:leather': 'minecraft:leather',
-                    'c:leather': 'minecraft:leather',
-                    'forge:bones': 'minecraft:bone',
-                    'c:bones': 'minecraft:bone',
-                    'forge:feathers': 'minecraft:feather',
-                    'c:feathers': 'minecraft:feather',
-                    'forge:string': 'minecraft:string',
-                    'c:string': 'minecraft:string',
-                    'forge:cobblestone': 'minecraft:cobblestone',
-                    'c:cobblestone': 'minecraft:cobblestone',
-                    'forge:stone': 'minecraft:stone',
-                    'c:stone': 'minecraft:stone',
-                    'forge:glass': 'minecraft:glass',
-                    'c:glass': 'minecraft:glass',
-                    'forge:obsidian': 'minecraft:obsidian',
-                    'c:obsidian': 'minecraft:obsidian',
-                    'minecraft:planks': 'minecraft:planks',
-                    'minecraft:logs': 'minecraft:log',
-                    'minecraft:wool': 'minecraft:wool',
-                    'forge:wool': 'minecraft:wool',
-                    'forge:nuggets/iron': 'minecraft:iron_nugget',
-                    'c:iron_nuggets': 'minecraft:iron_nugget',
-                    'forge:nuggets/gold': 'minecraft:gold_nugget',
-                    'c:gold_nuggets': 'minecraft:gold_nugget',
-                    'forge:chests/wooden': 'minecraft:chest',
-                    'forge:ender_pearls': 'minecraft:ender_pearl',
-                    'forge:slimeballs': 'minecraft:slime_ball'
-                };
-                if (tagMap[tag]) return tagMap[tag];
-                const tagLeaf = tag.split('/').pop().split(':').pop();
-                return `${namespace}:${tagLeaf}`;
-            } else if (Array.isArray(ing) && ing.length > 0) {
-                return translateIngredient(ing[0]);
-            }
-            if (!itemStr) return 'minecraft:air';
-            if (itemStr.startsWith('minecraft:')) return itemStr;
-            const leaf = itemStr.split(':').pop().toLowerCase();
-            return `${namespace}:${leaf}`;
+        const mapId = (raw) => {
+            const id = String(raw || '').toLowerCase();
+            if (!id) return null;
+            if (id.startsWith('minecraft:')) return this.JAVA_TO_BEDROCK_ITEMS[id] || id;
+            const mapped = `${ns}:${this.cleanId(id.split(':').pop())}`;
+            return known(mapped) ? mapped : null;
         };
-
-        const translateResult = (res) => {
-            let resItem = 'minecraft:air';
-            let count = 1;
-            if (typeof res === 'string') {
-                resItem = res;
-            } else if (res && res.item) {
-                resItem = res.item;
-                if (typeof res.count === 'number') count = res.count;
-            } else if (res && res.id) {
-                resItem = res.id;
-                if (typeof res.count === 'number') count = res.count;
+        const ingredient = (ing) => {
+            if (!ing) return null;
+            if (Array.isArray(ing)) { for (const alt of ing) { const r = ingredient(alt); if (r) return r; } return null; }
+            if (typeof ing === 'string') { const id = mapId(ing); return id ? { item: id } : null; }
+            if (ing.item) { const id = mapId(ing.item); return id ? { item: id } : null; }
+            if (ing.tag) {
+                const tag = String(ing.tag).toLowerCase();
+                if (this.RECIPE_TAGS[tag]) return { tag: this.RECIPE_TAGS[tag] };
+                if (this.TAG_TO_BEDROCK[tag]) return { item: this.TAG_TO_BEDROCK[tag] };
+                return null;
             }
-            if (!resItem.startsWith('minecraft:')) {
-                const leaf = resItem.split(':').pop().toLowerCase();
-                resItem = `${namespace}:${leaf}`;
-            }
-            return { item: resItem, count };
+            return null;
         };
+        const need = (ing, what) => { const r = ingredient(ing); if (!r && !failed) failed = what; return r; };
+        const result = (res) => {
+            const id = typeof res === 'string' ? res : (res && (res.item || res.id));
+            const mapped = mapId(id);
+            if (!mapped) { if (!failed) failed = `result ${id}`; return null; }
+            const count = res && typeof res.count === 'number' ? res.count : 1;
+            return count > 1 ? { item: mapped, count } : { item: mapped };
+        };
+        const wrap = (type, body) => ({ path: `recipes/${cleanId}.json`, content: JSON.stringify({ format_version: '1.20.10', [type]: Object.assign({ description: { identifier } }, body) }, null, 2) });
 
-        // 1. Shaped Crafting Recipe
         if (rawType === 'crafting_shaped') {
             if (!Array.isArray(j.pattern) || !j.key || !j.result) return null;
-            const bedrockKey = {};
-            for (const [k, v] of Object.entries(j.key)) {
-                bedrockKey[k] = { item: translateIngredient(v) };
-            }
-            const res = translateResult(j.result);
-            return {
-                path: `recipes/${cleanId}.json`,
-                content: JSON.stringify({
-                    format_version: '1.20.80',
-                    'minecraft:recipe_shaped': {
-                        description: { identifier },
-                        tags: ['crafting_table'],
-                        pattern: j.pattern,
-                        key: bedrockKey,
-                        result: res
-                    }
-                }, null, 2)
-            };
+            const key = {};
+            for (const [k, v] of Object.entries(j.key)) key[k] = need(v, `ingredient ${JSON.stringify(v)}`);
+            const res = result(j.result);
+            if (failed) return { skipped: failed };
+            return wrap('minecraft:recipe_shaped', { tags: ['crafting_table'], pattern: j.pattern, key, result: res });
         }
-
-        // 2. Shapeless Crafting Recipe
         if (rawType === 'crafting_shapeless') {
             if (!Array.isArray(j.ingredients) || !j.result) return null;
-            const ingredients = j.ingredients.map(ing => ({ item: translateIngredient(ing) }));
-            const res = translateResult(j.result);
-            return {
-                path: `recipes/${cleanId}.json`,
-                content: JSON.stringify({
-                    format_version: '1.20.80',
-                    'minecraft:recipe_shapeless': {
-                        description: { identifier },
-                        tags: ['crafting_table'],
-                        ingredients,
-                        result: res
-                    }
-                }, null, 2)
-            };
+            const ingredients = j.ingredients.map(i => need(i, `ingredient ${JSON.stringify(i)}`));
+            const res = result(j.result);
+            if (failed) return { skipped: failed };
+            return wrap('minecraft:recipe_shapeless', { tags: ['crafting_table'], ingredients, result: res });
         }
-
-        // 3. Furnace / Smelting / Blasting / Smoking Recipe
-        if (rawType === 'smelting' || rawType === 'blasting' || rawType === 'smoking' || rawType === 'campfire_cooking') {
-            if (!j.ingredient || !j.result) return null;
-            const inputItem = translateIngredient(j.ingredient);
-            const res = translateResult(j.result);
-            const tags = rawType === 'blasting' ? ['blast_furnace', 'furnace'] :
-                         rawType === 'smoking' ? ['smoker'] :
-                         rawType === 'campfire_cooking' ? ['campfire'] : ['furnace'];
-            return {
-                path: `recipes/${cleanId}.json`,
-                content: JSON.stringify({
-                    format_version: '1.20.80',
-                    'minecraft:recipe_furnace': {
-                        description: { identifier },
-                        tags,
-                        input: inputItem,
-                        output: res.item
-                    }
-                }, null, 2)
-            };
+        if (['smelting', 'blasting', 'smoking', 'campfire_cooking'].includes(rawType)) {
+            const input = need(j.ingredient, `ingredient ${JSON.stringify(j.ingredient)}`);
+            const res = result(j.result);
+            if (failed) return { skipped: failed };
+            if (input.tag) return { skipped: 'furnace recipes cannot use tags' };
+            const tags = rawType === 'blasting' ? ['blast_furnace'] : rawType === 'smoking' ? ['smoker', 'campfire', 'soul_campfire'] : rawType === 'campfire_cooking' ? ['campfire', 'soul_campfire'] : ['furnace'];
+            return wrap('minecraft:recipe_furnace', { tags, input: input.item, output: res.item });
         }
-
-        // 4. Stonecutting Recipe
         if (rawType === 'stonecutting') {
-            if (!j.ingredient || !j.result) return null;
-            const inputItem = translateIngredient(j.ingredient);
-            const res = translateResult(j.result);
-            return {
-                path: `recipes/${cleanId}.json`,
-                content: JSON.stringify({
-                    format_version: '1.20.80',
-                    'minecraft:recipe_shapeless': {
-                        description: { identifier },
-                        tags: ['stonecutter'],
-                        ingredients: [{ item: inputItem }],
-                        result: res
-                    }
-                }, null, 2)
-            };
+            const input = need(j.ingredient, 'ingredient');
+            const res = result(j.result || (j.result === undefined && j.item));
+            if (failed) return { skipped: failed };
+            if (typeof j.count === 'number' && j.count > 1) res.count = j.count;
+            return wrap('minecraft:recipe_shapeless', { tags: ['stonecutter'], ingredients: [input], result: res });
         }
-
-        // 5. Smithing Recipe
-        if (rawType === 'smithing') {
-            const base = translateIngredient(j.base);
-            const addition = translateIngredient(j.addition);
-            const res = translateResult(j.result);
-            return {
-                path: `recipes/${cleanId}.json`,
-                content: JSON.stringify({
-                    format_version: '1.20.80',
-                    'minecraft:recipe_shapeless': {
-                        description: { identifier },
-                        tags: ['smithing_table', 'crafting_table'],
-                        ingredients: [{ item: base }, { item: addition }],
-                        result: res
-                    }
-                }, null, 2)
-            };
+        if (rawType === 'smithing' || rawType === 'smithing_transform') {
+            const base = need(j.base, 'base');
+            const addition = need(j.addition, 'addition');
+            const template = j.template ? need(j.template, 'template') : { item: 'minecraft:netherite_upgrade_smithing_template' };
+            const res = result(j.result);
+            if (failed) return { skipped: failed };
+            return wrap('minecraft:recipe_smithing_transform', { tags: ['smithing_table'], template: template.item || 'minecraft:netherite_upgrade_smithing_template', base: base.item, addition: addition.item, result: res.item });
         }
-
-        return null;
+        return { skipped: `recipe type ${j.type || 'unknown'} has no Bedrock equivalent` };
     }
 
     /**
-     * Converts a Java entity or block loot table JSON into Bedrock 1.20+ format.
+     * Converts a Java entity or block loot table JSON into Bedrock format.
+     * Entries pointing at items that do not exist in the pack are dropped.
      */
-    static convertLootTable(lootJson, namespace = 'custom') {
-        if (!lootJson || typeof lootJson !== 'object') return null;
-        if (!Array.isArray(lootJson.pools)) {
-            if (lootJson.type === 'minecraft:entity' || lootJson.type === 'entity' || lootJson.type === 'minecraft:block' || lootJson.type === 'block') {
-                return { pools: [] };
-            }
-            return null;
-        }
-
-        const translateItemName = (rawName) => {
-            if (!rawName) return 'minecraft:air';
-            if (rawName.startsWith('minecraft:')) return rawName;
-            const leaf = rawName.split(':').pop().toLowerCase();
-            return `${namespace}:${leaf}`;
+    static convertLootTable(lootJson, namespace = 'custom', known = null) {
+        if (!lootJson || typeof lootJson !== 'object' || !Array.isArray(lootJson.pools)) return null;
+        const ns = this.cleanNs(namespace);
+        const isKnown = known || (this._knownIds ? (id => this._knownIds(id)) : (() => true));
+        const mapName = raw => {
+            const id = String(raw || '').toLowerCase();
+            if (!id) return null;
+            if (id.startsWith('minecraft:')) return this.JAVA_TO_BEDROCK_ITEMS[id] || id;
+            const mapped = `${ns}:${this.cleanId(id.split(':').pop())}`;
+            return isKnown(mapped) ? mapped : null;
         };
-
-        const bedrockPools = [];
-
+        const range = v => {
+            if (typeof v === 'number') return v;
+            if (v && typeof v === 'object') {
+                if (typeof v.min === 'number' || typeof v.max === 'number') return { min: v.min != null ? v.min : 1, max: v.max != null ? v.max : (v.min != null ? v.min : 1) };
+                if (typeof v.value === 'number') return v.value;
+            }
+            return 1;
+        };
+        const pools = [];
         for (const pool of lootJson.pools) {
-            let rolls = 1;
-            if (typeof pool.rolls === 'number') {
-                rolls = pool.rolls;
-            } else if (pool.rolls && typeof pool.rolls === 'object') {
-                rolls = {
-                    min: pool.rolls.min != null ? pool.rolls.min : 1,
-                    max: pool.rolls.max != null ? pool.rolls.max : 1
-                };
-            }
-
             const entries = [];
-            if (Array.isArray(pool.entries)) {
-                for (const entry of pool.entries) {
-                    const rawType = (entry.type || '').replace(/^minecraft:/, '');
-                    if (rawType === 'empty') {
-                        entries.push({
-                            type: 'empty',
-                            weight: typeof entry.weight === 'number' ? entry.weight : 1
-                        });
-                    } else if (rawType === 'item' || rawType === 'tag') {
-                        const itemName = translateItemName(entry.name || entry.item);
-                        const bEntry = {
-                            type: 'item',
-                            name: itemName,
-                            weight: typeof entry.weight === 'number' ? entry.weight : 1
-                        };
-
-                        if (Array.isArray(entry.functions)) {
-                            const functions = [];
-                            for (const fn of entry.functions) {
-                                const fnType = (fn.function || '').replace(/^minecraft:/, '');
-                                if (fnType === 'set_count') {
-                                    let countObj = 1;
-                                    if (typeof fn.count === 'number') countObj = fn.count;
-                                    else if (fn.count && typeof fn.count === 'object') {
-                                        countObj = {
-                                            min: fn.count.min != null ? fn.count.min : 1,
-                                            max: fn.count.max != null ? fn.count.max : 1
-                                        };
-                                    }
-                                    functions.push({
-                                        function: 'set_count',
-                                        count: countObj
-                                    });
-                                } else if (fnType === 'looting_enchant') {
-                                    let countObj = { min: 0, max: 1 };
-                                    if (typeof fn.count === 'number') countObj = { min: 0, max: fn.count };
-                                    else if (fn.count && typeof fn.count === 'object') {
-                                        countObj = {
-                                            min: fn.count.min != null ? fn.count.min : 0,
-                                            max: fn.count.max != null ? fn.count.max : 1
-                                        };
-                                    }
-                                    functions.push({
-                                        function: 'looting_enchant',
-                                        count: countObj
-                                    });
-                                }
-                            }
-                            if (functions.length > 0) bEntry.functions = functions;
-                        }
-                        entries.push(bEntry);
-                    }
+            for (const entry of pool.entries || []) {
+                const type = String(entry.type || '').replace(/^minecraft:/, '');
+                const weight = typeof entry.weight === 'number' ? entry.weight : 1;
+                if (type === 'empty') { entries.push({ type: 'empty', weight }); continue; }
+                if (type !== 'item') continue;
+                const name = mapName(entry.name || entry.item);
+                if (!name) continue;
+                const out = { type: 'item', name, weight };
+                const functions = [];
+                for (const fn of entry.functions || []) {
+                    const f = String(fn.function || '').replace(/^minecraft:/, '');
+                    if (f === 'set_count') functions.push({ function: 'set_count', count: range(fn.count) });
+                    else if (f === 'looting_enchant' || f === 'enchanted_count_increase') {
+                        const c = range(fn.count);
+                        functions.push({ function: 'looting_enchant', count: typeof c === 'number' ? { min: 0, max: c } : c });
+                    } else if (f === 'furnace_smelt') functions.push({ function: 'furnace_smelt', conditions: [{ condition: 'entity_properties', entity: 'this', properties: { on_fire: true } }] });
+                    else if (f === 'set_damage') functions.push({ function: 'set_damage', damage: range(fn.damage) });
                 }
+                if (functions.length) out.functions = functions;
+                entries.push(out);
             }
-
+            if (!entries.some(e => e.type === 'item')) continue;
             const conditions = [];
-            if (Array.isArray(pool.conditions)) {
-                for (const cond of pool.conditions) {
-                    const cType = (cond.condition || '').replace(/^minecraft:/, '');
-                    if (cType === 'killed_by_player') {
-                        conditions.push({ condition: 'killed_by_player' });
-                    } else if (cType === 'random_chance') {
-                        conditions.push({
-                            condition: 'random_chance',
-                            chance: cond.chance != null ? cond.chance : 0.5
-                        });
-                    } else if (cType === 'random_chance_with_looting') {
-                        conditions.push({
-                            condition: 'random_chance_with_looting',
-                            chance: cond.chance != null ? cond.chance : 0.5,
-                            looting_multiplier: cond.looting_multiplier != null ? cond.looting_multiplier : 0.1
-                        });
-                    }
+            for (const cond of pool.conditions || []) {
+                const c = String(cond.condition || '').replace(/^minecraft:/, '');
+                if (c === 'killed_by_player') conditions.push({ condition: 'killed_by_player' });
+                else if (c === 'random_chance') conditions.push({ condition: 'random_chance', chance: cond.chance != null ? cond.chance : 0.5 });
+                else if (c === 'random_chance_with_looting' || c === 'random_chance_with_enchanted_bonus') {
+                    conditions.push({ condition: 'random_chance_with_looting', chance: cond.chance != null ? (typeof cond.chance === 'number' ? cond.chance : 0.5) : 0.5, looting_multiplier: cond.looting_multiplier != null ? cond.looting_multiplier : 0.01 });
                 }
             }
-
-            const bPool = {
-                rolls,
-                entries
-            };
-            if (conditions.length > 0) bPool.conditions = conditions;
-            bedrockPools.push(bPool);
+            const p = { rolls: range(pool.rolls), entries };
+            if (conditions.length) p.conditions = conditions;
+            pools.push(p);
         }
-
-        return {
-            pools: bedrockPools
-        };
+        return { pools };
     }
 
     /**
      * Builds Bedrock Spawn Rule JSON (BP/spawn_rules/<entity_id>.json)
      */
     static buildSpawnRule(entity, options = {}) {
-        const namespace = options.namespace || entity.modid || 'custom';
-        const entityId = (entity.id || 'entity').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const identifier = `${namespace}:${entityId}`;
+        const ns = this.cleanNs(options.namespace || entity.modid);
+        const entityId = this.cleanId(entity.id);
+        const MP = typeof ModParser !== 'undefined' ? ModParser : _ModParser;
+        const rule = entity.spawnRule || (MP ? MP.determineEntitySpawnRule(entity, {}) : {});
+        const arch = entity.archetype || 'passive';
+        const placement = options.spawnPlacement || rule.placement || (arch === 'aquatic' ? 'underwater' : 'surface');
 
-        const rule = entity.spawnRule || (typeof ModParser !== 'undefined' ? ModParser.determineEntitySpawnRule(entity) : {
-            biomes: ['plains', 'forest'],
-            placement: 'surface',
-            populationControl: (entity.archetype === 'hostile' ? 'monster' : 'animal'),
-            weight: (entity.archetype === 'hostile' ? 40 : 30),
-            herdMin: 1,
-            herdMax: 3,
-            lightMin: (entity.archetype === 'hostile' ? 0 : 7),
-            lightMax: (entity.archetype === 'hostile' ? 7 : 15)
-        });
-
-        // Bedrock conditions array
         const condition = {};
+        if (placement === 'underwater') condition['minecraft:spawns_underwater'] = {};
+        else if (placement === 'underground') condition['minecraft:spawns_underground'] = {};
+        else condition['minecraft:spawns_on_surface'] = {};
 
-        // Placement
-        const placement = options.spawnPlacement || rule.placement || 'surface';
-        if (placement === 'underwater') {
-            condition['minecraft:spawns_underwater'] = {};
-        } else if (placement === 'underground') {
-            condition['minecraft:spawns_underground'] = {};
-        } else {
-            condition['minecraft:spawns_on_surface'] = {};
-        }
-
-        // Brightness Filter
+        const isMonster = (rule.populationControl || '') === 'monster' || arch === 'hostile';
         condition['minecraft:brightness_filter'] = {
-            min: rule.lightMin !== undefined ? rule.lightMin : (entity.archetype === 'hostile' ? 0 : 7),
-            max: rule.lightMax !== undefined ? rule.lightMax : (entity.archetype === 'hostile' ? 7 : 15),
-            adjust_for_weather: false
+            min: rule.lightMin !== undefined ? rule.lightMin : (isMonster ? 0 : 7),
+            max: rule.lightMax !== undefined ? rule.lightMax : (isMonster ? 7 : 15),
+            adjust_for_weather: isMonster
         };
+        if (placement === 'surface' && !isMonster) condition['minecraft:spawns_on_block_filter'] = ['minecraft:grass_block', 'minecraft:sand', 'minecraft:snow', 'minecraft:dirt', 'minecraft:podzol'];
+        condition['minecraft:weight'] = { default: Math.max(1, parseInt(options.spawnWeight !== undefined ? options.spawnWeight : (rule.weight || 20), 10) || 20) };
 
-        // Weight
-        condition['minecraft:weight'] = {
-            default: (options.spawnWeight !== undefined) ? parseInt(options.spawnWeight) : (rule.weight || 40)
-        };
-
-        // Herd
-        let herdMin = 1;
-        let herdMax = 3;
-        if (options.spawnHerd && typeof options.spawnHerd === 'string' && options.spawnHerd.includes('-')) {
-            const parts = options.spawnHerd.split('-').map(p => parseInt(p.trim()));
-            if (!isNaN(parts[0])) herdMin = parts[0];
-            if (!isNaN(parts[1])) herdMax = parts[1];
-        } else {
-            herdMin = (options.herdMin !== undefined) ? options.herdMin : (rule.herdMin || 1);
-            herdMax = (options.herdMax !== undefined) ? options.herdMax : (rule.herdMax || 3);
+        let herdMin = rule.herdMin || 1, herdMax = rule.herdMax || 3;
+        if (typeof options.spawnHerd === 'string' && options.spawnHerd.includes('-')) {
+            const [a, b] = options.spawnHerd.split('-').map(p => parseInt(p.trim(), 10));
+            if (!isNaN(a)) herdMin = a;
+            if (!isNaN(b)) herdMax = b;
         }
+        condition['minecraft:herd'] = { min_size: Math.max(1, herdMin), max_size: Math.max(herdMin, herdMax) };
+        condition['minecraft:density_limit'] = { surface: isMonster ? 8 : 6, underground: 4 };
 
-        condition['minecraft:herd'] = {
-            min_size: herdMin,
-            max_size: herdMax
-        };
+        const rawBiomes = (options.biomes && options.biomes.length) ? options.biomes : (rule.biomes || []);
+        let biomes = [...new Set(rawBiomes.map(b => this.mapBiomeTag(b)).filter(Boolean))];
+        if (!biomes.length) biomes = placement === 'underwater' ? ['ocean'] : ['plains', 'forest'];
+        condition['minecraft:biome_filter'] = biomes.length === 1
+            ? { test: 'has_biome_tag', operator: '==', value: biomes[0] }
+            : { any_of: biomes.map(b => ({ test: 'has_biome_tag', operator: '==', value: b })) };
 
-        // Biome Filter
-        const biomeList = (options.biomes && options.biomes.length > 0) ? options.biomes : (rule.biomes || ['plains', 'forest']);
-        if (biomeList.length > 0) {
-            condition['minecraft:biome_filter'] = {
-                any_of: biomeList.map(b => ({
-                    test: 'has_biome_tag',
-                    operator: '==',
-                    value: b
-                }))
-            };
-        }
-
+        const pop = ['animal', 'water_animal', 'monster', 'ambient'].includes(rule.populationControl) ? rule.populationControl
+            : (isMonster ? 'monster' : placement === 'underwater' ? 'water_animal' : 'animal');
         return {
             format_version: '1.8.0',
             'minecraft:spawn_rules': {
-                description: {
-                    identifier: identifier,
-                    population_control: rule.populationControl || (entity.archetype === 'hostile' ? 'monster' : 'animal')
-                },
+                description: { identifier: `${ns}:${entityId}`, population_control: pop },
                 conditions: [condition]
             }
         };
     }
 
+    // ======================================================================
+    // Packaging
+    // ======================================================================
+
     /**
-     * Packs a SINGLE block into a complete .mcaddon package.
+     * Converts entities, items, blocks, recipes and loot into ONE resource pack + behavior pack.
+     * Returns { mcaddonBlob, rpBlob, bpBlob, report, ... }.
      */
+    static async generateMultiAddonPackage(entities = [], options = {}) {
+        const entityList = (Array.isArray(entities) ? entities : []).filter(Boolean);
+        const blockList = (Array.isArray(options.blocks) ? options.blocks : []).filter(Boolean);
+        const blockIdSet = new Set(blockList.map(b => this.cleanId(b.id)));
+        // an item with the same id as a block would clash: the block provides its own item
+        const itemList = (Array.isArray(options.items) ? options.items : []).filter(i => i && !blockIdSet.has(this.cleanId(i.id)));
+
+        if (!entityList.length && !itemList.length && !blockList.length) {
+            throw new Error('Nothing selected to convert');
+        }
+        if (typeof JSZip === 'undefined') throw new Error('JSZip library is required to build Bedrock add-ons');
+
+        const ns = this.cleanNs(options.namespace);
+        const opts = Object.assign({}, options, { namespace: ns });
+        const packName = options.packName || `${ns} add-on`;
+        const report = { warnings: [], skipped: [], counts: {} };
+        const rp = {}, bp = {};
+        const rpLang = new Map(), bpLang = new Map();
+        const addLang = (map, text) => {
+            for (const line of String(text || '').split('\n')) {
+                const i = line.indexOf('=');
+                if (i > 0) map.set(line.slice(0, i), line.slice(i + 1));
+            }
+        };
+        const put = (target, files, skip = []) => {
+            for (const [p, c] of Object.entries(files)) {
+                if (p === 'texts/en_US.lang' || skip.includes(p) || c === null || c === undefined) continue;
+                target[p] = c;
+            }
+        };
+
+        // ids that exist in this pack (used to drop dangling recipe / loot references)
+        const knownIds = new Set([...itemList.map(i => `${ns}:${this.cleanId(i.id)}`), ...blockList.map(b => `${ns}:${this.cleanId(b.id)}`)]);
+        const known = id => !id || id.startsWith('minecraft:') || knownIds.has(id);
+        this._knownIds = known;
+
+        try {
+            // ---- entities ----
+            const rcName = `controller.render.${ns}.entity`;
+            if (entityList.length) rp['render_controllers/entity.render_controllers.json'] = JSON.stringify(this.sharedRenderController(rcName), null, 2);
+            const usedEntityIds = new Set();
+            for (const entity of entityList) {
+                const id = this.cleanId(entity.id);
+                if (usedEntityIds.has(id)) { report.skipped.push(`entity ${id}: duplicate id`); continue; }
+                usedEntityIds.add(id);
+                try {
+                    const entRp = this.buildResourcePack(entity, opts, { rcName });
+                    const entBp = this.buildBehaviorPack(entity, opts, report.warnings);
+                    put(rp, entRp);
+                    put(bp, entBp);
+                    addLang(rpLang, entRp['texts/en_US.lang']);
+                    addLang(bpLang, entBp['texts/en_US.lang']);
+                    if (entity.texturePlaceholder) report.warnings.push(`${id}: no texture found, used a placeholder`);
+                    if (entity.hasModel === false) report.warnings.push(`${id}: no model found, used a placeholder model`);
+                } catch (e) {
+                    report.skipped.push(`entity ${id}: ${e.message}`);
+                }
+            }
+
+            // ---- items ----
+            const itemAtlas = {};
+            let has3DItems = false;
+            for (const item of itemList) {
+                const id = this.cleanId(item.id);
+                const iconKey = `${ns}_${id}`;
+                try {
+                    const { files, texPath } = this.buildItemResourcePack(item, opts, { itemRcName: `controller.render.${ns}.item` });
+                    const itemBp = this.buildItemBehaviorPack(item, opts, { iconKey });
+                    if (Object.keys(files).some(p => p.startsWith('attachables/'))) has3DItems = true;
+                    put(rp, files);
+                    put(bp, itemBp);
+                    addLang(rpLang, files['texts/en_US.lang']);
+                    itemAtlas[iconKey] = { textures: texPath };
+                    if (!item.textureData) report.warnings.push(`item ${id}: no texture found, used a placeholder`);
+                } catch (e) {
+                    report.skipped.push(`item ${id}: ${e.message}`);
+                }
+            }
+            if (has3DItems) rp['render_controllers/item.render_controllers.json'] = JSON.stringify({
+                format_version: '1.8.0',
+                render_controllers: {
+                    [`controller.render.${ns}.item`]: {
+                        geometry: 'Geometry.default',
+                        materials: [{ '*': 'variable.is_enchanted ? Material.enchanted : Material.default' }],
+                        textures: ['Texture.default', 'Texture.enchanted']
+                    }
+                }
+            }, null, 2);
+            if (Object.keys(itemAtlas).length) {
+                rp['textures/item_texture.json'] = JSON.stringify({ resource_pack_name: ns, texture_name: 'atlas.items', texture_data: itemAtlas }, null, 2);
+            }
+
+            // ---- blocks ----
+            const terrainAtlas = {};
+            const blocksJson = { format_version: [1, 1, 0] };
+            for (const block of blockList) {
+                const id = this.cleanId(block.id);
+                try {
+                    const res = this.buildBlockResourcePack(block, opts);
+                    const blockBp = this.buildBlockBehaviorPack(block, opts, { faceKeys: res.faceKeys, textureKey: res.textureKey });
+                    put(rp, res.files);
+                    put(bp, blockBp);
+                    addLang(rpLang, res.files['texts/en_US.lang']);
+                    Object.assign(terrainAtlas, res.atlas);
+                    blocksJson[`${ns}:${id}`] = { sound: res.sound };
+                    if (!block.textureData && !block.faceTextures) report.warnings.push(`block ${id}: no texture found, used a placeholder`);
+                } catch (e) {
+                    report.skipped.push(`block ${id}: ${e.message}`);
+                }
+            }
+            if (blockList.length) {
+                rp['textures/terrain_texture.json'] = JSON.stringify({ resource_pack_name: ns, texture_name: 'atlas.terrain', padding: 8, num_mip_levels: 4, texture_data: terrainAtlas }, null, 2);
+                rp['blocks.json'] = JSON.stringify(blocksJson, null, 2);
+            }
+
+            // ---- recipes ----
+            let recipeCount = 0;
+            const recipeIds = new Set();
+            for (const recipe of (Array.isArray(options.recipes) ? options.recipes : [])) {
+                try {
+                    const conv = this.convertRecipe(recipe, ns, { known });
+                    if (!conv) continue;
+                    if (conv.skipped) { report.skipped.push(`recipe ${recipe.name}: ${conv.skipped}`); continue; }
+                    if (recipeIds.has(conv.path)) continue;
+                    recipeIds.add(conv.path);
+                    bp[conv.path] = conv.content;
+                    recipeCount++;
+                } catch (e) {
+                    report.skipped.push(`recipe ${recipe && recipe.name}: ${e.message}`);
+                }
+            }
+            report.counts.recipes = recipeCount;
+        } finally {
+            this._knownIds = null;
+        }
+
+        // ---- manifests ----
+        const engine = [1, 21, 0];
+        const rpUuid = this.generateUUID(), bpUuid = this.generateUUID();
+        const summary = [
+            entityList.length && `${entityList.length} mobs`,
+            itemList.length && `${itemList.length} items`,
+            blockList.length && `${blockList.length} blocks`,
+            report.counts.recipes && `${report.counts.recipes} recipes`
+        ].filter(Boolean).join(', ');
+        const version = [1, 0, 0];
+        rp['manifest.json'] = JSON.stringify({
+            format_version: 2,
+            header: { name: `${packName} RP`, description: this.formatPackDescription(`Resource pack: ${summary}`, opts), uuid: rpUuid, version, min_engine_version: engine },
+            modules: [{ type: 'resources', uuid: this.generateUUID(), version }]
+        }, null, 2);
+        bp['manifest.json'] = JSON.stringify({
+            format_version: 2,
+            header: { name: `${packName} BP`, description: this.formatPackDescription(`Behavior pack: ${summary}`, opts), uuid: bpUuid, version, min_engine_version: engine },
+            modules: [{ type: 'data', uuid: this.generateUUID(), version }],
+            dependencies: [{ uuid: rpUuid, version }]
+        }, null, 2);
+        const langText = map => [...map.entries()].map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
+        rp['texts/en_US.lang'] = langText(rpLang);
+        bp['texts/en_US.lang'] = langText(bpLang);
+        rp['texts/languages.json'] = JSON.stringify(['en_US']);
+        bp['texts/languages.json'] = JSON.stringify(['en_US']);
+        const icon = this.resolvePackIcon(opts);
+        rp['pack_icon.png'] = icon;
+        bp['pack_icon.png'] = icon;
+
+        report.counts.entities = entityList.length;
+        report.counts.items = itemList.length;
+        report.counts.blocks = blockList.length;
+        report.counts.files = Object.keys(rp).length + Object.keys(bp).length;
+
+        // ---- zip ----
+        const zipOpts = { type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } };
+        const folderName = (options.folderName || ns).replace(/[^a-z0-9_-]/gi, '_');
+        const rpZip = new JSZip(), bpZip = new JSZip(), addonZip = new JSZip();
+        const rpFolder = addonZip.folder(`${folderName}_RP`), bpFolder = addonZip.folder(`${folderName}_BP`);
+        for (const [p, c] of Object.entries(rp)) { rpZip.file(p, c); rpFolder.file(p, c); }
+        for (const [p, c] of Object.entries(bp)) { bpZip.file(p, c); bpFolder.file(p, c); }
+        const [mcaddonBlob, rpBlob, bpBlob] = await Promise.all([addonZip.generateAsync(zipOpts), rpZip.generateAsync(zipOpts), bpZip.generateAsync(zipOpts)]);
+
+        return {
+            mcaddonBlob, rpBlob, bpBlob, report,
+            rpFiles: rp, bpFiles: bp,
+            entityCount: entityList.length, itemCount: itemList.length, blockCount: blockList.length,
+            totalCount: entityList.length + itemList.length + blockList.length,
+            namespace: ns,
+            filenames: { mcaddon: `${folderName}.mcaddon`, rp: `${folderName}_RP.mcpack`, bp: `${folderName}_BP.mcpack` }
+        };
+    }
+
+    /** Single entity → .mcaddon (same pipeline as a full conversion). */
+    static async generateAddonPackage(entity, options = {}) {
+        const id = this.cleanId(entity.id);
+        const pkg = await this.generateMultiAddonPackage([entity], Object.assign({ packName: entity.name || id, folderName: `${this.cleanNs(options.namespace)}_${id}` }, options));
+        pkg.entityId = entity.id;
+        pkg.entityName = entity.name || entity.id;
+        return pkg;
+    }
+
     static async generateBlockPackage(block, options = {}) {
-        const namespace = options.namespace || 'custom';
-        const cleanId = (block.id || 'block').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const pkg = await this.generateMultiAddonPackage([], Object.assign({}, options, {
-            blocks: [block],
-            packName: options.packName || `${namespace.toUpperCase()} ${block.displayName || cleanId}`
-        }));
-        pkg.filenames = {
-            mcaddon: `${namespace}_${cleanId}.mcaddon`,
-            rp: `${namespace}_${cleanId}_RP.mcpack`,
-            bp: `${namespace}_${cleanId}_BP.mcpack`
-        };
-        return pkg;
+        const id = this.cleanId(block.id);
+        return this.generateMultiAddonPackage([], Object.assign({ packName: block.displayName || id, folderName: `${this.cleanNs(options.namespace)}_${id}` }, options, { blocks: [block] }));
     }
 
-    /**
-     * Packs MULTIPLE blocks into a complete .mcaddon package.
-     */
     static async generateMultiBlockPackage(blocks = [], options = {}) {
-        const namespace = options.namespace || 'custom';
-        const pkg = await this.generateMultiAddonPackage([], Object.assign({}, options, {
-            blocks,
-            packName: options.packName || `${namespace.toUpperCase()} Blocks Addon`
-        }));
-        pkg.filenames = {
-            mcaddon: `${namespace}_blocks_addon.mcaddon`,
-            rp: `${namespace}_blocks_RP.mcpack`,
-            bp: `${namespace}_blocks_BP.mcpack`
-        };
-        return pkg;
+        return this.generateMultiAddonPackage([], Object.assign({ folderName: `${this.cleanNs(options.namespace)}_blocks` }, options, { blocks }));
     }
 
-    /**
-     * Packs a SINGLE item into a complete .mcaddon package.
-     */
     static async generateItemPackage(item, options = {}) {
-        const namespace = options.namespace || 'custom';
-        const cleanId = (item.id || 'item').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const pkg = await this.generateMultiAddonPackage([], Object.assign({
-            recipes: item.recipes || []
-        }, options, {
-            items: [item],
-            packName: options.packName || `${namespace.toUpperCase()} ${item.displayName || cleanId}`
-        }));
-        pkg.filenames = {
-            mcaddon: `${namespace}_${cleanId}.mcaddon`,
-            rp: `${namespace}_${cleanId}_RP.mcpack`,
-            bp: `${namespace}_${cleanId}_BP.mcpack`
-        };
-        return pkg;
+        const id = this.cleanId(item.id);
+        return this.generateMultiAddonPackage([], Object.assign({ recipes: item.recipes || [], packName: item.displayName || id, folderName: `${this.cleanNs(options.namespace)}_${id}` }, options, { items: [item] }));
     }
 
-    /**
-     * Packs MULTIPLE items into a complete .mcaddon package.
-     */
     static async generateMultiItemPackage(items = [], options = {}) {
-        const namespace = options.namespace || 'custom';
-        const allItemRecipes = options.recipes || items.flatMap(i => i.recipes || []);
-        const pkg = await this.generateMultiAddonPackage([], Object.assign({
-            recipes: allItemRecipes
-        }, options, {
-            items,
-            packName: options.packName || `${namespace.toUpperCase()} Items Addon`
-        }));
-        pkg.filenames = {
-            mcaddon: `${namespace}_items_addon.mcaddon`,
-            rp: `${namespace}_items_RP.mcpack`,
-            bp: `${namespace}_items_BP.mcpack`
-        };
-        return pkg;
+        return this.generateMultiAddonPackage([], Object.assign({ recipes: items.flatMap(i => i.recipes || []), folderName: `${this.cleanNs(options.namespace)}_items` }, options, { items }));
     }
 
     /**
-     * High-level helper to generate a complete Bedrock Addon package (.mcaddon) from a parsed mod.
+     * High-level helper: whole parsed mod → one .mcaddon.
      */
     static async generateAddon(mod, options = {}) {
-        const namespace = (options.namespace || mod.modId || 'custom').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const pkg = await this.generateMultiAddonPackage(mod.entities || [], Object.assign({
-            namespace,
-            packName: options.packName || `${mod.displayName || namespace} Addon`,
-            description: options.description || mod.description || '',
-            packIcon: options.packIcon || mod.customIcon,
-            authors: options.authors || mod.authors || '',
+        const ns = this.cleanNs(options.namespace || mod.modId);
+        return this.generateMultiAddonPackage(options.entities || mod.entities || [], Object.assign({
+            namespace: ns,
+            packName: mod.displayName || ns,
+            description: mod.description || '',
+            packIcon: mod.customIcon,
+            authors: mod.authors || '',
             mod,
             items: mod.items || [],
             blocks: mod.blocks || [],
-            recipes: mod.recipes || [],
-            entityLootTables: mod.entityLootTables || [],
-            blockLootTables: mod.blockLootTables || []
+            recipes: mod.recipes || []
         }, options));
-        pkg.filenames = {
-            mcaddon: `${namespace}_addon.mcaddon`,
-            rp: `${namespace}_RP.mcpack`,
-            bp: `${namespace}_BP.mcpack`
-        };
-        return pkg;
     }
 }
 

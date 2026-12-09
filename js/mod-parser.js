@@ -118,37 +118,18 @@ class ModParser {
                         cleanup();
                         const modInfo = data.modInfo;
 
-                        // Rehydrate Blob / Object URLs on the main thread
+                        // Blob URLs made inside the worker die with it: rebuild every URL on the main thread
                         if (modInfo) {
-                            if (modInfo.customIcon && !modInfo.iconUrl) {
-                                try {
-                                    modInfo.iconUrl = URL.createObjectURL(new Blob([modInfo.customIcon], { type: 'image/png' }));
-                                } catch (e) {}
-                            }
-                            if (Array.isArray(modInfo.entities)) {
-                                for (const ent of modInfo.entities) {
-                                    if (ent.textureData && (!ent.textureUrl || ent.textureUrl.startsWith('blob:null'))) {
-                                        try {
-                                            ent.textureUrl = URL.createObjectURL(new Blob([ent.textureData], { type: 'image/png' }));
-                                        } catch (e) {}
-                                    }
-                                }
-                            }
-                            if (Array.isArray(modInfo.items)) {
-                                for (const item of modInfo.items) {
-                                    if (item.textureData && (!item.textureUrl || item.textureUrl.startsWith('blob:null'))) {
-                                        try {
-                                            item.textureUrl = URL.createObjectURL(new Blob([item.textureData], { type: 'image/png' }));
-                                        } catch (e) {}
-                                    }
-                                }
-                            }
-                            if (Array.isArray(modInfo.blocks)) {
-                                for (const block of modInfo.blocks) {
-                                    if (block.textureData && (!block.textureUrl || block.textureUrl.startsWith('blob:null'))) {
-                                        try {
-                                            block.textureUrl = URL.createObjectURL(new Blob([block.textureData], { type: 'image/png' }));
-                                        } catch (e) {}
+                            const toUrl = data => {
+                                try { return URL.createObjectURL(new Blob([data], { type: 'image/png' })); } catch (e) { return null; }
+                            };
+                            if (modInfo.customIcon) modInfo.iconUrl = toUrl(modInfo.customIcon);
+                            for (const key of ['entities', 'items', 'blocks']) {
+                                for (const obj of modInfo[key] || []) {
+                                    if (obj.textureData) obj.textureUrl = toUrl(obj.textureData);
+                                    else if (obj.textureUrl && obj.textureUrl.startsWith('blob:')) obj.textureUrl = null;
+                                    for (const v of obj.variants || []) {
+                                        if (v.data) v.url = toUrl(v.data);
                                     }
                                 }
                             }
@@ -587,7 +568,8 @@ class ModParser {
                     } catch (e) {}
                 }
                 // GeckoLib / Bedrock Animation JSON
-                else if (/assets\/[^/]+\/animations?\/.*\.json$/i.test(lower) || /\.animation\.json$/i.test(lower) || (/\.json$/i.test(lower) && lower.includes('anim'))) {
+                else if ((/assets\/[^/]+\/animations?\/.*\.json$/i.test(lower) || /\.animations?\.json$/i.test(lower)) &&
+                         !/\/(?:book|books|patchouli_books|lang|advancements?|loot_tables?|recipes?)\//i.test(lower)) {
                     const text = await entry.async('text');
                     modInfo.animationFiles.push({ path, name: basename, content: text });
                 }
@@ -667,23 +649,6 @@ class ModParser {
                     } catch (e) {
                         modInfo.itemModels.push({ path, name: basename });
                     }
-                }
-                // Mod Icon
-                else if (lower.endsWith('icon.png') || lower.includes('/icon.png')) {
-                    try {
-                        const arrayBuffer = await entry.async('arraybuffer');
-                        const data = new Uint8Array(arrayBuffer);
-                        modInfo.customIcon = data;
-                        if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
-                            modInfo.iconUrl = URL.createObjectURL(new Blob([data], { type: 'image/png' }));
-                        }
-                        modInfo.standaloneTextures.push({
-                            path,
-                            name: 'Mod Icon',
-                            url: modInfo.iconUrl,
-                            cat: 'Icon'
-                        });
-                    } catch(e) {}
                 }
                 // Entity Type Tags (e.g. data/<namespace>/tags/entity_types/allowed.json)
                 else if (/data\/[^/]+\/tags\/entity_types?\/.*\.json$/i.test(lower) || /data\/minecraft\/tags\/entity_types?\/.*\.json$/i.test(lower)) {
@@ -885,342 +850,11 @@ class ModParser {
             } catch (e) {}
         }
 
-        // 4. Synthesize Entities
-        onProgress({ phase: 'entities', message: 'Synthesizing entity catalog...' });
+        // 4. Synthesize Entities from the mod's real entity registry (lang keys, spawn eggs, loot tables),
+        //    then attach the best-matching texture, model and animation to each one by name score.
+        onProgress({ phase: 'entities', message: 'Building entity catalog...' });
         await new Promise(r => setTimeout(r, 0));
-        const entityRegistry = {};
-
-        // Common mob aliases so variants map to their core model
-        const mobAliases = {
-            lamb: 'sheep',
-            mooshroom: 'cow',
-            mooshroom_brown: 'cow',
-            donkey: 'horse',
-            mule: 'horse',
-            cave_spider: 'spider',
-            glow_squid: 'squid',
-            polarbear: 'polarbear',
-            polar_bear: 'polarbear',
-            ocelot: 'cat'
-        };
-
-        // Match from entity textures
-        for (const tex of modInfo.entityTextures) {
-            const rawId = tex.name.replace(/\.png$/i, '').toLowerCase();
-            const cleanId = rawId.replace(/[^a-z0-9_]/g, '_');
-            const targetMob = mobAliases[cleanId] || cleanId;
-            const parentClean = (tex.parentFolder && !/entit(?:y|ies)/i.test(tex.parentFolder))
-                ? tex.parentFolder.toLowerCase().replace(/[^a-z0-9_]/g, '_')
-                : '';
-
-            // Ignore non-mob textures: carpet layer textures, templates, base textures
-            if (/[\/\\]carpet[\/\\]/i.test(tex.path) || /_carpet$/i.test(cleanId) ||
-                cleanId === 'templ' || cleanId === 'texture' || cleanId === 'template' || cleanId === 'base') {
-                continue;
-            }
-
-            // Find friendly name from translations
-            let friendlyName = '';
-            for (const [k, v] of Object.entries(modInfo.translations)) {
-                if (k.toLowerCase().includes(cleanId) && (k.startsWith('entity.') || k.startsWith('item.'))) {
-                    friendlyName = v;
-                    break;
-                }
-                if (parentClean && k.toLowerCase().includes(parentClean) && (k.startsWith('entity.') || k.startsWith('item.'))) {
-                    friendlyName = v;
-                    break;
-                }
-            }
-            if (!friendlyName) {
-                const displayNameBase = (parentClean && cleanId.includes('variant')) ? `${parentClean} ${cleanId}` : cleanId;
-                friendlyName = displayNameBase.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-            }
-
-            // 1. Look for matching GeckoLib geo model
-            let matchedGeo = null;
-            for (const gm of modInfo.geoModels) {
-                const gName = gm.name.toLowerCase();
-                const gBase = gName.replace('.geo.json', '');
-                if (gName.includes(cleanId) || cleanId.includes(gBase) || gName.includes(targetMob) ||
-                    (parentClean && (gName.includes(parentClean) || parentClean.includes(gBase)))) {
-                    try {
-                        matchedGeo = ModelConverter.parseBedrockOrGecko(gm.content);
-                        break;
-                    } catch (e) {}
-                }
-            }
-
-            // 2. Look for matching compiled Java class model (*.class)
-            let matchedClass = null;
-            if (!matchedGeo) {
-                for (const cm of modInfo.classModels) {
-                    const cName = cm.className.toLowerCase();
-                    const cSimple = cName.replace(/^model(new)?/i, '').replace(/model$/i, '');
-                    const cleanIdNoUnderscore = cleanId.replace(/_/g, '');
-                    const targetMobNoUnderscore = targetMob ? targetMob.replace(/_/g, '') : '';
-                    const cSimpleNoUnderscore = cSimple.replace(/_/g, '');
-                    const parentNoUnderscore = parentClean ? parentClean.replace(/_/g, '') : '';
-
-                    if (cleanId === cSimple ||
-                        cleanIdNoUnderscore === cSimpleNoUnderscore ||
-                        targetMob === cSimple ||
-                        targetMobNoUnderscore === cSimpleNoUnderscore ||
-                        cleanId.includes(cSimple) ||
-                        cSimple.includes(cleanId) ||
-                        cleanIdNoUnderscore.includes(cSimpleNoUnderscore) ||
-                        cSimpleNoUnderscore.includes(cleanIdNoUnderscore) ||
-                        (targetMobNoUnderscore && (targetMobNoUnderscore.includes(cSimpleNoUnderscore) || cSimpleNoUnderscore.includes(targetMobNoUnderscore))) ||
-                        (parentNoUnderscore && (parentNoUnderscore === cSimpleNoUnderscore || parentNoUnderscore.includes(cSimpleNoUnderscore) || cSimpleNoUnderscore.includes(parentNoUnderscore)))) {
-                        matchedClass = cm.geometry;
-                        break;
-                    }
-                }
-            }
-
-            // 3. Look for matching java source model (*.java)
-            let matchedJava = null;
-            if (!matchedGeo && !matchedClass) {
-                for (const jm of modInfo.javaModels) {
-                    const jName = jm.name.toLowerCase();
-                    const jBase = jName.replace('model.java', '').replace('.java', '');
-                    const jBaseNoUnderscore = jBase.replace(/_/g, '').replace(/^model(new)?/i, '').replace(/model$/i, '');
-                    const cleanIdNoUnderscore = cleanId.replace(/_/g, '');
-                    const targetMobNoUnderscore = targetMob ? targetMob.replace(/_/g, '') : '';
-                    if (jName.includes(cleanId) || cleanId.includes(jBase) || cleanIdNoUnderscore === jBaseNoUnderscore ||
-                        jName.includes(targetMob) || targetMobNoUnderscore === jBaseNoUnderscore ||
-                        (parentClean && (jName.includes(parentClean) || parentClean.includes(jBase)))) {
-                        try {
-                            matchedJava = ModelConverter.parseJava(jm.content, cleanId);
-                            break;
-                        } catch (e) {}
-                    }
-                }
-            }
-
-            // Fallback geometry: generate proportional mob model tailored to mob identity
-            const finalGeo = matchedGeo || matchedClass || matchedJava || this.createModelForMob(targetMob || cleanId, cleanId);
-            const modelSource = matchedGeo
-                ? 'GeckoLib (.geo.json)'
-                : (matchedClass
-                    ? 'Java Bytecode (.class)'
-                    : (matchedJava
-                        ? 'Java Source (.java)'
-                        : 'Procedural Base Model'));
-
-            // Apply extracted collision dimensions if available (e.g. from Fabric EntityDimensions or Forge sized)
-            const matchedDim = entityDimensions[cleanId] || entityDimensions[targetMob] || (parentClean ? entityDimensions[parentClean] : null);
-            if (matchedDim) {
-                finalGeo.collision_width = matchedDim.width;
-                finalGeo.collision_height = matchedDim.height;
-            }
-
-            const archetype = (typeof BedrockGenerator !== 'undefined')
-                ? BedrockGenerator.detectMobArchetype(cleanId, friendlyName)
-                : 'passive';
-
-            // 4. Look for matching converted animations (GeckoLib or Java AnimationDefinition / setupAnim)
-            let matchedAnim = null;
-            for (const af of modInfo.animationFiles) {
-                const aName = af.name.toLowerCase();
-                const aBase = aName.replace('.animation.json', '').replace('.json', '');
-                const aBaseNoUnderscore = aBase.replace(/_/g, '');
-                const cleanIdNoUnderscore = cleanId.replace(/_/g, '');
-                const targetMobNoUnderscore = targetMob ? targetMob.replace(/_/g, '') : '';
-                if (aName.includes(cleanId) || cleanId.includes(aBase) || cleanIdNoUnderscore === aBaseNoUnderscore ||
-                    aName.includes(targetMob) || targetMob.includes(aBase) || targetMobNoUnderscore === aBaseNoUnderscore ||
-                    (parentClean && (aName.includes(parentClean) || parentClean.includes(aBase)))) {
-                    try {
-                        matchedAnim = ModelConverter.convertAnimationToBedrock(af.content, cleanId);
-                        if (matchedAnim) break;
-                    } catch (e) {}
-                }
-            }
-            if (!matchedAnim) {
-                for (const ja of [...modInfo.javaAnimations, ...modInfo.javaModels]) {
-                    const jName = ja.name.toLowerCase();
-                    const jNameNoUnderscore = jName.replace(/_/g, '');
-                    const cleanIdNoUnderscore = cleanId.replace(/_/g, '');
-                    const targetMobNoUnderscore = targetMob ? targetMob.replace(/_/g, '') : '';
-                    if (jName.includes(cleanId) || cleanIdNoUnderscore.includes(jNameNoUnderscore) || jNameNoUnderscore.includes(cleanIdNoUnderscore) ||
-                        jName.includes(targetMob) || (targetMobNoUnderscore && jNameNoUnderscore.includes(targetMobNoUnderscore)) ||
-                        (parentClean && (jName.includes(parentClean) || jNameNoUnderscore.includes(parentClean.replace(/_/g, '')))) ||
-                        (ja.content && (ja.content.toLowerCase().includes(cleanId) || (parentClean && ja.content.toLowerCase().includes(parentClean))))) {
-                        try {
-                            matchedAnim = ModelConverter.convertAnimationToBedrock(ja.content, cleanId);
-                            if (matchedAnim) break;
-                        } catch (e) {}
-                    }
-                }
-            }
-
-            entityRegistry[cleanId] = {
-                id: cleanId,
-                name: friendlyName,
-                modid: modInfo.modId || 'convertedmod',
-                archetype: archetype,
-                texturePath: tex.path,
-                textureUrl: tex.url,
-                textureData: tex.data,
-                textureName: tex.name,
-                modelSource: modelSource,
-                geometry: finalGeo,
-                hasModel: !!(matchedGeo || matchedClass || matchedJava),
-                animations: matchedAnim,
-                hasAnimation: !!matchedAnim
-            };
-        }
-
-        // Pass 2: Unmatched 3D Models (Geo, Java, Class)
-        for (const gm of modInfo.geoModels) {
-            const cleanId = gm.name.replace('.geo.json', '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-            if (!entityRegistry[cleanId]) {
-                try {
-                    const geo = ModelConverter.parseBedrockOrGecko(gm.content);
-                    entityRegistry[cleanId] = {
-                        id: cleanId,
-                        name: cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
-                        modid: modInfo.modId || 'convertedmod',
-                        archetype: (typeof BedrockGenerator !== 'undefined') ? BedrockGenerator.detectMobArchetype(cleanId, cleanId) : 'passive',
-                        geometry: geo,
-                        modelSource: 'GeckoLib Model (.geo.json)',
-                        hasModel: true,
-                        textureUrl: null,
-                        textureData: null
-                    };
-                } catch(e) {}
-            }
-        }
-
-        // Pass 3: Mob Modifiers, Entity Tags, and Tag-Driven Entities (e.g. Eldritch Mobs, Infernal Mobs, Champions)
-        const isModifierMod = modInfo.entityLootTables.some(l => /eldritch|elite|ultra|champion|infernal/i.test(l.name)) ||
-                              /imbue|powers?|modifier|eldritch/i.test(modInfo.description) ||
-                              /eldritch|infernal|champion/i.test(modInfo.modId);
-
-        const allowedTag = modInfo.entityTags.find(t => t.name === 'allowed' || t.name.includes('entity') || t.name.includes('mob'));
-        const taggedMobs = allowedTag ? allowedTag.values.map(v => v.replace(/^minecraft:/, '')) : [];
-
-        if (isModifierMod && taggedMobs.length > 0) {
-            for (const rawMob of taggedMobs) {
-                const cleanId = `eldritch_${rawMob.replace(/[^a-z0-9_]/g, '_')}`;
-                if (!entityRegistry[cleanId]) {
-                    const friendlyName = `Eldritch ${rawMob.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}`;
-                    const geo = this.createModelForMob(rawMob, cleanId);
-                    const procTex = this.generateProceduralTexture('eldritch', rawMob, cleanId);
-
-                    entityRegistry[cleanId] = {
-                        id: cleanId,
-                        name: friendlyName,
-                        modid: modInfo.modId || 'eldritch_mobs',
-                        vanillaMob: rawMob,
-                        archetype: (typeof BedrockGenerator !== 'undefined') ? BedrockGenerator.detectMobArchetype(cleanId, friendlyName) : 'hostile',
-                        rank: 'Eldritch Boss',
-                        abilities: ['berserk', 'lifesteal', 'toxic', 'undying', 'speedster', 'withering', 'thorny', 'resistant'],
-                        health: 120,
-                        attackDamage: 14,
-                        walkSpeed: 0.35,
-                        lootTable: 'eldritch_loot',
-                        isBoss: true,
-                        geometry: geo,
-                        modelSource: `Eldritch ${rawMob.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())} Model`,
-                        hasModel: true,
-                        texturePath: `textures/entity/${cleanId}.png`,
-                        textureUrl: procTex.url,
-                        textureData: procTex.data,
-                        textureName: `${cleanId}.png`,
-                        hasAnimation: true
-                    };
-                }
-            }
-        } else if (Object.keys(entityRegistry).length === 0 && modInfo.entityTags.length > 0) {
-            // Generic data-driven tag entities
-            for (const tag of modInfo.entityTags) {
-                for (const rawVal of tag.values) {
-                    const baseId = rawVal.replace(/^[^:]+:/, '').toLowerCase();
-                    const cleanId = baseId.replace(/[^a-z0-9_]/g, '_');
-                    if (!entityRegistry[cleanId]) {
-                        const procTex = this.generateProceduralTexture('eldritch', baseId, cleanId);
-                        entityRegistry[cleanId] = {
-                            id: cleanId,
-                            name: cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
-                            modid: modInfo.modId || 'convertedmod',
-                            vanillaMob: baseId,
-                            archetype: 'hostile',
-                            geometry: this.createModelForMob(baseId, cleanId),
-                            modelSource: 'Data Tag Definition',
-                            hasModel: true,
-                            textureUrl: procTex.url,
-                            textureData: procTex.data,
-                            hasAnimation: true
-                        };
-                    }
-                }
-            }
-        }
-
-        // Pass 4: Translation keys entity.<modid>.<name>
-        for (const [k, v] of Object.entries(modInfo.translations)) {
-            if (k.startsWith(`entity.${modInfo.modId}.`)) {
-                const subKey = k.replace(`entity.${modInfo.modId}.`, '').toLowerCase();
-                // Ignore sub-variant translation keys like entity.iceandfire.hippogryph.black
-                if (subKey.includes('.')) continue;
-                const cleanId = subKey.replace(/[^a-z0-9_]/g, '_');
-                if (!entityRegistry[cleanId]) {
-                    const cleanNorm = cleanId.replace(/[^a-z0-9]/g, '');
-
-                    // 1. Look for matching texture
-                    const matchedTex = textureMap[cleanId] ||
-                                       textureMap[cleanNorm] ||
-                                       textureMap[cleanId.replace(/_dragon$/, 'dragon')] ||
-                                       (modInfo.entityTextures || []).find(t => {
-                                           const tn = (t.name || '').toLowerCase();
-                                           const tp = (t.parentFolder || '').toLowerCase();
-                                           return tn.includes(cleanId) || tn.includes(cleanNorm) || tp === cleanId || tp === cleanNorm;
-                                       });
-
-                    // 2. Look for matching Geo model (GeckoLib or Tabula)
-                    let matchedGeo = null;
-                    for (const gm of modInfo.geoModels || []) {
-                        const gn = gm.name.toLowerCase();
-                        if (gn.includes(cleanId) || gn.includes(cleanNorm)) {
-                            try {
-                                matchedGeo = ModelConverter.parseBedrockOrGecko(gm.content);
-                                if (matchedGeo) break;
-                            } catch (e) {}
-                        }
-                    }
-
-                    // 3. Look for matching Class model
-                    let matchedClass = null;
-                    if (!matchedGeo) {
-                        for (const cm of modInfo.classModels || []) {
-                            const cn = cm.className.toLowerCase().replace(/model$/i, '').replace(/[^a-z0-9]/g, '');
-                            if (cn === cleanNorm || cn.includes(cleanNorm) || cleanNorm.includes(cn)) {
-                                matchedClass = cm.geometry;
-                                if (matchedClass) break;
-                            }
-                        }
-                    }
-
-                    const finalGeo = matchedGeo || matchedClass || this.createModelForMob(cleanId, cleanId);
-                    const procTex = !matchedTex ? this.generateProceduralTexture('eldritch', cleanId, cleanId) : null;
-
-                    entityRegistry[cleanId] = {
-                        id: cleanId,
-                        name: v || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
-                        modid: modInfo.modId || 'convertedmod',
-                        vanillaMob: cleanId,
-                        archetype: (typeof BedrockGenerator !== 'undefined') ? BedrockGenerator.detectMobArchetype(cleanId, v) : 'passive',
-                        geometry: finalGeo,
-                        modelSource: matchedGeo ? 'Tabula / Geo Model' : (matchedClass ? 'Java Class Model' : 'Procedural Base Model'),
-                        hasModel: true,
-                        textureUrl: matchedTex ? matchedTex.url : (procTex ? procTex.url : null),
-                        textureData: matchedTex ? matchedTex.data : (procTex ? procTex.data : null),
-                        texturePath: matchedTex ? matchedTex.path : `textures/entity/${cleanId}.png`,
-                        hasAnimation: true
-                    };
-                }
-            }
-        }
+        const entityRegistry = this.buildEntityCatalog(modInfo, entityDimensions);
 
         // Synthesize Blocks & Items (from block models, item models, block loot tables, and recipes)
         const blockItemMap = {};
@@ -1298,71 +932,45 @@ class ModParser {
                 let detectedNavigation = null;
                 let detectedInterfaces = [];
 
-                // 1. Check matching Java source files
-                for (const src of modInfo.entityBehaviorSources) {
-                    const sName = src.name.toLowerCase().replace(/\.java$/i, '');
-                    const sClean = sName.replace(/[^a-z0-9]/g, '');
-                    const sStrip = sClean.replace(/entity$/i, '');
-                    if (sClean.includes(idAlpha) || idAlpha.includes(sClean) ||
-                        idAlpha.startsWith(sStrip) || (sStrip.length >= 4 && idAlpha.includes(sStrip)) ||
-                        (targetAlpha && (sClean.includes(targetAlpha) || targetAlpha.includes(sClean) || targetAlpha.startsWith(sStrip))) ||
-                        (entName && (sClean.includes(entName) || entName.includes(sClean) || entName.startsWith(sStrip)))) {
-                        const parsed = BehaviorAnalyzer.parseJavaSource(src.content);
-                        if (parsed && parsed.length > 0) {
-                            matchedGoals.push(...parsed);
-                            if (parsed.attributes && Object.keys(parsed.attributes).length > 0) {
-                                detectedAttributes = Object.assign({}, parsed.attributes);
-                            }
-                            break;
+                // 1. Best matching Java source file (ranked, never "first substring hit")
+                const nameKeys = [cleanId, targetMob, ent.name || ''].filter(Boolean);
+                const rank = (list, nameOf) => (list || [])
+                    .map(e => ({ e, s: Math.max(...nameKeys.map(k => ModParser.nameScore(k, nameOf(e)))) }))
+                    .filter(x => x.s >= 70)
+                    .sort((x, y) => y.s - x.s)
+                    .map(x => x.e);
+                for (const src of rank(modInfo.entityBehaviorSources, x => x.name)) {
+                    const parsed = BehaviorAnalyzer.parseJavaSource(src.content);
+                    if (parsed && parsed.length > 0) {
+                        matchedGoals.push(...parsed);
+                        if (parsed.attributes && Object.keys(parsed.attributes).length > 0) {
+                            detectedAttributes = Object.assign({}, parsed.attributes);
                         }
+                        break;
                     }
                 }
 
-                // 2. Check matching Java bytecode classes (.class)
+                // 2. Best matching Java bytecode class (.class)
                 if (matchedGoals.length === 0 || !detectedAttributes || !detectedSuperClass) {
-                    for (const cls of modInfo.entityBehaviorClasses) {
-                        const cName = cls.name.toLowerCase().replace(/\.class$/i, '');
-                        const cClean = cName.replace(/[^a-z0-9]/g, '');
-                        const cStrip = cClean.replace(/^entity/i, '').replace(/entity$/i, '');
-                        const isExactEntityCls = cClean === `entity${idAlpha}` || cClean === `${idAlpha}entity` || cClean === idAlpha || cStrip === idAlpha;
-
-                        const matches = isExactEntityCls || cClean.includes(idAlpha) || idAlpha.includes(cClean) ||
-                            cStrip === idAlpha || (cStrip.length >= 4 && (idAlpha.includes(cStrip) || cStrip.includes(idAlpha))) ||
-                            (targetAlpha && (cClean.includes(targetAlpha) || targetAlpha.includes(cClean) || cStrip === targetAlpha)) ||
-                            (entName && (cClean.includes(entName) || entName.includes(cClean) || cStrip === entName));
-
-                        if (matches) {
-                            try {
-                                const BA = typeof BehaviorAnalyzer !== 'undefined' ? (BehaviorAnalyzer.BehaviorAnalyzer || BehaviorAnalyzer) : null;
-                                const parsed = BA && BA.parseClassBytecode ? BA.parseClassBytecode(cls.data) : null;
-                                if (parsed) {
-                                    if (parsed.superClass && (!detectedSuperClass || isExactEntityCls)) {
-                                        detectedSuperClass = parsed.superClass;
-                                    }
-                                    if (parsed.interfaces && Array.isArray(parsed.interfaces)) {
-                                        detectedInterfaces.push(...parsed.interfaces);
-                                    }
-                                    if (parsed.hasFlyingNavigation) {
-                                        detectedNavigation = 'flying';
-                                    } else if (parsed.hasWaterNavigation && !detectedNavigation) {
-                                        detectedNavigation = 'aquatic';
-                                    }
-                                    if (parsed.attributes && Object.keys(parsed.attributes).length > 0) {
-                                        if (!detectedAttributes) detectedAttributes = {};
-                                        Object.assign(detectedAttributes, parsed.attributes);
-                                    }
-                                    if (parsed.dimensions) {
-                                        detectedDimensions = parsed.dimensions;
-                                    }
-                                    if (matchedGoals.length === 0 && parsed.length > 0) {
-                                        matchedGoals.push(...parsed);
-                                    }
-                                    if (isExactEntityCls && detectedSuperClass) {
-                                        break;
-                                    }
-                                }
-                            } catch (e) {}
-                        }
+                    const BA = typeof BehaviorAnalyzer !== 'undefined' ? (BehaviorAnalyzer.BehaviorAnalyzer || BehaviorAnalyzer) : null;
+                    const ranked = rank(modInfo.entityBehaviorClasses, x => x.name.split('$')[0]).slice(0, 3);
+                    for (const cls of ranked) {
+                        try {
+                            const parsed = BA && BA.parseClassBytecode ? BA.parseClassBytecode(cls.data) : null;
+                            if (!parsed) continue;
+                            if (parsed.superClass && !detectedSuperClass) detectedSuperClass = parsed.superClass;
+                            if (Array.isArray(parsed.interfaces)) detectedInterfaces.push(...parsed.interfaces);
+                            if (parsed.hasFlyingNavigation) detectedNavigation = 'flying';
+                            else if (parsed.hasWaterNavigation && !detectedNavigation) detectedNavigation = 'aquatic';
+                            if (parsed.attributes && Object.keys(parsed.attributes).length > 0) {
+                                if (!detectedAttributes) detectedAttributes = {};
+                                Object.assign(detectedAttributes, parsed.attributes);
+                            }
+                            if (parsed.dimensions) detectedDimensions = parsed.dimensions;
+                            if (matchedGoals.length === 0 && parsed.length > 0) matchedGoals.push(...parsed);
+                            // the best ranked class is authoritative; extra classes only fill gaps
+                            if (detectedSuperClass && matchedGoals.length) break;
+                        } catch (e) {}
                     }
                 }
 
@@ -1371,7 +979,7 @@ class ModParser {
                     const superSimple = detectedSuperClass.split('/').pop().split('$').pop().toLowerCase().replace(/[^a-z0-9]/g, '');
                     const modSuperCls = modInfo.entityBehaviorClasses.find(c => {
                         const cn = c.name.toLowerCase().replace(/\.class$/i, '').replace(/[^a-z0-9]/g, '');
-                        return cn === superSimple || cn.includes(superSimple);
+                        return cn === superSimple;
                     });
                     if (modSuperCls) {
                         try {
@@ -1454,13 +1062,23 @@ class ModParser {
                 else if (detectedNavigation === 'aquatic') arch = 'aquatic';
                 else if (detectedNavigation === 'amphibious') arch = 'amphibious';
 
+                // Priority 1b: the mod's own base class usually says it (ComplexMobAquatic, AbstractFlyingMob...)
+                if (!arch && detectedSuperClass) {
+                    const sn = detectedSuperClass.split('/').pop().toLowerCase();
+                    if (/amphibi|semiaquatic/.test(sn)) arch = 'amphibious';
+                    else if (/aquatic|fish|swimming|watermob|wateranimal/.test(sn)) arch = 'aquatic';
+                    else if (/flying|flier|flyer|bird(?!.*terrestrial)/.test(sn)) arch = 'flying';
+                }
+
                 // Priority 2: Flight or swim behavior components
                 if (!arch) {
                     if (finalComponents['minecraft:behavior.move_to_land'] && finalComponents['minecraft:behavior.move_to_water']) {
                         arch = 'amphibious';
                     } else if (finalComponents['minecraft:behavior.random_hover'] || finalComponents['minecraft:behavior.circle_around_anchor'] || finalComponents['minecraft:behavior.swoop_attack']) {
                         arch = 'flying';
-                    } else if (finalComponents['minecraft:behavior.random_swim'] || finalComponents['minecraft:behavior.swim_idle']) {
+                    } else if ((finalComponents['minecraft:behavior.random_swim'] || finalComponents['minecraft:behavior.swim_idle']) &&
+                               !finalComponents['minecraft:behavior.random_stroll']) {
+                        // a mob that also wanders on land only *can* swim (SmartSwimGoal etc.); it is not a fish
                         arch = 'aquatic';
                     }
                 }
@@ -1498,7 +1116,10 @@ class ModParser {
                     const hasAttack = !!(finalComponents['minecraft:behavior.melee_attack'] || finalComponents['minecraft:behavior.ranged_attack'] || (detectedAttributes && detectedAttributes.attack > 0));
                     const hasTarget = !!finalComponents['minecraft:behavior.nearest_attackable_target'];
                     const hasPanic = !!finalComponents['minecraft:behavior.panic'];
-                    const isAnimal = detectedSuperClass && /animal/i.test(detectedSuperClass);
+                    // animals that breed or follow parents defend themselves but are not monsters
+                    const isAnimal = !!((detectedSuperClass && /animal/i.test(detectedSuperClass)) ||
+                        finalComponents['minecraft:behavior.breed'] || finalComponents['minecraft:behavior.follow_parent'] ||
+                        finalComponents['minecraft:behavior.tempt']);
 
                     if (hasAttack && hasTarget) {
                         arch = (hasPanic || isAnimal) ? 'neutral' : 'hostile';
@@ -1560,6 +1181,317 @@ class ModParser {
 
         onProgress({ phase: 'complete', message: `Found ${modInfo.entities.length} entities, ${modInfo.items.length} items, ${modInfo.blocks.length} blocks, and ${modInfo.entityTextures.length} textures!` });
         return modInfo;
+    }
+
+    // ------------------------------------------------------------------
+    // Name matching helpers (shared by entity, block and item discovery)
+    // ------------------------------------------------------------------
+
+    /** Lower-case alphanumeric form of a file / class / id name, without extensions. */
+    static normName(s) {
+        return String(s || '')
+            .toLowerCase()
+            .replace(/\.(png|json|class|java|tbl)$/i, '')
+            .replace(/\.(geo|animation|animations)$/i, '')
+            .replace(/[^a-z0-9]/g, '');
+    }
+
+    /** Strips common Java naming affixes such as ModelBison, BisonModel, EntityBison, RenderBison. */
+    static stripAffixes(n) {
+        let s = n;
+        for (let i = 0; i < 2; i++) {
+            s = s.replace(/^(model|entity|render|renderer|layer|geo)/, '')
+                 .replace(/(model|entity|renderer|render|layer|geo|java|bedrock)$/, '');
+        }
+        return s;
+    }
+
+    /**
+     * Scores how well a candidate file/class name matches an id (0-100).
+     * 100 = exact, 60-90 = one is a prefix of the other, 0 = no match.
+     * Short names (< 4 chars) only match exactly, which avoids "fly" matching "flying_fish".
+     */
+    static nameScore(id, candidate) {
+        const a = String(id || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const raw = this.normName(candidate);
+        const b = this.stripAffixes(raw);
+        if (!a || !b) return 0;
+        if (a === b || a === raw) return 100;
+        // token-order independent match (large_antlers vs antlers_large)
+        const ta = String(id).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).sort().join('');
+        const tb = String(candidate).toLowerCase().replace(/\.[a-z.]+$/, '').split(/[^a-z0-9]+/).filter(Boolean).sort().join('');
+        if (ta && ta === tb) return 92;
+        if (b.length >= 4 && a.startsWith(b)) {
+            // "crocodile_egg" is a different entity than "crocodile": never borrow its model/texture
+            if (/^(egg|eggs|shot|spit|rocket|grapple|projectile|ball|part|seat|arrow|dart|cloud|lasso|bullet|bomb|item)/.test(a.slice(b.length))) return 0;
+            return 60 + Math.round(30 * b.length / a.length);
+        }
+        if (a.length >= 4 && b.startsWith(a)) return 50 + Math.round(30 * a.length / b.length);
+        // "helicopter" vs "villager_helicopter": the candidate adds a qualifier in front of the id
+        if (a.length >= 5 && b.endsWith(a)) return 60 + Math.round(25 * a.length / b.length);
+        return 0;
+    }
+
+    /** Picks the highest scoring entry from a list. Ties keep the earlier (preferred) source. */
+    static bestMatch(id, list, nameOf, minScore = 60) {
+        let best = null;
+        let bestScore = minScore - 1;
+        for (const entry of list || []) {
+            const s = this.nameScore(id, nameOf(entry));
+            if (s > bestScore) { best = entry; bestScore = s; }
+        }
+        return best ? { entry: best, score: bestScore } : null;
+    }
+
+    static titleCase(id) {
+        return String(id || '').replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+    }
+
+    /** Small deterministic colour pair for spawn eggs, so every mob gets a distinct egg. */
+    static eggColorsFor(id) {
+        let h = 0;
+        for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+        const hsl = (hue, s, l) => {
+            const k = n => (n + hue / 30) % 12;
+            const a = s * Math.min(l, 1 - l);
+            const f = n => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+            return '#' + [f(0), f(8), f(4)].map(v => v.toString(16).padStart(2, '0')).join('');
+        };
+        const hue = h % 360;
+        return { primary: hsl(hue, 0.45, 0.42), secondary: hsl((hue + 150) % 360, 0.55, 0.62) };
+    }
+
+    // Texture name suffixes that are render layers, not the mob's base skin.
+    static get OVERLAY_SUFFIX() {
+        return /(?:^|_)(eyes?|glow|glowing|overlay|emissive|e|layer|saddle|saddled|armou?r|collar|harness|outline|lights?|marking|markings|pattern|spots|decor|chest|chested|bridle|tassel|tassels|ribbon|band|cape|hat|crown|hood|mask)$/;
+    }
+    // Suffixes that describe a state of the same mob (baby, sleeping, ...), used as low-priority textures.
+    static get STATE_SUFFIX() {
+        return /(?:^|_)(baby|child|young|sleeping|sleep|angry|tame|tamed|shiny|sheared|shedding|blood|bloody|spit|moss|mossy|open|closed|attack|attacking|fly|flying|dead|hurt|charged|transforming|pressurized|depressurized|snowy|wet|dry|fat|thin|old)$/;
+    }
+
+    /**
+     * Builds the entity catalog. Candidate ids come from the mod's registry data
+     * (entity.<ns>.<id> lang keys, spawn egg items, entity loot tables) and each id is
+     * matched to its texture, model and animation by score, never by "first substring hit".
+     */
+    static buildEntityCatalog(modInfo, entityDimensions = {}) {
+        const registry = {};
+        const namespaces = new Set([String(modInfo.modId || '').toLowerCase()]);
+        for (const t of modInfo.entityTextures) {
+            const m = t.path.match(/assets\/([^/]+)\//i);
+            if (m) namespaces.add(m[1].toLowerCase());
+        }
+        namespaces.delete('');
+        namespaces.delete('minecraft');
+
+        // --- 1. Candidate ids from registry data -------------------------------------------
+        const candidates = new Map(); // id -> { source, name }
+        const addCandidate = (id, source, name) => {
+            const clean = String(id || '').toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^_+|_+$/g, '');
+            if (!clean || candidates.has(clean)) return;
+            candidates.set(clean, { source, name: name || '' });
+        };
+        for (const [k, v] of Object.entries(modInfo.translations)) {
+            const m = k.match(/^entity\.([a-z0-9_.-]+?)\.([a-z0-9_]+)$/i);
+            if (m && namespaces.has(m[1].toLowerCase())) addCandidate(m[2], 'lang', v);
+        }
+        for (const im of modInfo.itemModels) {
+            const n = im.name.replace(/\.json$/i, '').toLowerCase();
+            const m = n.match(/^(.+)_spawn_egg$/) || n.match(/^spawn_egg_(.+)$/);
+            if (m) addCandidate(m[1], 'spawn_egg');
+        }
+
+        const texList = modInfo.entityTextures.filter(t => !/[/\\]carpet[/\\]/i.test(t.path));
+        const texBase = t => t.name.replace(/\.png$/i, '').toLowerCase();
+
+        const scoreTexture = (id, t) => {
+            const base = texBase(t);
+            const parent = String(t.parentFolder || '').toLowerCase();
+            let s = this.nameScore(id, base);
+            const parentScore = (parent && !/^(entity|entities|mob|mobs|models?|textures)$/.test(parent))
+                ? this.nameScore(id, parent) : 0;
+            if (parentScore >= 90) s = Math.max(s, parentScore - 5);
+            if (s <= 0) return 0;
+            const rest = base.startsWith(id) ? base.slice(id.length) : base;
+            if (this.OVERLAY_SUFFIX.test(rest || base)) s -= 40;
+            else if (this.STATE_SUFFIX.test(rest || base)) s -= 15;
+            return s;
+        };
+        const findTexture = id => {
+            let best = null, bestScore = 59, bestLen = Infinity;
+            for (const t of texList) {
+                const s = scoreTexture(id, t);
+                const len = t.name.length;
+                if (s > bestScore || (s === bestScore && len < bestLen)) { best = t; bestScore = s; bestLen = len; }
+            }
+            return best ? { tex: best, score: bestScore } : null;
+        };
+
+        // loot tables only add an entity when a texture or model clearly belongs to it
+        for (const lt of modInfo.entityLootTables) {
+            const id = lt.name.toLowerCase();
+            if (candidates.has(id)) continue;
+            // catfish_large / guster_red are variants of an already known entity
+            if ([...candidates.keys()].some(c => id.startsWith(c + '_'))) continue;
+            const t = findTexture(id);
+            if (t && t.score >= 85) addCandidate(id, 'loot_table');
+        }
+
+        // Fallbacks for mods without registry data: GeckoLib models, then grouped textures
+        if (candidates.size === 0) {
+            for (const gm of modInfo.geoModels) addCandidate(this.normName(gm.name.replace(/\.geo\.json$/i, '')) && gm.name.replace(/\.geo\.json$/i, '').replace(/\.json$/i, ''), 'geo_model');
+        }
+        if (candidates.size === 0) {
+            for (const t of texList) {
+                const base = texBase(t);
+                if (this.OVERLAY_SUFFIX.test(base) || this.STATE_SUFFIX.test(base)) continue;
+                const parent = String(t.parentFolder || '').toLowerCase();
+                const id = (parent && !/^(entity|entities|mob|mobs|models?|textures)$/.test(parent)) ? parent : base.replace(/_\d+$/, '');
+                addCandidate(id, 'texture');
+            }
+        }
+
+        // --- 2. Resolve assets for each candidate ---------------------------------------------
+        const MC = typeof ModelConverter !== 'undefined' ? ModelConverter : _MC;
+        const BG = typeof BedrockGenerator !== 'undefined' ? BedrockGenerator : null;
+        const isProjectileId = id => /(?:^|_)(arrow|dart|bolt|projectile|spit|bullet|shot|fireball|ball|bomb|echo|bubble|shuriken|spear|harpoon|orb|missile|potion|egg|lasso|grapple|rocket)$/.test(id);
+        const isPartId = id => /(?:^|_)(part|segment|seat|hitbox|dummy|fake|marker)$/.test(id);
+
+        const candidateIds = [...candidates.keys()];
+        for (const [id, cand] of candidates) {
+            let texHit = findTexture(id);
+            // hippo_common / rhino_black are species variants registered as lang keys of one entity:
+            // without a texture of their own they would only become placeholder duplicates.
+            const parentId = candidateIds.find(c => c !== id && id.startsWith(c + '_'));
+            if (parentId && !(texHit && texHit.score >= 90)) continue;
+
+            // Model: GeckoLib/Tabula geo > compiled class > java source
+            let geometry = null, modelSource = '', modelScore = 0;
+            const geoHit = this.bestMatch(id, modInfo.geoModels, g => g.name.replace(/\.geo\.json$/i, ''), 70);
+            const classHit = this.bestMatch(id, modInfo.classModels, c => c.className, 65);
+            const javaHit = this.bestMatch(id, modInfo.javaModels, j => j.name, 70);
+            if (geoHit && (!classHit || geoHit.score >= classHit.score)) {
+                try {
+                    geometry = geoHit.entry.geometry || MC.parseBedrockOrGecko(geoHit.entry.content);
+                    modelSource = 'GeckoLib / Bedrock geometry';
+                    modelScore = geoHit.score;
+                } catch (e) { geometry = null; }
+            }
+            if (!geometry && classHit) {
+                geometry = classHit.entry.geometry;
+                modelSource = 'Java bytecode model';
+                modelScore = classHit.score;
+            }
+            if (!geometry && javaHit) {
+                try {
+                    geometry = MC.parseJava(javaHit.entry.content, id);
+                    if (geometry && geometry.bones && geometry.bones.length) {
+                        modelSource = 'Java source model';
+                        modelScore = javaHit.score;
+                    } else geometry = null;
+                } catch (e) { geometry = null; }
+            }
+
+            // The model file often names the texture folder (villager_helicopter.geo.json -> textures/entity/villager_helicopter/)
+            const modelName = modelSource.startsWith('GeckoLib') ? geoHit.entry.name.replace(/\.geo\.json$/i, '').replace(/\.json$/i, '')
+                : modelSource === 'Java bytecode model' ? classHit.entry.className : '';
+            if (modelName && !(texHit && texHit.score >= 85)) {
+                const mn = this.stripAffixes(this.normName(modelName));
+                const linked = texList.filter(t => {
+                    const base = texBase(t);
+                    if (this.OVERLAY_SUFFIX.test(base)) return false;
+                    return this.normName(t.parentFolder || '') === mn || this.normName(base) === mn;
+                }).sort((x, y) => x.name.length - y.name.length)[0];
+                if (linked) texHit = { tex: linked, score: 80 };
+            }
+            const tex = texHit ? texHit.tex : null;
+
+            // Skip registry entries that have neither a texture nor a model (multipart hitboxes etc.)
+            if (!tex && !geometry) continue;
+            if (isPartId(id) && !(texHit && texHit.score >= 90)) continue;
+
+            const hasModel = !!geometry;
+            if (!geometry) {
+                geometry = this.createModelForMob(id, id);
+                modelSource = 'Placeholder model';
+            } else {
+                geometry = JSON.parse(JSON.stringify(geometry));
+            }
+            geometry.identifier = `geometry.${id}`;
+
+            const dim = entityDimensions[id] || entityDimensions[id.replace(/_/g, '')];
+            if (dim) {
+                geometry.collision_width = dim.width;
+                geometry.collision_height = dim.height;
+            }
+
+            // Animations: GeckoLib animation JSON or Java AnimationDefinition with a matching name
+            let animations = null;
+            const animHit = this.bestMatch(id, modInfo.animationFiles, a => a.name.replace(/\.animations?\.json$/i, '').replace(/\.json$/i, ''), 70);
+            if (animHit) {
+                try { animations = MC.convertAnimationToBedrock(animHit.entry.content, id); } catch (e) { animations = null; }
+            }
+            if (!animations) {
+                const jaHit = this.bestMatch(id, modInfo.javaAnimations, a => a.name.replace(/animations?\.java$/i, '').replace(/\.java$/i, ''), 70);
+                if (jaHit) {
+                    try { animations = MC.convertAnimationToBedrock(jaHit.entry.content, id); } catch (e) { animations = null; }
+                }
+            }
+            if (animations && (!animations.animations || Object.keys(animations.animations).length === 0)) animations = null;
+
+            // Skin variants: crocodile_0 / crocodile_1, banana_slug/banana_slug_2, ...
+            const variants = [];
+            if (tex) {
+                const base = texBase(tex);
+                const stem = base.replace(/_?\d+$/, '');
+                for (const t of texList) {
+                    if (t === tex) continue;
+                    const b = texBase(t);
+                    const sameFolder = t.parentFolder && t.parentFolder === tex.parentFolder;
+                    const m = b.match(/^(.*?)_?(\d+)$/);
+                    if (m && m[1] === stem && (sameFolder || t.path.replace(/[^/]+$/, '') === tex.path.replace(/[^/]+$/, ''))) {
+                        variants.push(t);
+                    }
+                }
+                variants.sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }));
+            }
+
+            const name = modInfo.translations[`entity.${modInfo.modId}.${id}`] || cand.name || this.titleCase(id);
+            const archetype = BG ? BG.detectMobArchetype(id, name) : 'passive';
+
+            registry[id] = {
+                id,
+                name,
+                modid: modInfo.modId || 'convertedmod',
+                source: cand.source,
+                archetype,
+                texturePath: tex ? tex.path : `textures/entity/${id}.png`,
+                textureUrl: tex ? tex.url : null,
+                textureData: tex ? tex.data : null,
+                textureName: tex ? tex.name : `${id}.png`,
+                textureScore: texHit ? texHit.score : 0,
+                variants: variants.length ? [tex, ...variants].map(t => ({ name: t.name, path: t.path, url: t.url, data: t.data })) : [],
+                modelSource,
+                modelScore,
+                geometry,
+                hasModel,
+                animations,
+                hasAnimation: !!animations,
+                isProjectile: isProjectileId(id),
+                spawnEggColors: this.eggColorsFor(id)
+            };
+        }
+
+        // Missing textures get a generated placeholder so the add-on still loads
+        for (const ent of Object.values(registry)) {
+            if (!ent.textureData) {
+                ent.textureData = this.generatePlaceholderPng(64, ent.spawnEggColors.primary);
+                ent.textureUrl = null;
+                ent.texturePlaceholder = true;
+            }
+        }
+        return registry;
     }
 
     /**
@@ -3216,113 +3148,97 @@ class ModParser {
     }
 
     /**
-     * Generates a 16x16 PNG binary buffer for a Minecraft Spawn Egg using base and spot hex colors.
+     * Encodes RGBA pixels as a PNG (stored/uncompressed deflate blocks, works without DOM or zlib).
+     * pixel(x, y) must return [r, g, b, a].
      */
-    static generateSpawnEggPng(baseHex = '#4f46e5', spotHex = '#10b981') {
-        const EGG_MAP = [
-            "....XXXXXXXX....",
-            "...X11111111X...",
-            "..X1122111111X..",
-            ".X112222112211X.",
-            ".X112222122221X.",
-            "X11112211222211X",
-            "X12211111122111X",
-            "X22221111111111X",
-            "X22221122111221X",
-            "X12211222212222X",
-            "X11111222212222X",
-            ".X111112211122X.",
-            ".X111111111111X.",
-            "..X1111111111X..",
-            "...X11111111X...",
-            "....XXXXXXXX...."
-        ];
-
-        const hexToRgb = hex => {
-            hex = (hex || '#4f46e5').replace('#', '');
-            if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
-            const num = parseInt(hex, 16) || 0;
-            return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
-        };
-
-        const base = hexToRgb(baseHex);
-        const spot = hexToRgb(spotHex);
-        const border = [Math.max(0, base[0] - 65), Math.max(0, base[1] - 65), Math.max(0, base[2] - 65)];
-
-        const rawData = new Uint8Array(16 * 65);
-        let offset = 0;
-        for (let y = 0; y < 16; y++) {
-            rawData[offset++] = 0; // Filter: None
-            for (let x = 0; x < 16; x++) {
-                const char = EGG_MAP[y][x];
-                let c = [0, 0, 0, 0];
-                if (char === 'X') c = [border[0], border[1], border[2], 255];
-                else if (char === '2') c = [spot[0], spot[1], spot[2], 255];
-                else if (char === '1') c = [base[0], base[1], base[2], 255];
-                rawData[offset++] = c[0];
-                rawData[offset++] = c[1];
-                rawData[offset++] = c[2];
-                rawData[offset++] = c[3];
+    static encodePng(width, height, pixel) {
+        const rowLen = width * 4 + 1;
+        const raw = new Uint8Array(rowLen * height);
+        for (let y = 0; y < height; y++) {
+            raw[y * rowLen] = 0;
+            for (let x = 0; x < width; x++) {
+                const c = pixel(x, y);
+                raw.set([c[0] & 255, c[1] & 255, c[2] & 255, c[3] == null ? 255 : c[3] & 255], y * rowLen + 1 + x * 4);
             }
         }
+        const crcTable = ModParser._crcTable || (ModParser._crcTable = (() => {
+            const t = new Uint32Array(256);
+            for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c; }
+            return t;
+        })());
+        const crc32 = (buf) => { let c = 0xFFFFFFFF; for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
 
-        const crcTable = new Uint32Array(256);
-        for (let n = 0; n < 256; n++) {
-            let c = n;
-            for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
-            crcTable[n] = c;
+        // zlib stream made of stored deflate blocks (max 65535 bytes each)
+        const blocks = Math.max(1, Math.ceil(raw.length / 65535));
+        const zlib = new Uint8Array(2 + raw.length + blocks * 5 + 4);
+        let o = 0;
+        zlib[o++] = 0x78; zlib[o++] = 0x01;
+        for (let b = 0; b < blocks; b++) {
+            const start = b * 65535;
+            const len = Math.min(65535, raw.length - start);
+            zlib[o++] = b === blocks - 1 ? 1 : 0;
+            zlib[o++] = len & 255; zlib[o++] = (len >> 8) & 255;
+            zlib[o++] = ~len & 255; zlib[o++] = (~len >> 8) & 255;
+            zlib.set(raw.subarray(start, start + len), o); o += len;
         }
-        const crc32 = (buf, start, len) => {
-            let c = 0xFFFFFFFF;
-            for (let i = start; i < start + len; i++) c = crcTable[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
-            return (c ^ 0xFFFFFFFF) >>> 0;
-        };
-
         let s1 = 1, s2 = 0;
-        for (let i = 0; i < rawData.length; i++) {
-            s1 = (s1 + rawData[i]) % 65521;
-            s2 = (s2 + s1) % 65521;
-        }
+        for (let i = 0; i < raw.length; i++) { s1 = (s1 + raw[i]) % 65521; s2 = (s2 + s1) % 65521; }
         const adler = ((s2 << 16) | s1) >>> 0;
+        zlib[o++] = adler >>> 24; zlib[o++] = (adler >> 16) & 255; zlib[o++] = (adler >> 8) & 255; zlib[o++] = adler & 255;
 
-        const len = rawData.length;
-        const nlen = (~len) & 0xFFFF;
-        const zlibLen = 2 + 5 + len + 4;
-        const zlibData = new Uint8Array(zlibLen);
-        zlibData[0] = 0x78; zlibData[1] = 0x01; zlibData[2] = 0x01;
-        zlibData[3] = len & 0xFF; zlibData[4] = (len >> 8) & 0xFF;
-        zlibData[5] = nlen & 0xFF; zlibData[6] = (nlen >> 8) & 0xFF;
-        zlibData.set(rawData, 7);
-        zlibData[7 + len] = (adler >> 24) & 0xFF;
-        zlibData[8 + len] = (adler >> 16) & 0xFF;
-        zlibData[9 + len] = (adler >> 8) & 0xFF;
-        zlibData[10 + len] = adler & 0xFF;
-
-        const png = new Uint8Array(8 + 25 + (12 + zlibLen) + 12);
+        const chunk = (type, data) => {
+            const out = new Uint8Array(12 + data.length);
+            const dv = new DataView(out.buffer);
+            dv.setUint32(0, data.length);
+            for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+            out.set(data, 8);
+            dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+            return out;
+        };
+        const ihdr = new Uint8Array(13);
+        const hv = new DataView(ihdr.buffer);
+        hv.setUint32(0, width); hv.setUint32(4, height);
+        ihdr.set([8, 6, 0, 0, 0], 8);
+        const parts = [new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), chunk('IHDR', ihdr), chunk('IDAT', zlib), chunk('IEND', new Uint8Array(0))];
+        const total = parts.reduce((n, p) => n + p.length, 0);
+        const png = new Uint8Array(total);
         let p = 0;
-        png.set([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], p); p += 8;
-
-        // IHDR
-        png.set([0, 0, 0, 13], p); p += 4;
-        const ihdrType = p;
-        png.set([0x49, 0x44, 0x48, 0x52, 0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0], p); p += 17;
-        const ihdrCrc = crc32(png, ihdrType, 17);
-        png[p++] = (ihdrCrc >> 24) & 0xFF; png[p++] = (ihdrCrc >> 16) & 0xFF;
-        png[p++] = (ihdrCrc >> 8) & 0xFF; png[p++] = ihdrCrc & 0xFF;
-
-        // IDAT
-        png.set([(zlibLen >> 24) & 0xFF, (zlibLen >> 16) & 0xFF, (zlibLen >> 8) & 0xFF, zlibLen & 0xFF], p); p += 4;
-        const idatType = p;
-        png.set([0x49, 0x44, 0x48, 0x54], p); p += 4;
-        png.set(zlibData, p); p += zlibLen;
-        const idatCrc = crc32(png, idatType, 4 + zlibLen);
-        png[p++] = (idatCrc >> 24) & 0xFF; png[p++] = (idatCrc >> 16) & 0xFF;
-        png[p++] = (idatCrc >> 8) & 0xFF; png[p++] = idatCrc & 0xFF;
-
-        // IEND
-        png.set([0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82], p);
-
+        for (const part of parts) { png.set(part, p); p += part.length; }
         return png;
+    }
+
+    static hexToRgb(hex) {
+        hex = String(hex || '#4f46e5').replace('#', '');
+        if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
+        const num = parseInt(hex, 16) || 0;
+        return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+    }
+
+    static generateSpawnEggPng(baseHex = '#4f46e5', spotHex = '#10b981') {
+        const EGG_MAP = [
+            "....XXXXXXXX....", "...X11111111X...", "..X1122111111X..", ".X112222112211X.",
+            ".X112222122221X.", "X11112211222211X", "X12211111122111X", "X22221111111111X",
+            "X22221122111221X", "X12211222212222X", "X11111222212222X", ".X111112211122X.",
+            ".X111111111111X.", "..X1111111111X..", "...X11111111X...", "....XXXXXXXX...."
+        ];
+        const base = this.hexToRgb(baseHex);
+        const spot = this.hexToRgb(spotHex);
+        const border = base.map(v => Math.max(0, v - 65));
+        return this.encodePng(16, 16, (x, y) => {
+            const ch = EGG_MAP[y][x];
+            if (ch === 'X') return [...border, 255];
+            if (ch === '2') return [...spot, 255];
+            if (ch === '1') return [...base, 255];
+            return [0, 0, 0, 0];
+        });
+    }
+
+    /** Checkered placeholder texture used when a mod asset has no texture of its own. */
+    static generatePlaceholderPng(size = 16, hex = '#9aa0a6') {
+        const a = this.hexToRgb(hex);
+        const b = a.map(v => Math.max(0, v - 40));
+        const cell = Math.max(1, size / 4);
+        return this.encodePng(size, size, (x, y) => ((Math.floor(x / cell) + Math.floor(y / cell)) % 2 ? [...a, 255] : [...b, 255]));
     }
 
     /**
@@ -3429,9 +3345,20 @@ class ModParser {
         };
 
         // 2. Process all Item Models (assets/<modid>/models/item/*.json)
+        const blockIds = new Set((modInfo.blocks || []).map(b => b.id));
+        const seenItems = new Set();
         for (const im of modInfo.itemModels || []) {
             const cleanId = im.name.replace(/\.json$/i, '').toLowerCase();
             const json = im.json || {};
+            if (seenItems.has(cleanId)) continue;
+            seenItems.add(cleanId);
+            // Spawn eggs are generated from the converted entities (client_entity spawn_egg)
+            if (/(^spawn_egg_|_spawn_egg$)/.test(cleanId)) continue;
+            // Block items: a Bedrock block already provides its own item
+            if (blockIds.has(cleanId)) continue;
+            // Sub-models used by item overrides (bow pulling frames, etc.) are not items
+            if (/_(pulling|charged|cast|blocking|throwing|open|closed|empty|filled)(_\d+)?$/.test(cleanId) &&
+                (modInfo.itemModels || []).some(o => o !== im && cleanId.startsWith(o.name.replace(/\.json$/i, '').toLowerCase() + '_'))) continue;
             let is3D = false;
             let geometry = null;
             let textureName = '';
@@ -3446,26 +3373,13 @@ class ModParser {
                 if (parentModel && parentModel.json && Array.isArray(parentModel.json.elements) && parentModel.json.elements.length > 0) {
                     is3D = true;
                     geometry = ModelConverter.parseMinecraftJsonModel(parentModel.json, cleanId);
-                } else {
-                    // Check if parent references a converted block model
-                    const blockRef = parentPath.split('/').pop().toLowerCase();
-                    const matchedBlock = (modInfo.blocks || []).find(b => b.id === blockRef || b.id === cleanId || b.name.toLowerCase() === blockRef);
-                    if (matchedBlock && matchedBlock.is3D && matchedBlock.geometry) {
-                        is3D = true;
-                        geometry = matchedBlock.geometry;
-                    } else if (json.parent.startsWith('minecraft:block/') || json.parent.startsWith('minecraft:item/')) {
-                        const tmplGeo = ModelConverter.generateVanillaTemplateModel(json.parent, json.textures || {}, cleanId);
-                        if (tmplGeo) {
-                            is3D = true;
-                            geometry = tmplGeo;
-                        }
-                    }
                 }
+                // item/generated and item/handheld are flat sprites: they stay 2D icons in Bedrock
             }
 
-            // Check if there is a 3D Java class model or Geo model matching this item
-            if (!geometry) {
-                geometry = find3DClassModel(cleanId) || findGeoModel(cleanId);
+            // Items rendered by Java code (builtin/entity) may have a GeckoLib model with the same name
+            if (!geometry && /builtin\/entity$/.test(String(json.parent || ''))) {
+                geometry = findGeoModel(cleanId);
                 if (geometry) is3D = true;
             }
 
@@ -3741,55 +3655,6 @@ class ModParser {
 
             items.push(itemObj);
             itemMap[cleanId] = itemObj;
-        }
-
-        // 3. Discover Block Items with 3D Models not already in items
-        for (const bm of modInfo.blockModels || []) {
-            const cleanId = bm.name.replace(/\.json$/i, '').toLowerCase();
-            if (!itemMap[cleanId]) {
-                let is3D = false;
-                let geometry = null;
-                if (bm.json && Array.isArray(bm.json.elements) && bm.json.elements.length > 0) {
-                    is3D = true;
-                    geometry = ModelConverter.parseMinecraftJsonModel(bm.json, cleanId);
-                } else {
-                    geometry = find3DClassModel(cleanId) || findGeoModel(cleanId);
-                    if (geometry) is3D = true;
-                }
-
-                if (is3D && geometry) {
-                    const matchedTex = findItemTexture(cleanId, cleanId);
-                    const langKey = `block.${modInfo.modId}.${cleanId}`;
-                    const displayName = modInfo.translations[langKey] || cleanId.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                    const itemRecipes = recipesByResult[cleanId] || [];
-
-                    const blockItem = {
-                        id: cleanId,
-                        name: cleanId,
-                        displayName: displayName,
-                        modid: modInfo.modId,
-                        is3D: true,
-                        geometry: geometry,
-                        textureUrl: matchedTex ? matchedTex.url : null,
-                        textureData: matchedTex ? matchedTex.data : null,
-                        textureName: matchedTex ? matchedTex.name.replace(/\.png$/i, '') : cleanId,
-                        category: '3D Block Item',
-                        itemType: 'block_item',
-                        wearableSlot: null,
-                        foil: false,
-                        recipes: itemRecipes,
-                        hasRecipe: itemRecipes.length > 0,
-                        isFood: false,
-                        food: null,
-                        tool: null,
-                        armor: null,
-                        maxStackSize: 64,
-                        rawModel: bm.json
-                    };
-                    items.push(blockItem);
-                    itemMap[cleanId] = blockItem;
-                }
-            }
         }
 
         return items;
@@ -4153,9 +4018,7 @@ class ModParser {
                 if (cAlpha === cleanIdAlpha ||
                     cAlpha === `${cleanIdAlpha}block` ||
                     `${cAlpha}block` === cleanIdAlpha ||
-                    cAlpha === cleanIdAlpha.replace(/block$/, '') ||
-                    cleanIdAlpha.includes(cAlpha) ||
-                    cAlpha.includes(cleanIdAlpha)) {
+                    cAlpha === cleanIdAlpha.replace(/block$/, '')) {
                     return cm.geometry;
                 }
             }
@@ -4198,13 +4061,59 @@ class ModParser {
             return 'stone';
         };
 
-        // ---- process each block model (assets/<modid>/models/block/*.json) ----
+        // ---- resolve the list of real blocks ----
+        // Blockstates are the source of truth: every registered block has one, while models/block/
+        // also holds sub-models (bubbles, _on, _inventory, templates) that are not blocks.
+        const modelByRef = {};
         for (const bm of modInfo.blockModels || []) {
-            const cleanId = bm.name.replace(/\.json$/i, '').toLowerCase();
+            const m = (bm.path || '').match(/assets\/([^/]+)\/models\/(.+)\.json$/i);
+            if (m) modelByRef[`${m[1]}:${m[2]}`.toLowerCase()] = bm;
+        }
+        const resolveModelRef = ref => {
+            if (!ref || typeof ref !== 'string') return null;
+            let r = ref.toLowerCase();
+            if (!r.includes(':')) r = `minecraft:${r}`;
+            return modelByRef[r] || modelByRef[r.replace(':block/', ':blocks/')] || null;
+        };
+        const stateModelRef = json => {
+            if (!json) return null;
+            if (json.variants && typeof json.variants === 'object') {
+                const v = Object.values(json.variants)[0];
+                const e = Array.isArray(v) ? v[0] : v;
+                return e && e.model;
+            }
+            if (Array.isArray(json.multipart)) {
+                for (const part of json.multipart) {
+                    const a = Array.isArray(part.apply) ? part.apply[0] : part.apply;
+                    if (a && a.model) return a.model;
+                }
+            }
+            return null;
+        };
+        const blockEntries = [];
+        if ((modInfo.blockStates || []).length > 0) {
+            for (const bs of modInfo.blockStates) {
+                const id = bs.name.replace(/\.json$/i, '').toLowerCase();
+                const ref = stateModelRef(bs.json);
+                const bm = resolveModelRef(ref) ||
+                           (modInfo.blockModels || []).find(b => b.name.replace(/\.json$/i, '').toLowerCase() === id) ||
+                           { name: `${id}.json`, path: '', json: (ref && /^minecraft:/i.test(ref)) ? { parent: ref } : null };
+                blockEntries.push({ id, bm });
+            }
+        } else {
+            for (const bm of modInfo.blockModels || []) {
+                blockEntries.push({ id: bm.name.replace(/\.json$/i, '').toLowerCase(), bm });
+            }
+        }
+        const FULL_CUBE_PARENT = /^(?:minecraft:)?(?:block\/)?(cube|cube_all|cube_column|cube_column_horizontal|cube_bottom_top|cube_top|orientable|orientable_with_bottom|orientable_vertical|leaves|cube_mirrored_all|cube_directional)$/i;
+
+        // ---- process each block ----
+        for (const { id: cleanId, bm } of blockEntries) {
             if (blockMap[cleanId]) continue;
 
             let geometry = null;
             let is3D = false;
+            let faceTextures = null;
 
             // 1. Try JSON block model elements first
             if (bm.json && Array.isArray(bm.json.elements) && bm.json.elements.length > 0) {
@@ -4229,14 +4138,38 @@ class ModParser {
                 }
             }
 
+            // Plain cubes stay full Bedrock blocks (minecraft:geometry.full_block) with per-face textures
+            const isFullCube = !!(bm.json && !Array.isArray(bm.json.elements) && FULL_CUBE_PARENT.test(bm.json.parent || ''));
+            if (isFullCube) {
+                geometry = null;
+                is3D = false;
+                const t = bm.json.textures || {};
+                const pick = (...keys) => {
+                    for (const k of keys) {
+                        let v = t[k];
+                        for (let i = 0; i < 4 && typeof v === 'string' && v.startsWith('#'); i++) v = t[v.slice(1)];
+                        if (typeof v === 'string') { const tex = findBlockTexture(v.split(':').pop().split('/').pop()); if (tex) return tex; }
+                    }
+                    return null;
+                };
+                const all = pick('all', 'side', 'texture', 'particle');
+                const up = pick('top', 'end', 'up', 'all') || all;
+                const down = pick('bottom', 'end', 'down', 'all') || all;
+                const side = pick('side', 'all') || all;
+                const front = pick('front') || side;
+                if (up || down || side) {
+                    faceTextures = { up, down, north: front, south: side, east: side, west: side };
+                }
+            }
+
             // 2. Try Java class model
-            if (!geometry) {
+            if (!geometry && !isFullCube) {
                 geometry = find3DClassModel(cleanId);
                 if (geometry) is3D = true;
             }
 
             // 3. Try GeckoLib block model
-            if (!geometry) {
+            if (!geometry && !isFullCube) {
                 geometry = findGeoModel(cleanId);
                 if (geometry) is3D = true;
             }
@@ -4284,6 +4217,7 @@ class ModParser {
                 isBlock: true,
                 is3D,
                 geometry,
+                faceTextures,
                 textureUrl: matchedTex ? matchedTex.url : null,
                 textureData: matchedTex ? matchedTex.data : null,
                 textureName: matchedTex ? matchedTex.name.replace(/\.png$/i, '') : cleanId,
@@ -4356,7 +4290,7 @@ class ModParser {
         }
 
         // Also pick up any block loot tables that don't have an associated block model (data-only blocks)
-        for (const lt of modInfo.blockLootTables || []) {
+        for (const lt of ((modInfo.blockStates || []).length ? [] : (modInfo.blockLootTables || []))) {
             const cleanId = lt.name.replace(/\.json$/i, '').toLowerCase();
             if (blockMap[cleanId]) continue;
 

@@ -1,89 +1,77 @@
-# Minecraft Java to Bedrock Mod & Entity Converter
+# ModEngine: Java to Bedrock Mod Converter
 
+[![CI](https://github.com/cristoparker/mcmodengine/actions/workflows/ci.yml/badge.svg)](https://github.com/cristoparker/mcmodengine/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Minecraft Versions](https://img.shields.io/badge/Minecraft-Java%20%26%20Bedrock-brightgreen.svg)]()
-[![Platform](https://img.shields.io/badge/Platform-Web%20%7C%20Zero--Install-orange.svg)]()
 
-A modern, minimalist, zero-install Web UI tool to convert **Minecraft Forge & NeoForge Java mods** directly into fully working **Minecraft Bedrock Edition Add-ons** (Resource Packs & Behavior Packs).
+Convert Minecraft Java Edition mods (Forge, NeoForge, Fabric, Quilt) into Bedrock Edition add-ons, right in the browser. Drop a `.jar`, pick what to convert, and download one `.mcaddon` with a resource pack and a behavior pack. Nothing is uploaded; it is a static site with no server.
 
-Compatible with [Blockbench](https://github.com/JannisX11/blockbench) and [Bridge](https://github.com/bridge-core/bridge.).
+## What gets converted
 
----
+| Java | Bedrock |
+| --- | --- |
+| Entities from the mod's registry (lang keys, spawn eggs) | Client entity, geometry, animations, controllers, render controller, server entity, spawn egg, spawn rule |
+| GeckoLib / Bedrock `.geo.json`, compiled Java models (`.class`), Java model sources | `geometry.<namespace>.<id>` (1.12.0 format) |
+| GeckoLib and Java `AnimationDefinition` animations | Bedrock animations, plus generated walk/idle when there are none |
+| Texture variants (`fox_1.png`, `fox_2.png`) | `minecraft:variant` with a per-entity render controller |
+| AI goals from bytecode | The closest vanilla Bedrock behaviors (unsupported ones are dropped and reported) |
+| Items (food, tools, armor, bows, shields, throwables) | 1.21 items with icons, attachables for 3D items |
+| Blocks from blockstates (full cubes and custom shapes) | 1.21 blocks with per-face textures, geometry, loot |
+| Shaped, shapeless, smelting, stonecutting and smithing recipes | Bedrock recipes (tags mapped, unknown items skipped) |
+| Entity and block loot tables | Bedrock loot tables |
 
-## Highlights
+Every identifier, texture path and atlas key is namespaced so converted content never overwrites vanilla files.
 
-- **Minimalist White Theme UI**: Clean, high-contrast, distraction-free interface built with Vanilla HTML, CSS, and JavaScript.
-- **Direct Forge & NeoForge Mod Loading**: Drag & drop `.jar` or `.zip` archives. The app automatically inspects mod metadata (`neoforge.mods.toml` / `mods.toml`), localizations (`en_us.json`), block/item models, and textures.
-- **Mod Asset Browser**:
-  - **Entities Tab**: Visual entity cards with auto-detected textures, names, and 1-click conversion.
-  - **Textures Tab**: High-resolution gallery of entity, block, and item textures.
-  - **Blocks & Items Tab**: Catalog of block and item model definitions.
-  - **Raw Files Tab**: Interactive archive file explorer.
-- **Interactive 3D Viewport**:
-  - Orbit, pan, and zoom controls.
-  - Solid & Wireframe modes.
-  - Real-time procedural walk and idle animation preview.
-- **Automated Animation Generator**:
-  - Automatically identifies skeleton limbs (`head`, `body`, `legs`, `wings`, `tail`).
-  - Generates opposing sinusoidal walk cycles (`query.modified_distance_moved`).
-  - Generates head tracking for idle states (`query.target_x_rotation`, `query.target_y_rotation`).
-- **Complete Bedrock Behavior Pack Generator**:
-  - Generates natural wandering, random stroll, float on water, panic when attacked, and looking at players.
-  - Dynamic collision boxes calculated from 3D geometry bounds.
-- **1-Click Bedrock Addon Export**:
-  - Export **`.mcaddon`** (double-click to install directly into Minecraft Bedrock).
-  - Export **`.mcpack`** for Resource Pack and Behavior Pack separately.
-  - Export **`.geo.json`** for direct editing in Blockbench.
-- **Zero Installation**: Runs 100% in your browser using client-side in-memory extraction (JSZip). No Node.js, Python, or command-line tools required.
+Java code can't run on Bedrock. Custom abilities, GUIs, dimensions and world generation are not converted. Mobs without a model get a simple placeholder model, and mobs without a texture get a placeholder texture. The **Report** tab lists everything that needs attention.
 
----
+## Use it
 
-## Repository Structure
+Open the hosted page, or run it locally:
 
-```
-java-to-bedrock-mod-converter/
-├── src/
-│   └── ModelConverter.cs        # Standalone C# CLI Model & Bytecode Converter
-├── build.bat                    # Compiles ModelConverter.cs via built-in Windows csc.exe
-├── index.html                   # Main Web Application
-├── css/
-│   └── app.css                  # Minimalist white theme stylesheet
-├── js/
-│   ├── app.js                   # Application controller & UI events
-│   ├── mod-parser.js            # Forge / NeoForge JAR inspector & asset extractor
-│   ├── model-converter.js       # Java .class bytecode / .java / GeckoLib model converter
-│   ├── bedrock-generator.js     # Resource Pack & Behavior Pack addon generator
-│   └── viewport3d.js            # Interactive 3D Canvas visualizer with anim preview
-├── lib/
-│   └── jszip.min.js             # Bundled offline PKZIP / JAR library
-├── LICENSE                      # MIT License
-└── README.md                    # Documentation
+```powershell
+python -m http.server 8765
 ```
 
----
+Then open http://localhost:8765. Opening `index.html` straight from disk also works, but parsing then runs on the main thread instead of in a Web Worker.
 
-## How to Use
+1. Drop a mod `.jar` on the page.
+2. Check the **Mobs**, **Items** and **Blocks** tabs. Everything is selected; click a card to leave it out, or **3D** to preview its model.
+3. Set the add-on name and namespace if you want, then press **Convert to .mcaddon**.
+4. Open the `.mcaddon` to import it into Minecraft and turn on the behavior pack in your world.
 
-### Web Application (Zero Install)
-1. Double-click `index.html` to open the app in any modern web browser (Edge, Chrome, Firefox, Brave, Safari).
-2. Drag and drop any **Forge** or **NeoForge** mod `.jar` file into the upload dropzone.
-3. Browse the detected **Entities**, **Textures**, and **Blocks**.
-4. Click **Inspect 3D** on an entity to view its model, inspect bones, and preview walk animations.
-5. Configure behavior parameters (Movement Speed, Health, Collision Box).
-6. Click **Download .mcaddon** to get a ready-to-play Minecraft Bedrock add-on!
+## Hosting
 
-### Command Line Tool (CLI)
-Compile using built-in Windows compiler:
-```cmd
-build.bat
+The site is plain static files: `index.html`, `css/`, `js/`, `lib/` and `assets/`. Copy them to any static host. The CI workflow publishes them to GitHub Pages on every push to `main` once the tests pass (enable Pages with source "GitHub Actions" in the repository settings).
+
+## Development
+
 ```
-Convert any Java entity model (`.java` or `.class`):
-```cmd
-java2bedrock ModelNewSheep.class sheep.geo.json
+index.html               page markup
+css/app.css              styles (same visual language as mcaddon.net)
+js/app.js                UI controller
+js/mod-parser.js         reads the jar: metadata, lang, textures, models, entity catalog, items, blocks
+js/parser-worker.js      runs the parser in a Web Worker
+js/model-converter.js    Java bytecode / source / GeckoLib models and animations to Bedrock
+js/behavior-analyzer.js  maps Java AI goals to Bedrock behavior components
+js/bedrock-generator.js  writes the resource pack, behavior pack and .mcaddon
+js/viewport3d.js         canvas 3D preview
+tests/                   Node tests: synthetic fixture mod, end-to-end generation, structural validator
+src/ModelConverter.cs    older standalone C# model converter (not used by the web app)
 ```
 
----
+Run the tests (Node 18 or newer):
+
+```powershell
+npm test
+```
+
+The tests build a small synthetic mod in memory, convert it and check the result with `tests/validate.js`, which looks for broken references between files (geometry, textures, animations, controllers, atlases, recipes, loot, spawn rules, lang). To also test real mods from your disk:
+
+```powershell
+$env:MOD_JARS="C:\mods\alexsmobs.jar;C:\mods\othermod.jar"; npm test
+```
+
+You can validate any unpacked add-on too: `node tests/validate.js <folder with *_RP and *_BP>`.
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+MIT. Converting a mod does not change its license: check it before you share a converted pack.
