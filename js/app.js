@@ -18,6 +18,8 @@
     };
     let viewport = null;
     let toastTimer = null;
+    let followTimer = null;
+    const FOLLOW_URL = 'https://x.com/devsuki404';
 
     const LISTS = {
         entities: () => (state.mod && state.mod.entities) || [],
@@ -46,6 +48,9 @@
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        // then send the visitor to the author's X page (the short wait lets the browser start saving the file first)
+        clearTimeout(followTimer);
+        followTimer = setTimeout(() => window.location.assign(FOLLOW_URL), 1500);
     }
 
     // "Building your add-on" overlay while the packs are written and zipped
