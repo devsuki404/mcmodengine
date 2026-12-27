@@ -29,6 +29,8 @@ h3{font-size:20px;font-weight:900}
 .pubnav nav a{padding:10px 20px;border-radius:999px;font-weight:800;color:var(--muted)}
 .pubnav nav a:hover{color:var(--ink)}
 .pubnav nav a.on{background:var(--ink);color:#fff}
+.pubnav nav a.follow{border:1px solid var(--ink);color:var(--ink);white-space:nowrap}
+.pubnav nav a.follow:hover{background:var(--ink);color:#fff}
 .logo{display:flex;align-items:center;gap:12px;font-weight:900;font-size:26px}
 .logo i{width:44px;height:44px;border-radius:11px;background:var(--green);display:grid;place-items:center;flex:none}
 .logo i:after{content:"";width:18px;height:18px;border-radius:6px;background:var(--ink)}
@@ -162,6 +164,8 @@ h3{font-size:20px;font-weight:900}
 @media(max-width:860px){
   .pub{padding:0 16px}
   .pubnav nav a:not(.on){display:none}
+  .pubnav nav a.follow:not(.on){display:block}
+  .pubnav nav a.on{display:none}
   .lhead h1{font-size:32px}.llead{font-size:17px}
   .card{padding:20px}
   .grid2,.howgrid{grid-template-columns:1fr}
