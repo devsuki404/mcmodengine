@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<script>/* downloads need an mcaddon.net account, so the GitHub Pages copy leads to the real page */if(/\.github\.io$/.test(location.hostname))location.replace("https://mcaddon.net/mod-converter/"+location.hash)</script>
 <title>Convert Minecraft Java to Bedrock addons</title>
 <meta name="description" content="Free tool to convert Minecraft Java mods to Bedrock addons. Turn Forge, NeoForge, Fabric and Quilt .jar mods into a .mcaddon with mobs, items and blocks.">
 <meta name="keywords" content="minecraft java to bedrock converter, convert java mods to bedrock, java mod to mcaddon, forge to bedrock, fabric to bedrock, mod converter, bedrock addon maker">
@@ -130,7 +131,7 @@
     "name": "Is the Java to Bedrock converter free?",
     "acceptedAnswer": {
      "@type": "Answer",
-     "text": "Yes. Mod Converter is free, needs no account and has no download limits. It is open source on GitHub."
+     "text": "Yes. Mod Converter is free and has no download limits. You only need a free mcaddon.net account to download the converted add-on. It is open source on GitHub."
     }
    },
    {
@@ -410,7 +411,7 @@
       <div class="sechead faqhead" id="faq"><h2>Frequently asked questions</h2></div>
       <div class="faq">
         <details class="faqitem"><summary><h3>Can I convert Minecraft Java mods to Bedrock?</h3></summary><p>Yes, for content. Mod Converter turns the mobs, items, blocks, textures, 3D models, recipes and loot tables of a Java mod into a Bedrock add-on (.mcaddon). Java code itself cannot run on Bedrock, so special abilities, custom AI, GUIs and dimensions become the closest vanilla Bedrock behavior or are left out.</p></details>
-        <details class="faqitem"><summary><h3>Is the Java to Bedrock converter free?</h3></summary><p>Yes. Mod Converter is free, needs no account and has no download limits. It is open source on GitHub.</p></details>
+        <details class="faqitem"><summary><h3>Is the Java to Bedrock converter free?</h3></summary><p>Yes. Mod Converter is free and has no download limits. You only need a free mcaddon.net account to download the converted add-on. It is open source on GitHub.</p></details>
         <details class="faqitem"><summary><h3>Is my mod uploaded to a server?</h3></summary><p>No. The whole conversion runs in your browser. The mod file never leaves your device.</p></details>
         <details class="faqitem"><summary><h3>Which mod loaders and versions are supported?</h3></summary><p>Forge, NeoForge, Fabric and Quilt mods, from Minecraft 1.12 up to the latest versions. Models made with GeckoLib, Citadel, Tabula, Java model classes and JSON block models are read.</p></details>
         <details class="faqitem"><summary><h3>How do I install the converted .mcaddon?</h3></summary><p>On Windows, Android and iOS open the .mcaddon file and Minecraft imports both packs. Then create or edit a world, turn on the behavior pack under Behavior Packs, and the resource pack is added with it.</p></details>
@@ -451,6 +452,18 @@
   </div>
 </div>
 
+<!-- Back from signing in: the add-on converted before is still here -->
+<div class="modal" id="ready" hidden>
+  <div class="modalcard" role="dialog" aria-modal="true" aria-labelledby="readyTitle" style="width:min(460px,100%)">
+    <div class="row between modaltop">
+      <div class="grow"><h3 id="readyTitle">Your add-on is ready</h3><p class="hint" id="readyName" style="overflow-wrap:anywhere"></p></div>
+      <button class="btn ico" id="readyClose" type="button" aria-label="Close">✕</button>
+    </div>
+    <button class="btn green" id="readyMain" type="button">Download .mcaddon</button>
+    <div class="row"><button class="btn grow" id="readyRp" type="button">Resource pack</button><button class="btn grow" id="readyBp" type="button">Behavior pack</button></div>
+  </div>
+</div>
+
 <!-- Shown while the add-on is being built -->
 <div class="loader over" id="building" role="status" aria-live="polite" hidden>
   <div class="cubes"><i></i><i></i><i></i></div>
@@ -467,7 +480,7 @@
 <script src="js/bedrock-generator.js?v=5"></script>
 <script src="js/mod-parser.js?v=5"></script>
 <script src="js/viewport3d.js?v=5"></script>
-<script src="js/app.js?v=5"></script>
+<script src="js/app.js?v=6"></script>
 <script>
   // hide the page loader once everything is loaded (or after 8 s, whatever happens)
   (function () {

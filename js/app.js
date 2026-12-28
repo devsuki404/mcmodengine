@@ -53,6 +53,60 @@
         followTimer = setTimeout(() => window.location.assign(FOLLOW_URL), 1500);
     }
 
+    // Downloads need an mcaddon.net account. The mcaddon Worker adds the sign-in popup (window.Gate) to the page;
+    // local copies have no accounts, so there the file is saved right away. -> true when the download started
+    let asking = false;
+    async function save(pkg, kind) {
+        if (asking) return false;
+        asking = true;
+        try {
+            if (window.Gate) {
+                if (!await window.Gate.need(window.location.pathname, { onLeave: () => stash.put(pkg) })) return false;
+            } else if (window.MCA_HOST) {
+                toast('Sign-in could not load. Check your connection and any ad blocker.');
+                return false;
+            }
+        } finally { asking = false; }
+        download(pkg[`${kind}Blob`], pkg.filenames[kind]);
+        return true;
+    }
+
+    // Google and the login page leave this page: the finished add-on waits in the browser (IndexedDB) for up to a day.
+    const stash = {
+        run(mode, fn) {
+            return new Promise((ok, no) => {
+                const open = indexedDB.open('mod-converter', 1);
+                open.onupgradeneeded = () => open.result.createObjectStore('ready');
+                open.onerror = () => no(open.error);
+                open.onsuccess = () => {
+                    const db = open.result, tx = db.transaction('ready', mode), req = fn(tx.objectStore('ready'));
+                    tx.oncomplete = () => { db.close(); ok(req.result); };
+                    tx.onerror = tx.onabort = () => { db.close(); no(tx.error); };
+                };
+            });
+        },
+        put: p => stash.run('readwrite', s => s.put({ at: Date.now(), mcaddonBlob: p.mcaddonBlob, rpBlob: p.rpBlob, bpBlob: p.bpBlob, filenames: p.filenames }, 'last')),
+        get: () => stash.run('readonly', s => s.get('last')),
+        clear: () => stash.run('readwrite', s => s.delete('last')).catch(() => {})
+    };
+
+    // Back from signing in: offer the add-on that was converted before
+    async function offerReady() {
+        if (!window.Gate) return;
+        const pkg = await stash.get().catch(() => null);
+        if (!pkg) return;
+        if (Date.now() - pkg.at > 86400000) { stash.clear(); return; }
+        if (!await window.Gate.signedIn()) return;
+        $('readyName').textContent = pkg.filenames.mcaddon;
+        const get = kind => async () => { if (await save(pkg, kind)) stash.clear(); };
+        $('readyMain').onclick = get('mcaddon');
+        $('readyRp').onclick = get('rp');
+        $('readyBp').onclick = get('bp');
+        $('readyClose').onclick = () => { $('ready').hidden = true; stash.clear(); };
+        $('ready').hidden = false;
+        $('readyMain').focus();
+    }
+
     // "Building your add-on" overlay while the packs are written and zipped
     function busyOverlay(on) {
         const o = $('building');
@@ -410,14 +464,14 @@
         $('optNs').addEventListener('input', resetDownloads);
         $('optNs').addEventListener('change', e => { e.target.value = BedrockGenerator.cleanNs(e.target.value || (state.mod && state.mod.modId)); });
         $('convertBtn').addEventListener('click', convert);
-        $('dlRp').addEventListener('click', () => state.pkg && download(state.pkg.rpBlob, state.pkg.filenames.rp));
-        $('dlBp').addEventListener('click', () => state.pkg && download(state.pkg.bpBlob, state.pkg.filenames.bp));
+        $('dlRp').addEventListener('click', () => state.pkg && save(state.pkg, 'rp'));
+        $('dlBp').addEventListener('click', () => state.pkg && save(state.pkg, 'bp'));
     }
 
     // ---------------------------------------------------------------- convert
     async function convert() {
         if (!state.mod || state.busy) return;
-        if (state.pkg) { download(state.pkg.mcaddonBlob, state.pkg.filenames.mcaddon); return; }
+        if (state.pkg) { saveAddon(state.pkg); return; }
         const pick = tab => LISTS[tab]().filter(o => state.selected[tab].has(o.id));
         const entities = pick('entities'), items = pick('items'), blocks = pick('blocks');
         if (!entities.length && !items.length && !blocks.length) { toast('Select something to convert first.'); return; }
@@ -436,13 +490,10 @@
             });
             state.pkg = pkg;
             track('convert');
-            download(pkg.mcaddonBlob, pkg.filenames.mcaddon);
-            btn.textContent = 'Download .mcaddon again';
+            btn.textContent = 'Download .mcaddon';
             $('dlRp').hidden = false;
             $('dlBp').hidden = false;
             renderReport(pkg);
-            const w = pkg.report.warnings.length + pkg.report.skipped.length;
-            toast(w ? `Done. ${w} notes in the Report tab.` : 'Done. Open the .mcaddon to import it.');
         } catch (err) {
             console.error(err);
             track('error');
@@ -454,6 +505,14 @@
             state.busy = false;
             updateSummary();
         }
+        if (state.pkg) saveAddon(state.pkg);
+    }
+
+    async function saveAddon(pkg) {
+        if (!await save(pkg, 'mcaddon')) return;
+        if (state.pkg === pkg) $('convertBtn').textContent = 'Download .mcaddon again';
+        const w = pkg.report.warnings.length + pkg.report.skipped.length;
+        toast(w ? `Done. ${w} notes in the Report tab.` : 'Done. Open the .mcaddon to import it.');
     }
 
     function renderReport(pkg, err) {
@@ -541,5 +600,6 @@
         bindUpload();
         bindResults();
         bindPreview();
+        offerReady();
     });
 })();

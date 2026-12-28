@@ -27,7 +27,7 @@ Java code can't run on Bedrock. Custom abilities, GUIs, dimensions and world gen
 
 ## Use it
 
-Use it on **[mcaddon.net/mod-converter](https://mcaddon.net/mod-converter/)** (or the GitHub Pages copy), or run it locally:
+Use it on **[mcaddon.net/mod-converter](https://mcaddon.net/mod-converter/)** (the GitHub Pages address leads there; downloading needs a free account), or run it locally:
 
 ```powershell
 python -m http.server 8765
