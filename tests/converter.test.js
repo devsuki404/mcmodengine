@@ -108,3 +108,28 @@ for (const jar of jars) {
         assert.equal(res.total, 0);
     });
 }
+
+test('writes recipes and animations the game accepts', async () => {
+    const { JSZip } = require('./env');
+    const json = { type: 'minecraft:crafting_shaped', pattern: ['SS', 'SR'], key: { S: { tag: 'minecraft:planks' }, R: [{ item: 'testmod:ruby' }] }, result: { id: 'testmod:ruby_block' } };
+
+    // 1.20.5+ recipes with objects or lists as keys used to stop the whole mod from loading
+    const zip = await JSZip.loadAsync(Buffer.from(await (await buildTestMod()).arrayBuffer()));
+    zip.file('data/testmod/recipe/ruby_frame.json', JSON.stringify(json));
+    const jar = new Blob([await zip.generateAsync({ type: 'nodebuffer' })]);
+    jar.name = 'testmod.jar';
+    const mod = await ModParser.parseJar(jar, () => {});
+    assert.equal(mod.entities.length, 2);
+
+    const pkg = await BedrockGenerator.generateAddon(mod, { debug: true });
+    const recipe = Object.entries(pkg.bpFiles).find(([f]) => /recipes\/.*ruby_frame/.test(f));
+    assert.ok(recipe, 'the recipe is written');
+    const shaped = JSON.parse(recipe[1])['minecraft:recipe_shaped'];
+    assert.deepEqual(shaped.key.S, { tag: 'minecraft:planks' });
+    assert.equal(shaped.key.R.item, 'testmod:ruby');
+    assert.ok(shaped.unlock && shaped.unlock.length, 'crafting recipes carry unlock data');
+    for (const [f, text] of Object.entries(pkg.rpFiles)) {
+        if (!/^animations\//.test(f)) continue;
+        for (const [id, a] of Object.entries(JSON.parse(text).animations)) assert.ok(!a.bones || Object.keys(a.bones).length, `${id} has no empty bones object`);
+    }
+});

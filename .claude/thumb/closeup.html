@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#e6f4e8;display:flex;flex-wrap:wrap}canvas{width:800px;height:450px}</style></head><body>
+<script src="../../lib/jszip.min.js"></script>
+<script src="../../js/behavior-analyzer.js?v=2"></script>
+<script src="../../js/model-converter.js?v=2"></script>
+<script src="../../js/bedrock-generator.js?v=2"></script>
+<script src="../../js/mod-parser.js?v=2"></script>
+<script src="../../js/viewport3d.js?v=2"></script>
+<script>
+(async () => {
+  const mod = await ModParser.parseJar(await (await fetch('mod.jar')).blob(), () => {});
+  const e = mod.entities.find(x => x.id === 'african_lion');
+  const img = await Viewport3D.loadImage(e.textureUrl);
+  const head = ['Head','Snout','TopSnout','Mouth','EarLeft','EarRight'];
+  const g = JSON.parse(JSON.stringify(e.geometry));
+  const geoHead = Object.assign({}, g, { bones: g.bones.map(b => head.includes(b.name) ? b : Object.assign({}, b, { cubes: [] })) });
+  const shots = [[g, Math.PI - 0.55, 0.28], [geoHead, Math.PI, 0.1], [geoHead, Math.PI - 0.8, 0.25], [geoHead, Math.PI + 0.8, 0.25]];
+  for (const [geo, ry, rx] of shots) {
+    const c = document.createElement('canvas'); c.width = 800; c.height = 450; document.body.appendChild(c);
+    const b = Viewport3D.bounds(geo);
+    const view = Viewport3D.makeView(rx, ry, Viewport3D.fitScale(b, 800, 450, 0.9), 400, 225, b.center);
+    Viewport3D.drawModel(c.getContext('2d'), geo, img, view, null);
+  }
+  document.title = 'ready';
+})();
+</script></body></html>

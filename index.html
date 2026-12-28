@@ -4,29 +4,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <script>/* downloads need an mcaddon.net account, so the GitHub Pages copy leads to the real page */if(/\.github\.io$/.test(location.hostname))location.replace("https://mcaddon.net/mod-converter/"+location.hash)</script>
-<title>Convert Minecraft Java to Bedrock addons</title>
-<meta name="description" content="Free tool to convert Minecraft Java mods to Bedrock addons. Turn Forge, NeoForge, Fabric and Quilt .jar mods into a .mcaddon with mobs, items and blocks.">
-<meta name="keywords" content="minecraft java to bedrock converter, convert java mods to bedrock, java mod to mcaddon, forge to bedrock, fabric to bedrock, mod converter, bedrock addon maker">
+<title>Java to Bedrock Mod Converter: Free .jar to .mcaddon Tool</title>
+<meta name="description" content="Convert Minecraft Java mods to Bedrock add-ons for free. Drop a Forge, NeoForge or Fabric .jar, preview mobs in 3D, edit animations and get a .mcaddon.">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="author" content="mcaddon.net">
 <meta name="theme-color" content="#15a633">
 <link rel="canonical" href="https://mcaddon.net/mod-converter/">
 <link rel="preload" href="assets/fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/app.css?v=5">
+<link rel="preload" href="assets/mcaddon-logo.png" as="image">
+<link rel="stylesheet" href="css/app.css?v=8">
 <link rel="icon" type="image/png" href="assets/mcaddon-logo.png">
 <link rel="apple-touch-icon" href="assets/mcaddon-logo.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="mcaddon.net">
-<meta property="og:title" content="Convert Minecraft Java to Bedrock addons">
-<meta property="og:description" content="Free tool to convert Minecraft Java mods to Bedrock addons. Turn Forge, NeoForge, Fabric and Quilt .jar mods into a .mcaddon with mobs, items and blocks.">
+<meta property="og:title" content="Java to Bedrock Mod Converter: Free .jar to .mcaddon Tool">
+<meta property="og:description" content="Convert Minecraft Java mods to Bedrock add-ons for free. Drop a Forge, NeoForge or Fabric .jar, preview mobs in 3D, edit animations and get a .mcaddon.">
 <meta property="og:url" content="https://mcaddon.net/mod-converter/">
-<meta property="og:image" content="https://mcaddon.net/mod-converter/assets/mcaddon-logo.png">
-<meta property="og:image:alt" content="Mod Converter by mcaddon.net">
+<meta property="og:image" content="https://mcaddon.net/mod-converter/assets/mod-converter-thumbnail.png">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:image:alt" content="Mod Converter turns Minecraft Java mods into Bedrock add-ons">
 <meta property="og:locale" content="en_US">
-<meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="Convert Minecraft Java to Bedrock addons">
-<meta name="twitter:description" content="Free tool to convert Minecraft Java mods to Bedrock addons. Turn Forge, NeoForge, Fabric and Quilt .jar mods into a .mcaddon with mobs, items and blocks.">
-<meta name="twitter:image" content="https://mcaddon.net/mod-converter/assets/mcaddon-logo.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@devsuki404">
+<meta name="twitter:title" content="Java to Bedrock Mod Converter: Free .jar to .mcaddon Tool">
+<meta name="twitter:description" content="Convert Minecraft Java mods to Bedrock add-ons for free. Drop a Forge, NeoForge or Fabric .jar, preview mobs in 3D, edit animations and get a .mcaddon.">
+<meta name="twitter:image" content="https://mcaddon.net/mod-converter/assets/mod-converter-thumbnail.png">
 <script type="application/ld+json">
 [
  {
@@ -34,7 +37,7 @@
   "@type": "WebApplication",
   "name": "Mod Converter: Minecraft Java to Bedrock",
   "url": "https://mcaddon.net/mod-converter/",
-  "description": "Free tool to convert Minecraft Java mods to Bedrock addons. Turn Forge, NeoForge, Fabric and Quilt .jar mods into a .mcaddon with mobs, items and blocks.",
+  "description": "Convert Minecraft Java mods to Bedrock add-ons for free. Drop a Forge, NeoForge or Fabric .jar, preview mobs in 3D, edit animations and get a .mcaddon.",
   "applicationCategory": "UtilitiesApplication",
   "operatingSystem": "Any (web browser)",
   "browserRequirements": "Requires JavaScript",
@@ -44,13 +47,16 @@
    "price": "0",
    "priceCurrency": "USD"
   },
-  "image": "https://mcaddon.net/mod-converter/assets/mcaddon-logo.png",
+  "image": "https://mcaddon.net/mod-converter/assets/mod-converter-thumbnail.png",
   "featureList": [
-   "Convert Java mods to Bedrock .mcaddon",
-   "Forge, NeoForge, Fabric and Quilt support",
-   "Mobs with 3D models, textures and animations",
-   "Items, blocks, recipes and loot tables",
-   "Spawn eggs and spawn rules",
+   "Convert Java mods (.jar) to Bedrock add-ons (.mcaddon)",
+   "Forge, NeoForge, Fabric and Quilt support, Minecraft 1.12 and newer",
+   "Mobs with 3D models, skins, glow layers, sounds and behavior",
+   "GeckoLib, keyframe and code animations become Bedrock animations",
+   "80 animation presets that fit themselves to any model",
+   "Editor for health, damage, taming, size, spawn eggs and biomes",
+   "Live 3D preview with hitbox, skeleton, pictures and videos",
+   "Items, tools, armor, food, blocks with states, recipes and loot tables",
    "Runs fully in the browser, nothing is uploaded"
   ],
   "publisher": {
@@ -58,7 +64,10 @@
    "name": "mcaddon.net",
    "url": "https://mcaddon.net/",
    "logo": "https://mcaddon.net/mod-converter/assets/mcaddon-logo.png"
-  }
+  },
+  "screenshot": "https://mcaddon.net/mod-converter/assets/mod-converter-thumbnail.png",
+  "softwareVersion": "3.0",
+  "sameAs": "https://github.com/devsuki404/mcmodengine"
  },
  {
   "@context": "https://schema.org",
@@ -94,8 +103,8 @@
    {
     "@type": "HowToStep",
     "position": 3,
-    "name": "Choose mobs, items and blocks",
-    "text": "Check the 3D previews and untick anything you do not want. Set the add-on name and namespace.",
+    "name": "Preview and edit mobs, items and blocks",
+    "text": "Click a card to see it in 3D, choose its animations and change its behavior, look and spawning. Untick anything you do not want.",
     "url": "https://mcaddon.net/mod-converter/#guide"
    },
    {
@@ -123,7 +132,7 @@
     "name": "Can I convert Minecraft Java mods to Bedrock?",
     "acceptedAnswer": {
      "@type": "Answer",
-     "text": "Yes, for content. Mod Converter turns the mobs, items, blocks, textures, 3D models, recipes and loot tables of a Java mod into a Bedrock add-on (.mcaddon). Java code itself cannot run on Bedrock, so special abilities, custom AI, GUIs and dimensions become the closest vanilla Bedrock behavior or are left out."
+     "text": "Yes, for content. Mod Converter turns the mobs, items, blocks, textures, 3D models, animations, sounds, recipes and loot tables of a Java mod into a Bedrock add-on (.mcaddon). Java code itself cannot run on Bedrock, so custom abilities, GUIs and dimensions become the closest Bedrock behavior or are left out."
     }
    },
    {
@@ -144,10 +153,34 @@
    },
    {
     "@type": "Question",
+    "name": "Do the animations of the mod convert, too?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Yes. GeckoLib animations and controllers, Java keyframe animations and the animations written in the code of a model are all turned into Bedrock animations. Where a mod has none, for example for an attack or a death, a preset that fits the body of the mob fills the gap."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Can I change a mob before I download it?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Yes. Click a mob to open the editor. You can pick from 80 animation presets and change the health, damage, speed, temper, taming, size, skins, spawn egg colors and biomes. The 3D preview plays the same files that go into the add-on."
+    }
+   },
+   {
+    "@type": "Question",
     "name": "Which mod loaders and versions are supported?",
     "acceptedAnswer": {
      "@type": "Answer",
      "text": "Forge, NeoForge, Fabric and Quilt mods, from Minecraft 1.12 up to the latest versions. Models made with GeckoLib, Citadel, Tabula, Java model classes and JSON block models are read."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "How do I turn a .jar into a .mcaddon?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Drop the .jar on this page, check the previews and press Convert to .mcaddon. Renaming the file does not work, because Java mods and Bedrock add-ons are built in completely different ways."
     }
    },
    {
@@ -160,10 +193,10 @@
    },
    {
     "@type": "Question",
-    "name": "Why does a mob look like a simple box?",
+    "name": "Why does a mob look flat or like a simple box?",
     "acceptedAnswer": {
      "@type": "Answer",
-     "text": "Some mods draw their mobs with code instead of a model file. When no model can be found the mob gets a placeholder model so it still works in game. The Mobs tab shows which mobs have a real 3D model before you convert."
+     "text": "No model could be found for it in the mod. It gets a flat picture or a stand-in, so it still works in the game. Use the \"Needs a look\" filter to find these mobs before you convert."
     }
    },
    {
@@ -234,8 +267,8 @@
   <main id="convert">
     <header class="lhead">
       <span class="lkicker">Java → Bedrock</span>
-      <h1>Convert Minecraft Java mods to Bedrock addons</h1>
-      <p class="llead">Drop a Forge, NeoForge, Fabric or Quilt mod and get a ready-to-import Bedrock .mcaddon. Mobs with 3D models, items, blocks, recipes and loot tables are converted in your browser. Free, and nothing is uploaded.</p>
+      <h1>Java to Bedrock mod converter</h1>
+      <p class="llead">Drop a Forge, NeoForge, Fabric or Quilt mod and get a ready-to-import Bedrock add-on. See every mob in 3D, pick its animations, change how it behaves, then download one .mcaddon. Free, and nothing is uploaded.</p>
       <p class="convcount" id="convCount"><span class="dot"></span><b>…</b> <span class="lbl">mods converted</span></p>
     </header>
 
@@ -247,11 +280,11 @@
         <b id="dropTitle">Drop your mod .jar here</b>
         <span class="dropsub" id="dropSub">or click to choose a file</span>
         <span class="btn ink dropbtn">Choose file</span>
-        <span class="dropfoot">Works with Forge, NeoForge, Fabric and Quilt mods. Mods that only add code (no textures or models) have nothing to convert.</span>
+        <span class="dropfoot">Minecraft 1.12 and newer. Mods that only add code, without textures or models, have nothing to convert.</span>
       </label>
       <div class="progress" id="progress" hidden>
         <div class="row between"><b id="progressText">Reading mod…</b><span class="faint" id="progressPct"></span></div>
-        <div class="bar"><i id="progressBar"></i></div>
+        <div class="bar" role="presentation"><i id="progressBar"></i></div>
       </div>
       <p class="error" id="errorBox" hidden></p>
     </section>
@@ -268,18 +301,44 @@
           <button class="btn" id="resetBtn" type="button">Convert another mod</button>
         </div>
         <div class="stats" id="modStats"></div>
-        <div class="grid2 opts">
-          <div class="field">
-            <label for="optName">Add-on name</label>
-            <input class="in" id="optName" maxlength="60">
-          </div>
-          <div class="field">
-            <label for="optNs">Namespace <small>lowercase, used in every id</small></label>
-            <input class="in" id="optNs" maxlength="32">
-          </div>
-        </div>
       </div>
 
+      <div class="card" id="customCard">
+        <form id="options" autocomplete="off">
+          <div class="grid2">
+            <div class="field"><label for="optName">Add-on name</label><input class="in" id="optName" data-option maxlength="60"></div>
+            <div class="field"><label for="optNs">Namespace <small>in front of every id</small></label><input class="in" id="optNs" data-option maxlength="32" spellcheck="false"></div>
+          </div>
+          <details class="more">
+            <summary>Customize the whole add-on</summary>
+            <div class="cols">
+              <section class="fgroup"><h4>Pack</h4>
+                <div class="iconrow"><span class="iconpic" id="optIconPic"></span><label class="btn small">Change icon<input type="file" id="optIcon" accept="image/*" class="vh"></label><button class="btn small" type="button" id="optIconClear" hidden>Use the mod's</button></div>
+                <label class="fld wide"><span class="flabel">Description</span><textarea class="in" id="optText" data-option rows="2" maxlength="400"></textarea></label>
+                <div class="fields">
+                  <label class="fld"><span class="flabel">Authors</span><input class="in" id="optAuthors" data-option></label>
+                  <label class="fld"><span class="flabel">Version</span><input class="in" id="optVersion" data-option value="1.0.0" pattern="\d+\.\d+\.\d+"></label>
+                  <label class="fld wide"><span class="flabel">Made for</span><select class="in" id="optTarget" data-option><option value="latest">The newest Minecraft, best blocks</option><option value="wide">Slightly older versions, too</option></select></label>
+                </div>
+              </section>
+              <section class="fgroup"><h4>Mobs</h4>
+                <label class="slide"><span>Health<b>1×</b></span><input type="range" id="gHealth" data-option min="0.25" max="4" step="0.05" value="1"></label><label class="slide"><span>Damage<b>1×</b></span><input type="range" id="gDamage" data-option min="0.25" max="4" step="0.05" value="1"></label><label class="slide"><span>Speed<b>1×</b></span><input type="range" id="gSpeed" data-option min="0.5" max="2" step="0.05" value="1"></label><label class="slide"><span>How often they spawn<b>1×</b></span><input type="range" id="gSpawnRate" data-option min="0.1" max="5" step="0.1" value="1"></label>
+                <label class="tick"><input type="checkbox" id="gSpawn" data-option checked><span>Spawn by themselves in the world</span></label>
+              </section>
+              <section class="fgroup"><h4>Animations</h4>
+                <label class="fld wide"><span class="flabel">Where the mod has no animation</span><select class="in" id="gFill" data-option><option value="all">Fill every gap with a preset</option><option value="basic">Only standing and moving</option><option value="none">Leave it as it is</option></select></label>
+                <label class="slide"><span>Speed of all animations<b>1×</b></span><input type="range" id="gAnim" data-option min="0.25" max="3" step="0.05" value="1"></label>
+                <label class="tick"><input type="checkbox" id="gSmooth" data-option checked><span>Smooth changes<small>no jump between standing and walking</small></span></label>
+              </section>
+              <section class="fgroup"><h4>Contents</h4>
+                <label class="tick"><input type="checkbox" id="gRecipes" data-option checked><span>Recipes</span></label><label class="tick"><input type="checkbox" id="gLoot" data-option checked><span>Loot tables</span></label><label class="tick"><input type="checkbox" id="optScript" data-option checked><span>Small script<small>opens doors, grows crops, food effects</small></span></label>
+                <label class="fld wide"><span class="flabel">Sounds</span><select class="in" id="gSounds" data-option><option value="used">Only sounds that are used</option><option value="all">All sounds of the mod</option><option value="none">None</option></select></label>
+              </section>
+            </div>
+            <div class="row wrap setrow"><button class="btn small" type="button" id="setSave">Save settings</button><label class="btn small">Load settings<input type="file" id="setLoad" accept=".json,application/json" class="vh"></label><button class="btn small" type="button" id="setReset">Reset everything</button><span class="hint">Your changes are kept in this browser.</span></div>
+          </details>
+        </form>
+      </div>
       <div class="card empty" id="emptyCard" hidden>
         <h2>Nothing to convert</h2>
         <p class="hint">This mod has no mobs, items or blocks with textures or models. It probably only changes game code (AI, rules, compatibility), which can't run on Bedrock. Try another mod.</p>
@@ -287,21 +346,22 @@
 
       <div id="browser">
         <div class="toolbar">
-          <div class="tabs" id="tabs" role="tablist">
-            <a class="on" data-tab="entities" role="tab">Mobs <em id="cntEntities">0</em></a>
-            <a data-tab="items" role="tab">Items <em id="cntItems">0</em></a>
-            <a data-tab="blocks" role="tab">Blocks <em id="cntBlocks">0</em></a>
-            <a data-tab="report" role="tab">Report</a>
+          <div class="tabs" id="tabs" role="tablist" aria-label="What the mod has">
+            <button type="button" class="on" data-tab="entities" role="tab">Mobs <em id="cntEntities">0</em></button>
+            <button type="button" data-tab="items" role="tab">Items <em id="cntItems">0</em></button>
+            <button type="button" data-tab="blocks" role="tab">Blocks <em id="cntBlocks">0</em></button>
+            <button type="button" data-tab="report" role="tab">Report</button>
           </div>
           <div class="row tools" id="listTools">
-            <input class="in search" id="search" type="search" placeholder="Search">
+            <input class="in search" id="search" type="search" placeholder="Search" aria-label="Search">
+            <select class="in search" id="filter" aria-label="Show"></select>
             <button class="btn" id="selAll" type="button">Select all</button>
             <button class="btn" id="selNone" type="button">Select none</button>
           </div>
         </div>
 
         <div class="tgrid" id="grid"></div>
-        <p class="hint center" id="gridEmpty" hidden>Nothing here.</p>
+        <p class="hint center" id="gridEmpty" hidden>Nothing found here. Try another search or filter.</p>
 
         <div class="card report" id="report" hidden>
           <h2>Conversion report</h2>
@@ -324,18 +384,18 @@
     <section class="sec" id="how">
       <div class="sechead"><h2>How it works</h2></div>
       <div class="howgrid">
-        <div class="card how"><span class="num">1</span><h3>Read</h3><p>The mod is opened in your browser. Registry names, lang files, textures, GeckoLib and Java models, animations, loot tables and recipes are collected.</p></div>
-        <div class="card how"><span class="num">2</span><h3>Match</h3><p>Every mob gets the texture and model that match its registry name best. Mobs without a real model get a simple placeholder so nothing breaks in game.</p></div>
-        <div class="card how"><span class="num">3</span><h3>Build</h3><p>A resource pack and a behavior pack are written in current Bedrock formats, with spawn eggs, spawn rules, recipes and loot, and zipped into one .mcaddon.</p></div>
+        <div class="card how"><span class="num">1</span><h3>Read</h3><p>The mod is opened in your browser. Its own start-up code runs in a small sandbox, so the converter knows what the mod really registers: mobs, attributes, goals, models, items, blocks and sounds.</p></div>
+        <div class="card how"><span class="num">2</span><h3>Make it yours</h3><p>Every card opens an editor with a live 3D preview. Choose animations, change health, temper, taming, size and biomes, or leave everything as the mod has it.</p></div>
+        <div class="card how"><span class="num">3</span><h3>Build</h3><p>A resource pack and a behavior pack are written in current Bedrock formats, with spawn eggs, spawn rules, recipes, loot and sounds, and zipped into one .mcaddon.</p></div>
       </div>
-      <p class="hint center note">Java code itself can't run on Bedrock. Special abilities, custom AI and GUIs become the closest vanilla Bedrock behavior or are left out; the report lists what was skipped.</p>
+      <p class="hint center note">Java code itself can't run on Bedrock. Special abilities, machines and GUIs become the closest Bedrock behavior or are left out; the report lists what was skipped.</p>
     </section>
 
     <!-- Guide (bottom of the page) -->
     <section class="sec guide" id="guide" aria-labelledby="guideTitle">
       <div class="sechead">
         <span class="lkicker">Guide</span>
-        <h2 id="guideTitle">How to convert a Minecraft Java mod to a Bedrock addon</h2>
+        <h2 id="guideTitle">How to convert a Minecraft Java mod to a Bedrock add-on</h2>
         <p class="hint">Minecraft Java Edition mods (.jar) and Bedrock Edition add-ons (.mcaddon) are built in completely different ways, so a Java mod can't be installed on Bedrock as it is. Mod Converter reads the mod's content and rebuilds it as a Bedrock resource pack and behavior pack. This guide walks through the whole process, from the .jar file to playing with the mobs in your world.</p>
       </div>
 
@@ -344,7 +404,7 @@
         <ol class="gsteps">
           <li><b>Download the Java mod.</b> Get the mod .jar from the author's official page on CurseForge, Modrinth or GitHub. Use the file for one Minecraft version (for example <code>examplemod-1.20.1-2.0.jar</code>), not a modpack.</li>
           <li><b>Drop the .jar into Mod Converter.</b> Scroll up to the <a href="#convert">upload box</a> and drop the file, or click to choose it. The mod is read in your browser, which takes a few seconds even for big mods.</li>
-          <li><b>Choose mobs, items and blocks.</b> Every mob, item and block found in the mod appears as a card with a 3D preview. Click a card to leave it out, or press <em>3D</em> to rotate the model. Set the add-on name and the namespace (the prefix of every id, like <code>examplemod:tiger</code>).</li>
+          <li><b>Preview and edit.</b> Every mob, item and block of the mod appears as a card. Click a card to see it in 3D and to change it, or untick it to leave it out. Set the add-on name and the namespace (the prefix of every id, like <code>examplemod:tiger</code>).</li>
           <li><b>Convert and download.</b> Press <em>Convert to .mcaddon</em>. One .mcaddon file is downloaded, holding a resource pack (models, textures, animations) and a behavior pack (entities, items, blocks, recipes, loot, spawn rules). The Report tab lists anything that needs attention.</li>
           <li><b>Import and play.</b> Open the .mcaddon to import it into Minecraft Bedrock, turn the behavior pack on in your world, and find the mobs as spawn eggs in the creative inventory. See <a href="#install">installing the add-on</a> below.</li>
         </ol>
@@ -356,14 +416,32 @@
           <table class="gtable">
             <thead><tr><th>Mod content</th><th>Result on Bedrock</th></tr></thead>
             <tbody>
-              <tr><td>Mobs and animals</td><td><span class="pill">Converted</span> Custom entity with its 3D model, texture, skin variants, health, size, spawn egg and spawn rules</td></tr>
-              <tr><td>3D models</td><td><span class="pill">Converted</span> GeckoLib, Citadel, Tabula, Java model classes (Forge 1.12 to 1.21, Fabric, NeoForge) become Bedrock geometry</td></tr>
-              <tr><td>Animations</td><td><span class="pill">Converted</span> GeckoLib and Java keyframe animations become Bedrock animations; otherwise a simple walk cycle is added</td></tr>
-              <tr><td>Items, tools, armor, food</td><td><span class="pill">Converted</span> Bedrock 1.21 items with icon, durability, damage, armor and food values</td></tr>
-              <tr><td>Blocks</td><td><span class="pill">Converted</span> Full blocks and custom shapes (JSON block models) with textures, hardness and light level</td></tr>
-              <tr><td>Recipes and loot tables</td><td><span class="pill">Converted</span> Shaped, shapeless and smelting recipes, mob and block loot</td></tr>
-              <tr><td>Custom AI and abilities</td><td><span class="pill amber">Closest match</span> Mapped to vanilla Bedrock behavior (hostile, neutral, passive, flying, swimming, tameable)</td></tr>
+              <tr><td>Mobs and animals</td><td><span class="pill">Converted</span> Custom entity with its 3D model, skins, glow layers, health, size, sounds, spawn egg and spawn rules</td></tr>
+              <tr><td>3D models</td><td><span class="pill">Converted</span> GeckoLib, Citadel, Tabula and Java model classes (Minecraft 1.12 and newer) become Bedrock geometry</td></tr>
+              <tr><td>Animations</td><td><span class="pill">Converted</span> GeckoLib files and controllers, Java keyframes and animations written in model code. Gaps are filled with presets you can choose</td></tr>
+              <tr><td>AI and goals</td><td><span class="pill amber">Closest match</span> The goals of a mob are read from its code and mapped to Bedrock: attacking, taming, breeding, swimming, flying, fleeing and more</td></tr>
+              <tr><td>Items, tools, armor, food</td><td><span class="pill">Converted</span> Bedrock items with icon, durability, damage, armor and food values; 3D items keep their model in the hand</td></tr>
+              <tr><td>Blocks</td><td><span class="pill">Converted</span> Full blocks and custom shapes with their states: stairs, slabs, doors, fences, crops, plants and lamps</td></tr>
+              <tr><td>Recipes and loot tables</td><td><span class="pill">Converted</span> Crafting, smelting, stonecutting and smithing recipes, mob and block loot</td></tr>
+              <tr><td>Sounds and languages</td><td><span class="pill">Converted</span> Sound events, sound files of mobs, and names in every language the mod has</td></tr>
               <tr><td>GUIs, machines, dimensions, world generation</td><td><span class="pill gray">Not converted</span> These need Java code, which can't run on Bedrock</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card gcard" id="animations">
+        <h3>Animation presets for Bedrock mobs</h3>
+        <p>Many Java mods animate only walking. Mod Converter comes with 80 presets that look at the model, find its head, legs, arms, wings and tail, and write a Bedrock animation for exactly those parts. Speed and strength can be changed for each one.</p>
+        <div class="tablewrap">
+          <table class="gtable">
+            <thead><tr><th>Situation</th><th>Some of the presets</th></tr></thead>
+            <tbody>
+              <tr><td>Standing</td><td>Calm breathing, looking around, alert, menacing, hovering, sniffing, stretching, grazing</td></tr>
+              <tr><td>Moving</td><td>Natural, heavy, stalking, waddle, zombie shuffle, hopping, scuttle, slither, gallop, sprint</td></tr>
+              <tr><td>Air and water</td><td>Wing flaps, soaring, fast flutter, fish, dolphin kick, eel, jellyfish pulse, paddling</td></tr>
+              <tr><td>Fighting</td><td>Bite, headbutt, claw swipe, punch, smash, stomp, pounce, tail whip, sting, cast a spell, aim and shoot</td></tr>
+              <tr><td>Other moments</td><td>Flinch, collapse, fall on its back, sit, sleep, rise from the ground, dance</td></tr>
             </tbody>
           </table>
         </div>
@@ -390,7 +468,8 @@
           <h3>Tips for the best result</h3>
           <ul class="glist">
             <li>Use the newest mod file for the newest Minecraft version you can find. Newer mods usually ship real model files.</li>
-            <li>Check the 3D previews before converting. A mob shown as a plain box has no model file in the mod and gets a placeholder.</li>
+            <li>Set the filter to "Needs a look" before converting. It shows the mobs without a model or texture.</li>
+            <li>Turn on the hitbox in the preview and compare it with the model when you change the size of a mob.</li>
             <li>Keep the namespace short and unique, so the add-on doesn't clash with other add-ons.</li>
             <li>Convert only what you need. Fewer mobs and blocks mean a smaller, faster add-on.</li>
             <li>Read the Report tab: it lists every mob, item or block that was left out and why.</li>
@@ -410,14 +489,17 @@
 
       <div class="sechead faqhead" id="faq"><h2>Frequently asked questions</h2></div>
       <div class="faq">
-        <details class="faqitem"><summary><h3>Can I convert Minecraft Java mods to Bedrock?</h3></summary><p>Yes, for content. Mod Converter turns the mobs, items, blocks, textures, 3D models, recipes and loot tables of a Java mod into a Bedrock add-on (.mcaddon). Java code itself cannot run on Bedrock, so special abilities, custom AI, GUIs and dimensions become the closest vanilla Bedrock behavior or are left out.</p></details>
+        <details class="faqitem"><summary><h3>Can I convert Minecraft Java mods to Bedrock?</h3></summary><p>Yes, for content. Mod Converter turns the mobs, items, blocks, textures, 3D models, animations, sounds, recipes and loot tables of a Java mod into a Bedrock add-on (.mcaddon). Java code itself cannot run on Bedrock, so custom abilities, GUIs and dimensions become the closest Bedrock behavior or are left out.</p></details>
         <details class="faqitem"><summary><h3>Is the Java to Bedrock converter free?</h3></summary><p>Yes. Mod Converter is free and has no download limits. You only need a free mcaddon.net account to download the converted add-on. It is open source on GitHub.</p></details>
         <details class="faqitem"><summary><h3>Is my mod uploaded to a server?</h3></summary><p>No. The whole conversion runs in your browser. The mod file never leaves your device.</p></details>
+        <details class="faqitem"><summary><h3>Do the animations of the mod convert, too?</h3></summary><p>Yes. GeckoLib animations and controllers, Java keyframe animations and the animations written in the code of a model are all turned into Bedrock animations. Where a mod has none, for example for an attack or a death, a preset that fits the body of the mob fills the gap.</p></details>
+        <details class="faqitem"><summary><h3>Can I change a mob before I download it?</h3></summary><p>Yes. Click a mob to open the editor. You can pick from 80 animation presets and change the health, damage, speed, temper, taming, size, skins, spawn egg colors and biomes. The 3D preview plays the same files that go into the add-on.</p></details>
         <details class="faqitem"><summary><h3>Which mod loaders and versions are supported?</h3></summary><p>Forge, NeoForge, Fabric and Quilt mods, from Minecraft 1.12 up to the latest versions. Models made with GeckoLib, Citadel, Tabula, Java model classes and JSON block models are read.</p></details>
+        <details class="faqitem"><summary><h3>How do I turn a .jar into a .mcaddon?</h3></summary><p>Drop the .jar on this page, check the previews and press Convert to .mcaddon. Renaming the file does not work, because Java mods and Bedrock add-ons are built in completely different ways.</p></details>
         <details class="faqitem"><summary><h3>How do I install the converted .mcaddon?</h3></summary><p>On Windows, Android and iOS open the .mcaddon file and Minecraft imports both packs. Then create or edit a world, turn on the behavior pack under Behavior Packs, and the resource pack is added with it.</p></details>
-        <details class="faqitem"><summary><h3>Why does a mob look like a simple box?</h3></summary><p>Some mods draw their mobs with code instead of a model file. When no model can be found the mob gets a placeholder model so it still works in game. The Mobs tab shows which mobs have a real 3D model before you convert.</p></details>
+        <details class="faqitem"><summary><h3>Why does a mob look flat or like a simple box?</h3></summary><p>No model could be found for it in the mod. It gets a flat picture or a stand-in, so it still works in the game. Use the "Needs a look" filter to find these mobs before you convert.</p></details>
         <details class="faqitem"><summary><h3>Does it work on Minecraft Pocket Edition, Xbox and PlayStation?</h3></summary><p>The add-on works on every Bedrock platform: Windows, Android, iOS, Xbox, PlayStation and Nintendo Switch. Consoles need the packs in a world or Realm first, because they cannot open .mcaddon files directly.</p></details>
-        <details class="faqitem"><summary><h3>Can I share or publish a converted mod?</h3></summary><p>Only with the original author&#x27;s permission. Mods are owned by their authors; check the mod&#x27;s license before uploading a converted add-on anywhere.</p></details>
+        <details class="faqitem"><summary><h3>Can I share or publish a converted mod?</h3></summary><p>Only with the original author's permission. Mods are owned by their authors; check the mod's license before uploading a converted add-on anywhere.</p></details>
       </div>
 
       <p class="hint center note">Mods belong to their authors. Converted add-ons are for personal use; ask the author before sharing or publishing a converted mod.</p>
@@ -430,24 +512,33 @@
         <a class="logo" href="https://mcaddon.net/" title="mcaddon.net"><img src="assets/mcaddon-logo.png" width="44" height="44" alt="mcaddon"><span>Mod Converter<small>by mcaddon</small></span></a>
         <p>A free, open source converter from Java Edition mods to Bedrock add-ons by <a href="https://mcaddon.net">mcaddon.net</a>. Runs fully in your browser.</p>
       </div>
-      <div><h4>Tool</h4><a href="#convert">Convert a mod</a><a href="#how">How it works</a><a href="#guide">Conversion guide</a><a href="#install">Install an add-on</a><a href="#faq">FAQ</a></div>
+      <div><h4>Tool</h4><a href="#convert">Convert a mod</a><a href="#how">How it works</a><a href="#guide">Conversion guide</a><a href="#animations">Animation presets</a><a href="#install">Install an add-on</a><a href="#faq">FAQ</a></div>
       <div><h4>Project</h4><a href="https://github.com/devsuki404/mcmodengine" target="_blank" rel="noopener">Source code</a><a href="https://github.com/devsuki404/mcmodengine/issues" target="_blank" rel="noopener">Report a problem</a></div>
     </div>
     <div class="foot-bottom"><span>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</span><span>Respect each mod's license before sharing converted packs.</span></div>
   </footer>
 </div>
 
-<!-- 3D preview -->
-<div class="modal" id="modal" hidden>
-  <div class="modalcard">
-    <div class="row between modaltop">
-      <div><h3 id="pvName">Preview</h3><p class="hint" id="pvMeta"></p></div>
-      <button class="btn ico" id="pvClose" type="button" aria-label="Close">✕</button>
+<!-- One mob, item or block: preview and settings -->
+<div class="modal" id="editor" hidden>
+  <div class="edcard" role="dialog" aria-modal="true" aria-labelledby="edName">
+    <header class="edhead">
+      <button class="btn ico" id="edPrev" type="button" aria-label="Previous">‹</button>
+      <button class="btn ico" id="edNext" type="button" aria-label="Next">›</button>
+      <div class="grow"><h3 id="edName"></h3><p class="faint" id="edId"></p></div>
+      <label class="tick"><input type="checkbox" id="edUse"><span>In the add-on</span></label>
+      <button class="btn ico" id="edClose" type="button" aria-label="Close">✕</button>
+    </header>
+    <div class="edstage" id="edStage">
+      <canvas id="edCanvas" tabindex="0" aria-label="3D preview. Arrow keys turn it, plus and minus zoom."></canvas>
+      <div class="edtools" id="edTools"><button type="button" data-tool="pause" title="Pause" aria-label="Pause"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14M16 5v14"/></svg></button><button type="button" data-tool="slow" title="Preview speed" aria-label="Preview speed">1×</button><button type="button" data-tool="spin" title="Turn around" aria-label="Turn around"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 3v4h-4"/></svg></button><button type="button" data-tool="follow" title="Head follows the pointer" aria-label="Head follows the pointer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" data-tool="ground" title="Ground, one square is one block" aria-label="Ground, one square is one block"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17 12 12l9 5-9 5zM7.5 14.500l9 5M16.500 14.500l-9 5"/></svg></button><button type="button" data-tool="hitbox" title="Hitbox" aria-label="Hitbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v10l8 4 8-4V7zM4 7l8 4 8-4M12 11v10"/></svg></button><button type="button" data-tool="skeleton" title="Bones" aria-label="Bones"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="9" r="2"/><circle cx="11" cy="18" r="2"/><path d="m8 6.500 8 2M17 11l-5 5.500"/></svg></button><button type="button" data-tool="background" title="Background" aria-label="Background"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16z" fill="currentColor"/></svg></button><button type="button" data-tool="home" title="Reset the view" aria-label="Reset the view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 11 8-7 8 7v9H4z"/></svg></button><button type="button" data-tool="photo" title="Save a picture" aria-label="Save a picture"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3"/></svg></button><button type="button" data-tool="film" title="Record one turn as a video" aria-label="Record one turn as a video"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 11 6-4v10l-6-4z"/></svg></button></div>
+      <p class="error" id="edFail" hidden></p>
+      <div class="edstates" id="edStates"></div>
     </div>
-    <div class="stage"><canvas id="viewportCanvas"></canvas></div>
-    <div class="row between modalfoot">
-      <span class="faint">Drag to rotate · Shift-drag to pan · Scroll to zoom</span>
-      <div class="row"><button class="btn" id="pvTex" type="button">Hide texture</button><button class="btn" id="pvAnim" type="button">Pause</button></div>
+    <div class="edpanel">
+      <div class="edtabs" id="edTabs" role="tablist"></div>
+      <div class="edbody" id="edBody"></div>
+      <footer class="edfoot"><button class="btn small" type="button" id="edReset" hidden>Undo all changes here</button></footer>
     </div>
   </div>
 </div>
@@ -468,19 +559,37 @@
 <div class="loader over" id="building" role="status" aria-live="polite" hidden>
   <div class="cubes"><i></i><i></i><i></i></div>
   <b>Building your add-on</b>
-  <span>Writing the resource and behavior packs…</span>
+  <div class="bar"><i id="buildBar"></i></div>
+  <span id="buildText">Writing the resource and behavior packs…</span>
 </div>
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="js/track.js?v=5"></script>
-<script src="lib/jszip.min.js"></script>
-<script src="js/behavior-analyzer.js?v=5"></script>
-<script src="js/model-converter.js?v=5"></script>
-<script src="js/bedrock-generator.js?v=5"></script>
-<script src="js/mod-parser.js?v=5"></script>
-<script src="js/viewport3d.js?v=5"></script>
-<script src="js/app.js?v=6"></script>
+<!-- The files that read a mod are loaded by the background worker, see js/mod-loader.js -->
+<script src="lib/jszip.min.js" defer></script>
+<script src="js/track.js?v=8" defer></script>
+<script src="js/bone-math.js?v=8" defer></script>
+<script src="js/molang.js?v=8" defer></script>
+<script src="js/png.js?v=8" defer></script>
+<script src="js/mesh.js?v=8" defer></script>
+<script src="js/bedrock-ids.js?v=8" defer></script>
+<script src="js/bedrock-data.js?v=8" defer></script>
+<script src="js/file-rig.js?v=8" defer></script>
+<script src="js/mod-code.js?v=8" defer></script>
+<script src="js/mod-data.js?v=8" defer></script>
+<script src="js/mod-loader.js?v=8" defer></script>
+<script src="js/block-models.js?v=8" defer></script>
+<script src="js/pack-art.js?v=8" defer></script>
+<script src="js/animation-presets.js?v=8" defer></script>
+<script src="js/bedrock-entity.js?v=8" defer></script>
+<script src="js/bedrock-mob.js?v=8" defer></script>
+<script src="js/bedrock-blocks.js?v=8" defer></script>
+<script src="js/bedrock-items.js?v=8" defer></script>
+<script src="js/bedrock-generator.js?v=8" defer></script>
+<script src="js/actor.js?v=8" defer></script>
+<script src="js/viewer.js?v=8" defer></script>
+<script src="js/editor.js?v=8" defer></script>
+<script src="js/app.js?v=8" defer></script>
 <script>
   // hide the page loader once everything is loaded (or after 8 s, whatever happens)
   (function () {

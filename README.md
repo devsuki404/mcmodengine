@@ -11,19 +11,20 @@ The page counts how it is used (page opened, mod opened, add-on built, file down
 
 | Java | Bedrock |
 | --- | --- |
-| Entities from the mod's registry (lang keys, spawn eggs) | Client entity, geometry, animations, controllers, render controller, server entity, spawn egg, spawn rule |
-| GeckoLib / Bedrock `.geo.json`, compiled Java models (`.class`), Java model sources | `geometry.<namespace>.<id>` (1.12.0 format) |
-| GeckoLib and Java `AnimationDefinition` animations | Bedrock animations, plus generated walk/idle when there are none |
-| Texture variants (`fox_1.png`, `fox_2.png`) | `minecraft:variant` with a per-entity render controller |
-| AI goals from bytecode | The closest vanilla Bedrock behaviors (unsupported ones are dropped and reported) |
-| Items (food, tools, armor, bows, shields, throwables) | 1.21 items with icons, attachables for 3D items |
-| Blocks from blockstates (full cubes and custom shapes) | 1.21 blocks with per-face textures, geometry, loot |
-| Shaped, shapeless, smelting, stonecutting and smithing recipes | Bedrock recipes (tags mapped, unknown items skipped) |
-| Entity and block loot tables | Bedrock loot tables |
+| Mobs and other entities, read by running the mod's own registration code in a small sandbox (names and files are used when that fails) | Client entity, geometry, animations, controllers, render controller, server entity, spawn egg, spawn rule |
+| GeckoLib, Citadel, Tabula and Java model classes (Minecraft 1.12 and newer) | `geometry.<namespace>.<id>` |
+| GeckoLib files and controllers, `AnimationDefinition` keyframes, animations written in model code | Bedrock animations and animation controllers, with Molang expressions |
+| Situations the mod has no animation for | One of 80 presets that fit themselves to the bones of the model |
+| Skins and glow layers | `minecraft:variant` and extra render controllers |
+| Attributes and AI goals | Health, damage, speed and the closest Bedrock behaviors: attacking, taming, breeding, flying, swimming, fleeing |
+| Items (food, tools, armor, 3D items) | Items with icons, attachables, durability, damage, food values |
+| Blocks from blockstates | Blocks with states and custom shapes: stairs, slabs, doors, fences, crops, lamps |
+| Crafting, smelting, stonecutting and smithing recipes, loot tables | Bedrock recipes and loot tables |
+| Sounds and all languages of the mod | Sound definitions and `.lang` files |
 
 Every identifier, texture path and atlas key is namespaced so converted content never overwrites vanilla files.
 
-Java code can't run on Bedrock. Custom abilities, GUIs, dimensions and world generation are not converted. Mobs without a model get a simple placeholder model, and mobs without a texture get a placeholder texture. The **Report** tab lists everything that needs attention.
+Java code can't run on Bedrock. Custom abilities, GUIs, dimensions and world generation are not converted. Mobs without a model or texture get a stand-in. The **Report** tab lists everything that needs attention.
 
 ## Use it
 
@@ -33,12 +34,14 @@ Use it on **[mcaddon.net/mod-converter](https://mcaddon.net/mod-converter/)** (t
 python -m http.server 8765
 ```
 
-Then open http://localhost:8765. Opening `index.html` straight from disk also works, but parsing then runs on the main thread instead of in a Web Worker.
+Then open http://localhost:8765. Opening `index.html` straight from disk also works, but the mod is then read on the main thread instead of in a Web Worker.
 
 1. Drop a mod `.jar` on the page.
-2. Check the **Mobs**, **Items** and **Blocks** tabs. Everything is selected; click a card to leave it out, or **3D** to preview its model.
-3. Set the add-on name and namespace if you want, then press **Convert to .mcaddon**.
-4. Open the `.mcaddon` to import it into Minecraft and turn on the behavior pack in your world.
+2. Check the **Mobs**, **Items** and **Blocks** tabs. Untick what you don't want.
+3. Click a picture to open the editor: a live 3D preview of the converted files, animation presets with speed and strength, behavior, look, spawn egg colors and biomes. It can also save a picture or a video.
+4. **Customize the whole add-on** has the icon, version, multipliers for health, damage, speed and spawning, and switches for recipes, loot and sounds. Changes are kept in the browser and can be saved as a file.
+5. Press **Convert to .mcaddon**.
+6. Open the `.mcaddon` to import it into Minecraft and turn on the behavior pack in your world.
 
 ## Hosting
 
@@ -49,13 +52,31 @@ The site is plain static files: `index.html`, `css/`, `js/`, `lib/` and `assets/
 ```
 index.html               page markup
 css/app.css              styles (same visual language as mcaddon.net)
-js/app.js                UI controller
-js/mod-parser.js         reads the jar: metadata, lang, textures, models, entity catalog, items, blocks
-js/parser-worker.js      runs the parser in a Web Worker
-js/model-converter.js    Java bytecode / source / GeckoLib models and animations to Bedrock
-js/behavior-analyzer.js  maps Java AI goals to Bedrock behavior components
-js/bedrock-generator.js  writes the resource pack, behavior pack and .mcaddon
-js/viewport3d.js         canvas 3D preview
+
+The page
+js/app.js                upload, cards, add-on settings, report, download
+js/editor.js             the window for one mob, item or block
+js/viewer.js             WebGL stage of the editor
+js/actor.js              plays the converted files the way the game does; also draws the card pictures
+
+Reading a mod (in a Web Worker)
+js/mod-loader.js         starts the worker js/parser-worker.js, or reads on the page without one
+js/mod-parser.js         metadata, names, textures, models, catalog of entities, items and blocks
+js/java-*.js             Java bytecode interpreter, Minecraft stand-ins, goals, spawns, items, models
+js/mod-code.js           runs the mod's code and joins the result with the files
+js/mod-data.js           recipes, loot, sounds, languages; the finished mod object
+js/file-rig.js           GeckoLib / Bedrock model and animation files
+js/model-converter.js    older readers for models and animations, used when the code can't be run
+js/behavior-analyzer.js  goals from bytecode without running it
+
+Writing the add-on
+js/bedrock-generator.js  project (single parts for the preview) and generateAddon (the .mcaddon); lists all options
+js/bedrock-entity.js     model, animations, controllers and render controllers
+js/animation-presets.js  the presets
+js/bedrock-mob.js        behavior and spawn rules
+js/bedrock-items.js, js/bedrock-blocks.js, js/block-models.js, js/bedrock-data.js, js/bedrock-ids.js
+js/mesh.js, js/png.js, js/pack-art.js, js/molang.js, js/bone-math.js   helpers
+
 tests/                   Node tests: synthetic fixture mod, end-to-end generation, structural validator
 src/ModelConverter.cs    older standalone C# model converter (not used by the web app)
 ```
@@ -66,7 +87,7 @@ Run the tests (Node 18 or newer):
 npm test
 ```
 
-The tests build a small synthetic mod in memory, convert it and check the result with `tests/validate.js`, which looks for broken references between files (geometry, textures, animations, controllers, atlases, recipes, loot, spawn rules, lang). To also test real mods from your disk:
+The tests convert a small synthetic mod and `tests/fixtures/modern-mod.jar` (compiled from `tests/fixtures/build-modern-mod.js`), try every animation preset, and check the results with `tests/validate.js`, which looks for broken references between files (geometry, textures, animations, controllers, atlases, recipes, loot, spawn rules, lang). To also test real mods from your disk:
 
 ```powershell
 $env:MOD_JARS="C:\mods\alexsmobs.jar;C:\mods\othermod.jar"; npm test

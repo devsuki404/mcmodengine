@@ -9,6 +9,7 @@ obj/
 *.tmp
 *.log
 *.jar
+!tests/fixtures/modern-mod.jar
 *.mcaddon
 *.mcpack
 *.zip
