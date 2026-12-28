@@ -1,0 +1,98 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face{font-family:'Nunito';font-weight:500 900;src:url(../../assets/fonts/nunito-latin.woff2) format('woff2')}
+*{box-sizing:border-box;margin:0}
+html,body{width:1600px;height:900px;overflow:hidden}
+body{font-family:Nunito,'Segoe UI',sans-serif;background:#fff;color:#14161A;position:relative}
+.left{position:absolute;left:96px;top:0;bottom:0;width:640px;display:flex;flex-direction:column;justify-content:center}
+.appicon{width:84px;height:84px;border-radius:22px;border:1px solid #ECEAE4;display:grid;place-items:center;background:#fff;box-shadow:0 6px 18px rgba(20,22,26,.06);margin-bottom:34px}
+.appicon img{width:64px;height:64px}
+.kicker{font-size:21px;font-weight:800;color:#3d7a4c;margin-bottom:12px;letter-spacing:.2px}
+h1{font-size:118px;font-weight:900;letter-spacing:-4px;line-height:.98}
+.sub{font-size:31px;font-weight:600;color:#5F6672;line-height:1.35;margin:26px 0 34px;max-width:580px}
+.chips{display:flex;gap:12px;flex-wrap:wrap}
+.chip{font-size:21px;font-weight:800;padding:11px 20px;border-radius:999px;border:1px solid #E9E6DE;background:#fff}
+.chip.ink{background:#14161A;color:#fff;border-color:#14161A}
+.panel{position:absolute;left:770px;top:56px;width:774px;height:788px;border-radius:40px;background:linear-gradient(160deg,#E6F4E8 0%,#DDEFE1 55%,#D3EAD8 100%);overflow:hidden}
+.floor{position:absolute;left:230px;top:450px;width:460px;height:90px;border-radius:50%;background:radial-gradient(closest-side,rgba(20,60,30,.22),rgba(20,60,30,0))}
+#hero{position:absolute;left:175px;top:50px;width:570px;height:570px}
+.flow{position:absolute;left:44px;top:40px;display:flex;align-items:center;gap:12px;font-size:20px;font-weight:900}
+.flow span{background:#fff;border-radius:999px;padding:9px 18px;box-shadow:0 4px 14px rgba(20,60,30,.08)}
+.flow b{color:#15a633;font-size:24px}
+.win{position:absolute;left:712px;top:530px;width:520px;height:330px;background:#fff;border-radius:22px;box-shadow:0 24px 60px rgba(20,22,26,.18),0 2px 6px rgba(20,22,26,.06);border:1px solid #ECEAE4;overflow:hidden}
+.bar{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid #F0EEE8}
+.bar img{width:26px;height:26px}
+.bar b{font-size:16px;font-weight:900}
+.bar small{font-size:12px;color:#6B717D;font-weight:700;margin-left:auto}
+.tabs{display:flex;gap:6px;padding:12px 18px 0}
+.tabs i{font-style:normal;font-size:12px;font-weight:800;padding:6px 12px;border-radius:999px;color:#5F6672}
+.tabs i.on{background:#14161A;color:#fff}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:12px 18px}
+.card{border:2px solid #15a633;border-radius:12px;padding:6px;position:relative}
+.card .t{aspect-ratio:1;border-radius:8px;background:#F1EFE9;display:grid;place-items:center;overflow:hidden}
+.card .t img{width:100%;height:100%;object-fit:contain}
+.card .n{font-size:11px;font-weight:900;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .p{font-size:9px;font-weight:800;color:#0f7f26;background:#E1F4E6;border-radius:99px;padding:2px 7px;display:inline-block;margin-top:3px}
+.card::before{content:'';position:absolute;left:10px;top:10px;width:14px;height:14px;border-radius:50%;background:#15a633;z-index:1}
+.save{margin:2px 18px 0;background:#14161A;color:#fff;border-radius:14px;display:flex;align-items:center;justify-content:space-between;padding:10px 10px 10px 16px;font-size:12px;font-weight:800}
+.save span{background:#15a633;border-radius:999px;padding:8px 16px;font-size:12px;font-weight:900}
+</style></head>
+<body>
+<div class="left">
+  <div class="appicon"><img src="../../assets/mcaddon-logo.png" alt=""></div>
+  <div class="kicker">Free online tool · Minecraft</div>
+  <h1>Mod<br>Converter</h1>
+  <p class="sub">Turn any Java mod into a Bedrock addon, right in your browser.</p>
+  <div class="chips"><span class="chip ink">Java → Bedrock</span><span class="chip">Forge</span><span class="chip">Fabric</span><span class="chip">.mcaddon</span></div>
+</div>
+
+<div class="panel">
+  <div class="flow"><span>mod.jar</span><b>→</b><span>.mcaddon</span></div>
+  <div class="floor"></div>
+  <img id="hero" alt="">
+</div>
+
+<div class="win">
+  <div class="bar"><img src="../../assets/mcaddon-logo.png" alt=""><b>Mod Converter</b><small>49 mobs · 141 items · 268 blocks</small></div>
+  <div class="tabs"><i class="on">Mobs 49</i><i>Items 141</i><i>Blocks 268</i><i>Report</i></div>
+  <div class="cards" id="cards"></div>
+  <div class="save">49 mobs selected<span>Convert to .mcaddon</span></div>
+</div>
+
+<script src="../../lib/jszip.min.js"></script>
+<script src="../../js/behavior-analyzer.js?v=2"></script>
+<script src="../../js/model-converter.js?v=2"></script>
+<script src="../../js/bedrock-generator.js?v=2"></script>
+<script src="../../js/mod-parser.js?v=2"></script>
+<script src="../../js/viewport3d.js?v=2"></script>
+<script>
+(async () => {
+  const hero = new URLSearchParams(location.search).get('hero') || 'african_lion';
+  const blob = await (await fetch('mod.jar')).blob();
+  const mod = await ModParser.parseJar(blob, () => {});
+  const by = id => mod.entities.find(e => e.id === id);
+  const h = by(hero);
+  // big hero render, a little more side-on than the card thumbnails
+  const render = (e, size, rotY, rotX) => new Promise(async res => {
+    const img = await Viewport3D.loadImage(e.textureUrl);
+    const c = document.createElement('canvas'); c.width = c.height = size;
+    const ctx = c.getContext('2d');
+    const b = Viewport3D.bounds(e.geometry);
+    const view = Viewport3D.makeView(rotX, rotY, Viewport3D.fitScale(b, size, size, 0.9), size / 2, size / 2, b.center);
+    Viewport3D.drawModel(ctx, e.geometry, img, view, null);
+    res(c.toDataURL());
+  });
+  document.getElementById('hero').src = await render(h, 1360, Math.PI - 0.55, 0.28);
+  const list = ['giraffe', 'asian_elephant', 'giant_panda', 'red_panda'];
+  const names = { giraffe: 'Giraffe', asian_elephant: 'Asian Elephant', giant_panda: 'Giant Panda', red_panda: 'Red Panda' };
+  let html = '';
+  for (const id of list) {
+    const e = by(id); if (!e) continue;
+    html += `<div class="card"><div class="t"><img src="${await render(e, 300, Math.PI - 0.62, 0.38)}"></div><div class="n">${names[id]}</div><span class="p">3D model</span></div>`;
+  }
+  document.getElementById('cards').innerHTML = html;
+  document.title = 'ready';
+})();
+</script>
+</body></html>

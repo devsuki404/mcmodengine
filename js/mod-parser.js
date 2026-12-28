@@ -24,7 +24,9 @@ class ModParser {
         let currentSection = null;
         let currentMod = null;
 
-        const lines = tomlStr.split(/\r?\n/);
+        // text over several lines becomes one line
+        const flat = tomlStr.replace(/=\s*('''|""")([\s\S]*?)\1/g, (m, q, text) => '= "' + text.trim().replace(/\s*\r?\n\s*/g, ' ').replace(/"/g, "'") + '"');
+        const lines = flat.split(/\r?\n/);
         for (let rawLine of lines) {
             let line = rawLine.trim();
             if (!line || line.startsWith('#')) continue;
@@ -78,118 +80,6 @@ class ModParser {
     }
 
     /**
-     * Inspects a JAR (ZIP) file in a dedicated background Web Worker thread for zero UI lag.
-     * Automatically falls back to main-thread parseJar if Web Workers are not supported or restricted.
-     */
-    static async parseJarWorker(fileOrBlob, onProgress = () => {}) {
-        const canUseWorker = typeof Worker !== 'undefined' && typeof window !== 'undefined';
-        if (!canUseWorker) {
-            return this.parseJar(fileOrBlob, onProgress);
-        }
-
-        try {
-            return await new Promise(async (resolve, reject) => {
-                let worker = null;
-                try {
-                    worker = new Worker('js/parser-worker.js' + ModParser.assetQuery());
-                } catch (workerErr) {
-                    console.warn('Could not initialize parser-worker.js, falling back to main thread:', workerErr);
-                    return resolve(this.parseJar(fileOrBlob, onProgress));
-                }
-
-                const taskId = 'task_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
-                let isComplete = false;
-
-                const cleanup = () => {
-                    if (worker) {
-                        worker.terminate();
-                        worker = null;
-                    }
-                };
-
-                worker.onmessage = e => {
-                    const data = e.data;
-                    if (!data || data.id !== taskId) return;
-
-                    if (data.type === 'progress') {
-                        onProgress(data.progress);
-                    } else if (data.type === 'success') {
-                        isComplete = true;
-                        cleanup();
-                        const modInfo = data.modInfo;
-
-                        // Blob URLs made inside the worker die with it: rebuild every URL on the main thread
-                        if (modInfo) {
-                            const toUrl = data => {
-                                try { return URL.createObjectURL(new Blob([data], { type: 'image/png' })); } catch (e) { return null; }
-                            };
-                            if (modInfo.customIcon) modInfo.iconUrl = toUrl(modInfo.customIcon);
-                            for (const key of ['entities', 'items', 'blocks']) {
-                                for (const obj of modInfo[key] || []) {
-                                    if (obj.textureData) obj.textureUrl = toUrl(obj.textureData);
-                                    else if (obj.textureUrl && obj.textureUrl.startsWith('blob:')) obj.textureUrl = null;
-                                    for (const v of obj.variants || []) {
-                                        if (v.data) v.url = toUrl(v.data);
-                                    }
-                                    if (obj.faceTextures) {
-                                        const seen = new Map();
-                                        for (const t of Object.values(obj.faceTextures)) {
-                                            if (!t || !t.data) continue;
-                                            if (!seen.has(t.data)) seen.set(t.data, toUrl(t.data));
-                                            t.url = seen.get(t.data);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        resolve(modInfo);
-                    } else if (data.type === 'error') {
-                        isComplete = true;
-                        cleanup();
-                        reject(new Error(data.error ? data.error.message : 'Worker error'));
-                    }
-                };
-
-                worker.onerror = err => {
-                    if (!isComplete) {
-                        console.warn('Worker error event, falling back to main thread:', err);
-                        cleanup();
-                        this.parseJar(fileOrBlob, onProgress).then(resolve).catch(reject);
-                    }
-                };
-
-                onProgress({ phase: 'loading', message: 'Delegating mod to background thread...' });
-                let arrayBuffer = null;
-                if (fileOrBlob && typeof fileOrBlob.arrayBuffer === 'function') {
-                    try {
-                        arrayBuffer = await fileOrBlob.arrayBuffer();
-                    } catch (e) {}
-                }
-
-                if (arrayBuffer) {
-                    worker.postMessage({
-                        type: 'parse',
-                        id: taskId,
-                        fileOrBuffer: arrayBuffer,
-                        name: fileOrBlob.name
-                    }, [arrayBuffer]);
-                } else {
-                    worker.postMessage({
-                        type: 'parse',
-                        id: taskId,
-                        fileOrBuffer: fileOrBlob,
-                        name: fileOrBlob.name
-                    });
-                }
-            });
-        } catch (e) {
-            console.warn('Worker execution failed, running on main thread:', e);
-            return this.parseJar(fileOrBlob, onProgress);
-        }
-    }
-
-    /**
      * Inspects a JAR (ZIP) file and extracts all mod assets and entities.
      */
     static async parseJar(fileOrBlob, onProgress = () => {}) {
@@ -202,7 +92,11 @@ class ModParser {
         if (fileOrBlob && typeof fileOrBlob.arrayBuffer === 'function') {
             dataToLoad = await fileOrBlob.arrayBuffer();
         }
-        const zip = await JSZip.loadAsync(dataToLoad);
+        let zip = await JSZip.loadAsync(dataToLoad);
+        const Data = typeof ModData !== 'undefined' ? ModData : require('./mod-data.js').ModData;
+        // a jar that only wraps the real one
+        const nested = Data.nested(zip);
+        if (nested) zip = await JSZip.loadAsync(await zip.files[nested].async('uint8array'));
 
         const modInfo = {
             modId: 'unknown_mod',
@@ -243,6 +137,7 @@ class ModParser {
             iconUrl: null,
             rawFiles: []
         };
+        if (nested) modInfo.nested = nested;
 
         const fileNames = Object.keys(zip.files);
         modInfo.filesCount = fileNames.length;
@@ -909,7 +804,11 @@ class ModParser {
             const cleanId = r.name.replace(/\.json$/i, '').toLowerCase();
             let recipeDesc = '';
             if (r.json && r.json.result && r.json.result.id) {
-                const keyNames = Object.entries(r.json.key || {}).map(([k, v]) => `${v.split(':').pop()}`).join(', ');
+                const keyName = v => {
+                    const first = Array.isArray(v) ? v[0] : v;
+                    return String((first && typeof first === 'object' ? first.item || first.tag : first) || '').split(':').pop();
+                };
+                const keyNames = Object.values(r.json.key || {}).map(keyName).filter(Boolean).join(', ');
                 recipeDesc = `${r.json.type ? r.json.type.split(':').pop().replace(/_/g, ' ') : 'Recipe'}: ${keyNames || 'Ingredients'}`;
             }
             if (!blockItemMap[cleanId]) {
@@ -1190,7 +1089,11 @@ class ModParser {
         await new Promise(r => setTimeout(r, 0));
         modInfo.items = this.parseItems(modInfo, zip);
 
-        onProgress({ phase: 'complete', message: `Found ${modInfo.entities.length} entities, ${modInfo.items.length} items, ${modInfo.blocks.length} blocks, and ${modInfo.entityTextures.length} textures!` });
+        // Pass 8: read the mod's code; what it registers replaces everything that was guessed from file names
+        await Data.finish({ zip, modInfo, onProgress });
+        Data.attach(modInfo, async () => zip);
+
+        onProgress({ phase: 'complete', message: `Found ${modInfo.entities.length} mobs and entities, ${modInfo.items.length} items and ${modInfo.blocks.length} blocks` });
         return modInfo;
     }
 
@@ -1258,13 +1161,13 @@ class ModParser {
      * Inner model classes are poses or ages of one mob (Model$Adult, Model$Child, Model$Adult$Sitting,
      * Model$Flying). Lower rank = better default pose for Bedrock.
      */
-    /** "?v=N" from the page's own mod-parser.js tag (index.html), reused for the worker scripts. */
-    static assetQuery() {
-        try {
-            const tag = typeof document !== 'undefined' && document.querySelector('script[src*="mod-parser.js"]');
-            const m = tag && tag.getAttribute('src').match(/\?v=[\w.-]+/);
-            return m ? m[0] : '';
-        } catch (e) { return ''; }
+    /** What a mob is probably like, from its name alone. */
+    static detectMobArchetype(entityId, entityName = '') {
+        const words = `${entityId} ${entityName}`.toLowerCase().split(/[^a-z0-9]+/), has = list => list.split(' ').some(w => words.includes(w));
+        if (has('monster hostile beast mutant boss demon ghost wraith undead zombie skeleton creeper spider ghast dragon hydra predator witch slime magma wither warden')) return 'hostile';
+        if (has('aquatic water marine swimming ocean sea fish')) return 'aquatic';
+        if (has('flying fly aerial avian bird winged')) return 'flying';
+        return has('neutral golem guard') ? 'neutral' : 'passive';
     }
 
     static classVariantRank(name) {
@@ -1422,7 +1325,6 @@ class ModParser {
 
         // --- 2. Resolve assets for each candidate ---------------------------------------------
         const MC = typeof ModelConverter !== 'undefined' ? ModelConverter : _MC;
-        const BG = typeof BedrockGenerator !== 'undefined' ? BedrockGenerator : null;
         const isProjectileId = id => /(?:^|_)(arrow|dart|bolt|projectile|spit|bullet|shot|fireball|ball|bomb|echo|bubble|shuriken|spear|harpoon|orb|missile|potion|egg|lasso|grapple|rocket)$/.test(id);
         const isPartId = id => /(?:^|_)(part|segment|seat|hitbox|dummy|fake|marker)$/.test(id);
 
@@ -1526,7 +1428,7 @@ class ModParser {
             }
 
             const name = modInfo.translations[`entity.${modInfo.modId}.${id}`] || cand.name || this.titleCase(id);
-            const archetype = BG ? BG.detectMobArchetype(id, name) : 'passive';
+            const archetype = ModParser.detectMobArchetype(id, name);
 
             registry[id] = {
                 id,
