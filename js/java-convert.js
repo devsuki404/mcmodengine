@@ -43,6 +43,7 @@ const STATE_WORDS = [
     [/^(attack|attacking|bite|biting|strike|striking|slam|slamming|stomp|stomping|swing|swinging|punch|punching|claw|clawing|slash|sting|stinging|spit|spitting|shoot|shooting|lunge|tackle|tackling|grab|grabbing|ram|headbutt|kick|kicking|swipe|gulp|chomp|mouth|jaw|jostle|gore|constrict)$/, 'variable.act_attack', 'attack'],
     [/^(fly|flying|flight|flap|flapping|glide|gliding|airborne|hover|hovering|soar|soaring|air|wing|wings)$/, 'variable.is_flying', 'fly'],
     [/^(swim|swims|swimming|submerged|underwater|dive|diving|aquatic|water|wet|bobbing)$/, 'query.is_in_water', 'swim'],
+    [/^(active|activated|awake|awakened)$/, 'query.is_alive', null],
     [/^(land|beach|beached|stranded|suffocating|dry)$/, '!query.is_in_water', 'land'],
     [/^(ground|grounded)$/, 'query.is_on_ground', null],
     [/^(run|running|sprint|sprinting|gallop|galloping|charge|charging|dash|dashing|stampede|chase|chasing|rushing|sneak|stalk|stalking)$/, 'variable.is_running', 'run'],
@@ -147,6 +148,7 @@ class StateBridge {
         }
         if (EASTER_EGG.test(name)) return 0;
         const m = /^([ed])\.([A-Za-z_$][\w$]*)(\.(?:booleanValue|intValue|floatValue|doubleValue|byteValue|started|x|y|z))?$/.exec(name);
+        if (!m && /^[ed]\.[\w$]+\.(isEmpty|isPresent)$/.test(name)) return /isEmpty$/.test(name) ? 1 : 0; // nothing held, nothing stored: how a mob spawns
         if (!m) return this.other(n);
         const [, side, key, tail] = m;
         if (tail === '.started') return 0;
@@ -295,6 +297,7 @@ class StateBridge {
     other(n) {
         if (/(total|max|num)\w*(variants?|counts?|sizes?|types?|skins?|textures?)$/i.test(n.name)) return 1e6;
         if (/ is (Player|LivingEntity|Mob)$| exists$/.test(n.name) && /^e\.getTarget/.test(n.name)) return this.yes('query.has_target');
+        if (/getRenderType\(.* exists$/i.test(n.name)) return 1;
         return 0;
     }
 }
@@ -370,13 +373,29 @@ class JavaConverter {
         if (!assets.texts) return null;
         const er = new EntityRig(this, info), { bridge } = er;
         const read = path => { try { return FileRig.geometries(assets.texts.get(path)); } catch (e) { return []; } };
-        const named = kind => [...assets.texts.keys()].filter(p => (kind === 'model' ? /\/(geo|models|geckolib\/models)\// : /animations?\//).test(p) && snake(p.split('/').pop().replace(/\.(geo|animations?|model)?\.?json$/, '')) === info.id);
+        const named = kind => {
+            const files = [...assets.texts.keys()].filter(p => (kind === 'model' ? /\/(geo|models|geckolib\/models)\// : /animations?\//).test(p)), own = p => snake(p.split('/').pop().replace(/\.(geo|animations?|model)?\.?json$/, ''));
+            const exact = files.filter(p => own(p) === info.id);
+            // sporeling_red_overworld.geo.json in a folder called sporeling
+            return exact.length || kind !== 'model' ? exact : files.filter(p => p.split('/').slice(3, -1).includes(info.id) && own(p).startsWith(info.id + '_')).sort();
+        };
         const standard = kind => (geo.defaulted && geo.defaulted.id ? (([ns, path]) => { const id = new JC.JObj(0, '', 'id'); id.ns = ns; id.path = (geo.defaulted.sub ? geo.defaulted.sub + '/' : '') + path; return this.filePaths(id, kind); })(String(geo.defaulted.id).split(':')) : []);
         // model files
+        let pairs = null;
         for (const c of [...geo.model, ...geo.texture]) for (const v of S.vars(c.when)) bridge.choice.add(v.name);
         const files = [];
         for (const c of geo.model) { const p = this.filePaths(c.value, 'model')[0]; if (p) files.push({ when: bridge.value(c.when), path: p }); }
         if (!files.length) { const p = standard('model')[0] || named('model')[0]; if (p) files.push({ when: S.T, path: p }); }
+        if (!geo.model.some(c => this.filePaths(c.value, 'model').length) && !standard('model').length) {
+            // one model file per look (sporeling_red_overworld, sporeling_brown_nether): each with the texture of the same name
+            const list = named('model').map(p => { const name = '/' + p.split('/').pop().replace(/(\.geo)?\.json$/, '.png'); return { path: p, texture: assets.textures.find(t => t.endsWith(name) && /\/entit(y|ies)\//.test(t)) }; }).filter(q => q.texture).slice(0, 16);
+            if (list.length > 1) {
+                const look = S.v('e.$look');
+                bridge.variants.set(look.name, look);
+                pairs = list.map((q, i) => ({ when: S.cmp('==', look, i), path: q.path, value: { asset: q.texture } }));
+                files.splice(0, files.length, ...pairs.map(q => ({ when: q.when, path: q.path })));
+            } else if (list.length) { pairs = [{ when: S.T, value: { asset: list[0].texture } }]; files.splice(0, files.length, { when: S.T, path: list[0].path }); }
+        }
         const models = [];
         for (const f of files) {
             const same = models.find(m => m.path === f.path);
@@ -392,6 +411,7 @@ class JavaConverter {
         // textures and looks
         let textures = geo.texture.map(c => ({ when: bridge.value(c.when), value: c.value })).filter(c => c.when !== S.F && this.texturePaths(c.value, Object.assign(() => 0, { has: () => true })).length);
         if (!textures.length && geo.defaulted && geo.defaulted.id) { const [ns, path] = String(geo.defaulted.id).split(':'), file = 'assets/' + ns + '/textures/' + (geo.defaulted.sub ? geo.defaulted.sub + '/' : '') + path + '.png'; if (assets.files.has(file)) textures = [{ when: S.T, value: { asset: file } }]; }
+        if (pairs) textures = pairs.map(q => ({ when: q.when, value: q.value }));
         er.draws = [];
         er.scale = 1;
         er.findVariants(textures, models, []);
@@ -754,7 +774,32 @@ class EntityRig {
     /** Texture files that belong to the mob by name, as choices on a made-up "look" number and the mob's state. */
     guessTextures() {
         const { S, info, bridge } = this;
-        const files = texturesNamed(this.conv.assets.textures, info.ns, [info.id, ...(info.cls ? [camelWords(info.cls.split(/[/$]/).pop()).filter(w => w !== 'entity').join('_')] : [])]);
+        const written = this.conv.assets.looks && this.conv.assets.looks.get(info.id);
+        if (written && written.length) {
+            const look = S.v('e.$look'), out = [];
+            bridge.variants.set(look.name, look);
+            written.slice(0, 32).forEach((w, i) => {
+                const mine = written.length === 1 ? S.T : S.cmp('==', look, i);
+                if (w.baby) out.push({ when: S.and(mine, S.atom(S.v('query.is_baby', { bool: true }))), value: { asset: w.baby } });
+                out.push({ when: mine, value: { asset: w.texture } });
+            });
+            return out;
+        }
+        // MCreator: setTexture("prairie_rattlesnake") somewhere in the code
+        const named = this.mod.textureNames(info.cls).map(n => this.conv.assets.textures.find(p => p.startsWith('assets/' + info.ns + '/textures/entit') && p.endsWith('/' + n + '.png'))).filter(Boolean);
+        if (named.length) {
+            const look = S.v('e.$look');
+            bridge.variants.set(look.name, look);
+            return named.slice(0, 32).map((p, i) => ({ when: named.length === 1 ? S.T : S.cmp('==', look, i), value: { asset: p } }));
+        }
+        // files of another mob stay with it: whale_shark.png is no whale, whale/blue.png no whale shark
+        const words = p => p.split('/').slice(3).map(w => w.replace(/\.png$/, '')), ids = [...(this.conv.assets.ids || [])].filter(n => n !== info.id), called = (w, n) => w === n || w.startsWith(n + '_');
+        const longer = ids.filter(n => n.includes(info.id)), free = this.conv.assets.textures.filter(p => !longer.some(n => words(p).some(w => w.startsWith(n))));
+        const names = [info.id, ...(info.cls ? [camelWords(info.cls.split(/[/$]/).pop()).filter(w => w !== 'entity').join('_')] : [])];
+        const mine = texturesNamed(free.filter(p => words(p).some(w => called(w, info.id)) || !ids.some(n => words(p).some(w => called(w, n)))), info.ns, names), files = mine.plain.length ? mine : texturesNamed(free, info.ns, names);
+        // nothing is called like the mob: like its family (umvuthana_crane -> umvuthana) or its model file
+        const family = info.id.split('_').map((w, i, all) => all.slice(0, all.length - i).join('_')).slice(1).concat(this.modelList.map(m => m.path ? snake(m.path.split('/').pop().replace(/\.geo\.json$|\.json$/, '')) : ''));
+        for (const name of family) if (!files.plain.length && name.length > 3) files.plain.push(...texturesNamed(this.conv.assets.textures, info.ns, [name]).plain.slice(0, 1));
         if (!files.plain.length) return [];
         const look = S.v('e.$look');
         bridge.variants.set(look.name, look);
@@ -917,10 +962,10 @@ class EntityRig {
                 for (let i = 0; i < 3; i++) cur.values[6 + i] = S.mul(cur.values[6 + i], on(s.v[i], 1));
             } else if (s.t === 'part' && s.part && s.part.f) {
                 if (stage > 0) fresh(s.feet);
-                for (let i = 0; i < 9; i++) { const v = this.bridge.value(s.part.f[['x', 'y', 'z', 'xRot', 'yRot', 'zRot', 'xScale', 'yScale', 'zScale'][i]]); cur.values[i] = i < 6 ? S.add(cur.values[i], v) : S.mul(cur.values[i], v); }
+                for (let i = 0; i < 9; i++) { const v = this.bridge.value(s.part.f[['x', 'y', 'z', 'xRot', 'yRot', 'zRot', 'xScale', 'yScale', 'zScale'][i]]); cur.values[i] = i < 6 ? S.add(cur.values[i], on(v, 0)) : S.mul(cur.values[i], on(v, 1)); }
                 stage = 4;
             }
-            cur.key += s.t + s.v.flat().map(id).join(',') + '@' + when.id;
+            cur.key += s.t + (s.part ? [s.part.id] : s.v || []).flat().map(id).join(',') + '@' + when.id;
         }
         return out.filter(v => v.values.some((q, i) => q !== (i < 6 ? 0 : 1)));
     }
@@ -1329,7 +1374,8 @@ class EntityRig {
         const cache = new Map();
         for (const c of look.clips || []) {
             const path = this.special(bridge.value(c.path));
-            if (path === S.F) continue;
+            // "if (getAnimation() == BITE)" is never true at rest, yet the clip is wanted
+            if (path === S.F && (c.kind !== 'citadel' || c.path === S.F)) continue;
             let model = models[0];
             const roots = new Set();
             if (c.kind === 'citadel') {
@@ -1337,7 +1383,8 @@ class EntityRig {
                 model = models.find(m => m.bones.some(b => parts.includes(b.part)));
                 if (!model) continue;
                 const clip = this.citadelClip(c, model);
-                if (clip) this.clips.push(clip);
+                // the same clip again for another look: one is enough
+                if (clip && !this.clips.some(k => k.name === clip.name && k.model === clip.model)) this.clips.push(clip);
                 continue;
             }
             if (!c.def || !c.def.channels) continue;

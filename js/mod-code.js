@@ -24,6 +24,8 @@ const ModCode = (() => {
     const LIMIT = 75000;
     const GEO = /^assets\/[^/]+\/(?:geo|geckolib\/models|models\/entity|bedrock)\/.+\.json$/, ANIMATION = /^assets\/[^/]+\/(?:animations?|geckolib\/animations|bedrock)\/.+\.json$/;
     const LIBRARY = /^(?:kotlin|kotlinx|scala|org\/(?:apache|slf4j|jetbrains|intellij|spongepowered|joml|lwjgl|objectweb|json|yaml)|com\/(?:google|electronwill|typesafe|fasterxml|sun|ibm)|javax?|net\/(?:fabricmc|minecraftforge|neoforged)|META-INF|it\/unimi|io\/netty|dev\/architectury\/(?:injectables|transformer))\//;
+    // model tools a mod carries along (LLibrary, Citadel): the converter plays them itself, so clips stay clips
+    const MODEL_TOOLS = /(?:^|\/)(?:llibrary|citadel)\/client\/model\/|\/\w*ModelAnimator(?:\$\w+)?\.class$/;
 
     const parse = text => { try { return JSON.parse(text); } catch (e) { try { return JSON.parse(String(text).replace(/^\uFEFF/, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/,(\s*[}\]])/g, '$1')); } catch (e2) { return null; } } };
     const breathe = () => new Promise(r => setTimeout(r, 0));
@@ -84,7 +86,7 @@ const ModCode = (() => {
         await gather(zip, soundFiles, 'text', (p, t) => readSounds(parse(t), p.split('/')[1], files, result.sounds));
 
         // ---- classes
-        const classes = names.filter(n => n.endsWith('.class') && !LIBRARY.test(n) && !/^META-INF\//.test(n) && !/(^|\/)(package-info|module-info)\.class$/.test(n));
+        const classes = names.filter(n => n.endsWith('.class') && !LIBRARY.test(n) && !MODEL_TOOLS.test(n) && !/^META-INF\//.test(n) && !/(^|\/)(package-info|module-info)\.class$/.test(n));
         if (!classes.length) { result.notes.push('no compiled classes'); return result; }
         const program = new D.JavaProgram();
         onProgress({ phase: 'code', message: 'Reading the mod\'s code...', part: 0 });
@@ -145,6 +147,8 @@ const ModCode = (() => {
         const assets = { files, textures: names.filter(n => /^assets\/[^/]+\/textures\/.*\.png$/.test(n)), texts, guess: () => [] };
         const converter = new D.JavaConverter(mod, assets), goals = new D.JavaGoals(mod, { itemTags, entityTags });
         const entries = mod.entries('entity_type'), ids = new Set(entries.map(e => e.path));
+        assets.ids = ids;
+        assets.looks = looksIn(mobData, assets.textures);
         const itemsOf = name => { const [ns, path] = name.includes(':') ? name.split(':') : [modid, name]; const f = mobData.find(([p]) => p.startsWith('data/' + ns + '/') && p.endsWith('/' + path + '.json') && !ids.has(path)); return f ? Object.keys(f[1]).concat([].concat(f[1].items || f[1].values || [])).filter(k => typeof k === 'string' && /^#?[a-z0-9_.-]+:[a-z0-9_/.-]+$/.test(k)) : []; };
         let n = 0;
         for (const entry of entries) {
@@ -200,6 +204,28 @@ const ModCode = (() => {
             if (!rec.spawns.length) rec.spawns = [{ weight: 8, min: 1, max: s.group || 2, biomes: s.biomes, fromData: true }];
             else for (const q of rec.spawns) if (!q.biomes.length) q.biomes = s.biomes;
         }
+    }
+
+    /** Looks written as data files: data/x/whale_variant/blue.json with "texture" and maybe "baby_texture". */
+    function looksIn(mobData, textures) {
+        const out = new Map(), all = new Set(textures);
+        const find = (v, id) => {
+            if (typeof v !== 'string' || !/^[\w.:/-]+$/.test(v)) return null;
+            const [ns, raw] = v.includes(':') ? v.split(':') : ['minecraft', v], path = raw.replace(/^textures\//, '').replace(/\.png$/, '');
+            const exact = 'assets/' + ns + '/textures/' + path + '.png';
+            return all.has(exact) ? exact : textures.find(t => t.startsWith('assets/' + ns + '/') && t.includes('/' + id + '/') && t.endsWith('/' + path + '.png')) || null;
+        };
+        for (const [p, j] of mobData) {
+            const m = /\/([a-z0-9_]+)_variants?\/([^/]+)\.json$/.exec(p);
+            if (!m || !j || typeof j !== 'object') continue;
+            const texture = find(j.texture || j.asset_id || j.texture_location, m[1]), baby = find(j.baby_texture || j.baby_asset_id, m[1]);
+            if (!texture) continue;
+            if (!out.has(m[1])) out.set(m[1], []);
+            out.get(m[1]).push({ name: m[2], texture, baby });
+        }
+        // the look called like the mob itself is the usual one
+        for (const [id, list] of out) list.sort((a, b) => (b.name === id) - (a.name === id) || (a.name < b.name ? -1 : 1));
+        return out;
     }
 
     /** Thrown items and arrows have no model of their own: Bedrock needs a small one. */

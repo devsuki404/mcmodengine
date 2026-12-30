@@ -110,10 +110,10 @@ const JavaMinecraft = {
         };
         mc.newPart = (name, u, v, w, h) => initPart(vm.alloc('net/minecraft/client/model/geom/ModelPart'), name, u, v, w, h);
         INIT.ModelPart = (v, self, a) => {
-            const owner = a.find(x => x instanceof JObj && (x.kind === 'model' || (x.kind !== 'list' && x.kind !== 'map' && x.f && 'texWidth' in x.f)));
+            const owner = a.find(x => x instanceof JObj && (x.kind === 'model' || (x.kind !== 'list' && x.kind !== 'map' && x.f && ('texWidth' in x.f || 'textureWidth' in x.f))));
             const name = a.find(x => typeof x === 'string');
             const n = a.filter(x => typeof x === 'number');
-            const w = owner ? num(owner.f.texWidth) : 0, h = owner ? num(owner.f.texHeight) : 0;
+            const w = owner ? num(owner.f.textureWidth || owner.f.texWidth) : 0, h = owner ? num(owner.f.textureHeight || owner.f.texHeight) : 0;
             if (!owner && n.length >= 4) initPart(self, name, n[2], n[3], n[0], n[1]);
             else initPart(self, name, n[0], n[1], typeof w === 'number' ? w : 64, typeof h === 'number' ? h : 32);
             if (a[0] instanceof JObj && a[0].kind === 'list' && a[1] instanceof JObj && a[1].kind === 'map') { for (const [k, c] of a[1].entries.values()) if (kindOf(c) === 'part') { c.name = String(k); c.parent = self; self.children.push(c); } }
@@ -293,6 +293,15 @@ const JavaMinecraft = {
         };
         const deformArg = a => a.find(q => kindOf(q) === 'deform') || deform(0, 0, 0);
         C.HumanoidModel = { createMesh: (v, _, a) => mesh(vanillaMeshes.humanoid(deformArg(a), num(a.find(q => vm.isNum(q))) || 0)) };
+        // ready-made bodies of vanilla mobs that mods reuse with a texture of their own
+        const ready = (root, w, h) => vm.make('layerdef', { mesh: mesh(root), texW: w, texH: h });
+        const bony = () => {
+            const root = vanillaMeshes.humanoid(deform(0, 0, 0), 0);
+            for (const [n, x, y, mirror, u] of [['right_arm', -5, 2, 0, 40], ['left_arm', 5, 2, 1, 40], ['right_leg', -2, 12, 0, 0], ['left_leg', 2, 12, 1, 0]]) root.children.set(n, partdef([{ x: -1, y: u ? -2 : 0, z: -1, w: 2, h: 12, d: 2, u, v: 16, mirror: !!mirror, inflate: [0, 0, 0], faces: null, texScale: null }], [x, y, 0, 0, 0, 0, 1, 1, 1]));
+            return root;
+        };
+        C.SkeletonModel = { createBodyLayer: () => ready(bony(), 64, 32) };
+        C.DrownedModel = { createBodyLayer: (v, _, a) => ready(vanillaMeshes.humanoid(deformArg(a), 0, false), 64, 64) };
         C.PlayerModel = { createMesh: (v, _, a) => mesh(vanillaMeshes.humanoid(deformArg(a), 0, !!a[1])) };
         C.QuadrupedModel = { createBodyMesh: (v, _, a) => mesh(vanillaMeshes.quadruped(num(a.find(q => vm.isNum(q))) || 6, deformArg(a))) };
 
@@ -359,6 +368,10 @@ const JavaMinecraft = {
             set(q('leftLeg'), 'xRot', seat(limb(f, Math.PI, f1, 1.4), -1.4137167), p);
             set(q('rightLeg'), 'yRot', seat(0, Math.PI / 10), p); set(q('leftLeg'), 'yRot', seat(0, -Math.PI / 10), p);
             set(q('rightLeg'), 'zRot', seat(0, 0.0785398), p); set(q('leftLeg'), 'zRot', seat(0, -0.0785398), p);
+            // up to 1.21.1 every pose starts by putting the parts back where a player has them
+            if (/FFFFF\)V$/.test(x.ref.desc)) {
+                for (const [k, axis, to] of [['head', 'y', 0], ['body', 'y', 0], ['rightArm', 'y', 2], ['leftArm', 'y', 2], ['rightArm', 'x', -5], ['leftArm', 'x', 5], ['rightArm', 'z', 0], ['leftArm', 'z', 0], ['rightLeg', 'y', 12], ['leftLeg', 'y', 12], ['rightLeg', 'z', 0], ['leftLeg', 'z', 0], ['body', 'xRot', 0]]) if (q(k) && !q(k).missing) set(q(k), axis, to, p);
+            }
             const sway = S.add(S.scale(S.fn('cos', S.scale(age, 0.09)), 0.05), 0.05), nod = S.scale(S.fn('sin', S.scale(age, 0.067)), 0.05);
             set(q('rightArm'), 'zRot', sway, p); set(q('leftArm'), 'zRot', S.neg(sway), p);
             adjust(q('rightArm'), 'xRot', nod, p); adjust(q('leftArm'), 'xRot', S.neg(nod), p);
@@ -425,7 +438,7 @@ const JavaMinecraft = {
             endKeyframe: (v, s) => { const c = s.clip; if (c) { c.frames.push({ start: c.start || 0, end: c.tick, hold: false, parts: c.current }); c.current = new Map(); } },
             setStaticKeyframe: (v, s, a) => { K.animator.startKeyframe(v, s, a); if (s.clip) s.clip.frames.push({ start: s.clip.start, end: s.clip.tick, hold: true }); }, resetKeyframe: (v, s, a) => { K.animator.startKeyframe(v, s, a); if (s.clip) { s.clip.current = new Map(); K.animator.endKeyframe(v, s); } }
         };
-        const transform = (s, a, at, x) => { if (!s.clip) return; onPart(a[0], x, (b, p) => { const t = s.clip.current.get(b) || [0, 0, 0, 0, 0, 0]; for (let i = 0; i < 3; i++) t[at + i] = S.add(t[at + i], S.ite(p, num(a[1 + i]), 0)); s.clip.current.set(b, t); }); };
+        const transform = (s, a, at, x) => { if (!s.clip) return; onPart(a[0], x, (b, p) => { const t = s.clip.current.get(b) || [0, 0, 0, 0, 0, 0]; for (let i = 0; i < 3; i++) t[at + i] = S.add(t[at + i], S.ite(typeof s.clip.path === 'object' ? S.assume(p, s.clip.path) : p, num(a[1 + i]), 0)); s.clip.current.set(b, t); }); };
         C.Animation = { create: (v, _, a) => vm.make('citanim', { duration: num(a[a.length - 1]) }) };
         K.citanim = { getDuration: (v, s) => s.duration };
 
@@ -438,9 +451,18 @@ const JavaMinecraft = {
         INIT.AnimationChannel = (v, self, a) => { self.kind = 'channel'; const t = a[0]; self.target = t instanceof JObj ? String(t.name || t.label) : ''; self.frames = a.slice(1).flatMap(q => (q instanceof JObj && q.items ? q.items : [q])).filter(q => kindOf(q) === 'keyframe'); };
         INIT.Keyframe = (v, self, a) => { self.kind = 'keyframe'; self.time = num(a[0]); const vs = a.filter(q => kindOf(q) === 'vec3'); self.pre = vs[0] || vec(0, 0, 0); self.post = vs[1] || self.pre; const i = a[a.length - 1]; self.curve = /CATMULL|CUBIC/i.test(i instanceof JObj ? String(i.name || i.label) : '') ? 'catmullrom' : 'linear'; };
         const rawVec = (v, _, a, x) => { const r = vec(...a.map(num)); if (/^\(DDD\)/.test(x.ref.desc)) r.isScale = true; r.raw = true; return r; };
-        C.KeyframeAnimations = { posVec: rawVec, degreeVec: rawVec, scaleVec: rawVec, animate: (v, _, a, x) => { const def = a.find(q => kindOf(q) === 'animdef'); const n = a.filter(q => vm.isNum(q)).map(num); if (def) clip('timed', a, x, { def, time: S.scale(n[0], 0.02), amount: n[1] }); }, '*': (v, _, a, x) => (/^\((FFF|DDD)\)/.test(x.ref.desc) ? rawVec(v, _, a, x) : PASS) };
+        C.KeyframeAnimations = { posVec: rawVec, degreeVec: rawVec, scaleVec: rawVec, animate: (v, _, a, x) => { const def = a.find(q => kindOf(q) === 'animdef'); const n = a.filter(q => vm.isNum(q)).map(num); const own = n[0] === undefined || typeof n[0] === 'number' ? null : [...S.vars(n[0])].find(q => q.meta && q.meta.clock); if (def && own) clip('state', a, x, { state: own.meta.clock, def, speed: 1 }); else if (def) clip('timed', a, x, { def, time: S.scale(n[0], 0.02), amount: n[1] }); }, '*': (v, _, a, x) => (/^\((FFF|DDD)\)/.test(x.ref.desc) ? rawVec(v, _, a, x) : PASS) };
         INIT.AnimationState = (v, self) => { self.kind = 'animstate'; };
-        K.animstate = { isStarted: (v, s) => S.v('e.' + (s.name || s.label) + '.started', { bool: true, animState: s }), ifStarted: (v, s, a, x) => { vm.callFn(a[0], [s], x.path); }, getAccumulatedTime: () => S.v('age'), '*': () => undefined };
+        K.animstate = { isStarted: (v, s) => S.v('e.' + (s.name || s.label) + '.started', { bool: true, animState: s }), ifStarted: (v, s, a, x) => { vm.callFn(a[0], [s], x.path); }, getAccumulatedTime: (v, s) => S.v('clock.' + s.id, { clock: s }), '*': () => undefined };
+        vm.natives.replaced = {
+            animstate: (v, s, m, a, path) => {
+                if (m.name === '<init>') return PASS;
+                const name = vm.names.method(m.name), f = K.animstate[name];
+                if (f && name !== '*') return f(vm, s, a, { ref: { owner: m.cls.name, name: m.name, desc: m.desc }, path, method: name, cls: 'AnimationState' });
+                // how far a fading state is faded in: playing clips are fully there, Bedrock blends them itself
+                return /\)F$/.test(m.desc) && /factor|weight|amount|blend|strength|progress|alpha/i.test(m.name) ? 1 : PASS;
+            }
+        };
 
         // ================================================================== drawing: pose stack, render types, renderers
         INIT.PoseStack = (v, self) => { self.kind = 'stack'; self.ops = []; self.saved = []; };
@@ -468,7 +490,7 @@ const JavaMinecraft = {
             self.layers = [];
         };
         INIT.EntityRenderer = (v, self, a) => initRenderer(self, a);
-        C.EntityRenderer = { addLayer: (v, s, a) => { if (s.layers) s.layers.push(a[0]); return 1; }, getModel: (v, s) => s.f.model || null, scale: () => {}, setupRotations: () => {}, extractRenderState: () => {}, render: () => {}, getBob: () => S.v('age'), getFlipDegrees: () => 90, isShaking: () => 0, getScale: () => 1, getShadowRadius: (v, s) => s.f.shadowRadius || 0 };
+        C.EntityRenderer = { addLayer: (v, s, a) => { if (s.layers) s.layers.push(a[0]); return 1; }, getModel: (v, s) => s.f.model || null, scale: () => {}, setupRotations: (v, s, a, x) => { const k = a.find(q => kindOf(q) === 'stack'); if (k && k.ops && !k.ops.some(o => o.t === 'living')) k.ops.push({ t: 'rotate', v: [[0, 1, 0], Math.PI], path: x.path }); }, extractRenderState: () => {}, render: () => {}, getBob: () => S.v('age'), getFlipDegrees: () => 90, isShaking: () => 0, getScale: () => 1, getShadowRadius: (v, s) => s.f.shadowRadius || 0 };
         INIT.RenderLayer = (v, self, a) => { self.kind = 'layer'; self.renderer = a.find(q => kindOf(q) === 'renderer') || null; };
         C.RenderLayer = { getParentModel: (v, s) => (s.renderer && s.renderer.f.model) || vm.unknown('Lnet/minecraft/client/model/EntityModel;', 'parentModel'), getTextureLocation: (v, s, a, x) => (s.renderer ? vm.call('virtual', { owner: s.renderer.cls, name: x.ref.name, desc: x.ref.desc }, [s.renderer, ...a], x.path) : null) };
         const register = (v, _, a) => { const type = resolveHolder(a[0]), f = a[1]; if (type instanceof JObj && f) mc.renderers.set(type, f); };
@@ -616,7 +638,7 @@ const JavaMinecraft = {
                 return PASS;
             },
             registerAll: (v, s, a) => { for (const o of a.flatMap(q => (q instanceof JObj && q.items ? q.items : [q]))) if (o instanceof JObj && o.regName) record(kindRegistry(o), s.ns, o.regName, { value: o }); },
-            registerItem: (v, s, a) => holder(s, a[0], native(() => vm.callFn(a[1], [propsOf(a[2], 'itemprops')], T))), registerSimpleItem: (v, s, a) => holder(s, a[0], native(() => simple(ITEM, 'item')(propsOf(a[1], 'itemprops')))),
+            registerItem: (v, s, a) => holder(s, a[0], native(() => vm.callFn(a[1], /Supplier$/.test((a[1] && a[1].iface) || '') ? [] : [propsOf(a[2], 'itemprops')], T))), registerSimpleItem: (v, s, a) => holder(s, a[0], native(() => simple(ITEM, 'item')(propsOf(a[1], 'itemprops')))),
             registerBlock: (v, s, a) => holder(s, a[0], native(() => vm.callFn(a[1], [propsOf(a[2], 'blockprops')], T))), registerSimpleBlock: (v, s, a) => holder(s, a[0], native(() => simple(BLOCK, 'block')(propsOf(a[1], 'blockprops')))),
             registerSimpleBlockItem: (v, s, a) => { const h = a.find(q => kindOf(q) === 'holder'), n = typeof a[0] === 'string' ? a[0] : h ? h.regId.split(':').pop() : ''; return holder(s, n, native(() => { const o = simple('net/minecraft/world/item/BlockItem', 'item')(newProps('itemprops')); o.block = h ? resolveHolder(h) : null; return o; })); },
             registerEntityType: (v, s, a) => holder(s, a[0], native(() => { let b = builder(a[1], a[2]); if (a[3]) b = vm.callFn(a[3], [b], T) || b; return K.etbuilder.build(vm, b, []); })),
@@ -634,17 +656,75 @@ const JavaMinecraft = {
             return value;
         };
         C.Registry = { register: registerCall, registerForHolder: registerCall, registerMapping: registerCall };
+        // the registry of registries, asked for one of them by its key
+        const pickRegistry = (v, s, a) => { const k = a.find(q => q instanceof JObj); return k && ['ext', 'rkey', 'registry'].includes(kindOf(k)) && registryType(k) ? vm.make('registry', { type: registryType(k), ns: mc.modid || '' }) : k ? PASS : s; };
+        const extGet = K.ext.get;
+        K.ext.get = (v, s, a, x) => (a.length && s.owner && /Registries$/.test(vm.names.cls(s.owner)) ? pickRegistry(v, s, a) : extGet(v, s, a, x));
+        K.ext.getValue = K.ext.getOrThrow = K.ext.getValueOrThrow = (v, s, a, x) => (a.length && s.owner && /Registries$/.test(vm.names.cls(s.owner)) ? pickRegistry(v, s, a) : PASS);
+        K.ext.location = K.ext.identifier = (v, s) => (s.owner && /Registries$/.test(vm.names.cls(s.owner)) ? s : PASS);
         C.ResourceKey = { create: (v, _, a) => vm.make('rkey', { registry: a[0], path: a[1] }), createRegistryKey: (v, _, a) => vm.make('rkey', { registry: null, path: a[0] }) };
         K.rkey = { location: (v, s) => s.path, identifier: (v, s) => s.path, registry: (v, s) => (kindOf(s.registry) === 'rkey' ? s.registry.path : s.registry), equals: (v, s, a) => (s === a[0] ? 1 : 0) };
         C.Items = { registerItem: (v, _, a) => { const key = a.find(q => kindOf(q) === 'rkey'), f = a.find(q => kindOf(q) === 'fn'), p = a.find(q => kindOf(q) === 'itemprops') || newProps('itemprops'); const o = f ? vm.callFn(f, [p], T) : simple(ITEM, 'item')(p); if (key) registerCall(v, null, [vm.constantObject('Registries', 'ITEM'), key, o]); return o; } };
         C.Blocks = { register: (v, _, a) => { const key = a.find(q => kindOf(q) === 'rkey'), f = a.find(q => kindOf(q) === 'fn'), p = a.find(q => kindOf(q) === 'blockprops') || newProps('blockprops'); const o = f ? vm.callFn(f, [p], T) : simple(BLOCK, 'block')(p); if (key) registerCall(v, null, [vm.constantObject('Registries', 'BLOCK'), key, o]); return o; } };
-        const event = { '*': (v, s, a, x) => PASS, getRegistry: () => vm.make('registry', { type: '', ns: mc.modid || '' }), enqueueWork: (v, s, a, x) => { vm.callFn(a[0], [], x.path); return null; }, register: (v, s, a, x) => { // RegisterEvent.register(key, helper -> ...) or (key, id, supplier)
+        const event = { '*': (v, s, a, x) => PASS, getRegistry: () => vm.make('registry', { type: '', ns: mc.modid || '' }), enqueueWork: (v, s, a, x) => { vm.callFn(a[0], [], x.path); return null; }, register: (v, s, a, x) => {
+            const own = JavaMinecraft.libraryCall(x.ref.owner, x.method, x.ref.desc);
+            if (own && own !== 'object' && own !== 'events') return vm.natives.library(v, s, a, x);
+            // RegisterEvent.register(key, helper -> ...) or (key, id, supplier)
             const type = registryType(a[0]);
             if (a.length === 3) { const i = a[1]; record(type, '', mc.idText(i) || '', { holder: vm.make('holder', { registry: type, make: a[2], args: [], regId: mc.idText(i) || '', done: false, value: null }) }); return undefined; }
             if (kindOf(a[1]) === 'fn') vm.callFn(a[1], [vm.make('registry', { type, ns: mc.modid || '', helper: true })], x.path);
             return undefined;
         } };
         K.event = event;
+
+        // ---- registration helpers of other libraries (Blueprint, Platform, ...): told apart by what they are given
+        const callValue = f => (kindOf(f) === 'fn' ? vm.callFn(f, [], T) : f);
+        const newObject = (type, a, s) => {
+            const f = a.filter(q => kindOf(q) === 'fn');
+            if (type === 'entity_type') {
+                let b = a.find(q => kindOf(q) === 'etbuilder');
+                if (!b && f[0] && a.some(q => kindOf(q) === 'ext')) {
+                    b = builder(f[0], a.find(q => kindOf(q) === 'ext'));
+                    const n = a.filter(q => vm.isNum(q));
+                    if (n.length > 1) { b.width = num(n[0]); b.height = num(n[1]); }
+                    if (f[1] && /Consumer$|Operator$|Function$/.test(f[1].iface || '')) { const r = vm.callFn(f[1], [b], T); if (kindOf(r) === 'etbuilder') b = r; }
+                }
+                if (b) return K.etbuilder.build(vm, b, [s]);
+            }
+            if (/spawn_?egg/i.test(s)) { const o = simple('net/minecraft/world/item/SpawnEggItem', 'item')(a.find(q => kindOf(q) === 'itemprops') || newProps('itemprops')); const n = a.filter(q => typeof q === 'number'); o.egg = { type: a.find(q => ['fn', 'holder', 'entitytype'].includes(kindOf(q))), primary: n[0], secondary: n[1] }; o.args = a; return o; }
+            const kind = type === 'block' ? 'blockprops' : 'itemprops', given = a.find(q => kindOf(q) === kind) || (f[1] && /Supplier$/.test(f[1].iface || '') ? callValue(f[1]) : null);
+            if (f[0]) return vm.callFn(f[0], /Supplier$/.test(f[0].iface || '') ? [] : [propsOf(given, kind)], T);
+            return given ? simple(type === 'block' ? BLOCK : ITEM, type === 'block' ? 'block' : 'item')(given) : a.find(q => kindRegistry(q || {})) || null;
+        };
+        vm.natives.library = (v, self, a, x) => {
+            const what = JavaMinecraft.libraryCall(x.ref.owner, x.method, x.ref.desc);
+            if (!what) return PASS;
+            const isType = q => ['holder', 'entitytype'].includes(kindOf(q)) || (kindOf(q) === 'fn' && /Supplier$/.test(q.iface || ''));
+            const typeOf = q => resolveHolder(kindOf(q) === 'fn' ? callValue(q) : q);
+            if (what === 'layer') { const i = a.findIndex(q => kindOf(q) === 'fn'); if (i > 0) vm.natives.cls.EntityModelLayerRegistry.register(v, null, [a[i - 1], a[i]], x); return undefined; }
+            if (what === 'renderer' && a.length > 1 && isType(a[0])) { const t = typeOf(a[0]); if (t instanceof JObj) mc.renderers.set(t, a[1]); return undefined; }
+            if (what === 'attributes' && a.length > 1 && isType(a[0])) { putAttributes(v, null, [typeOf(a[0]), a[1]], x); return undefined; }
+            if (what === 'placement' && isType(a[0])) { const t = typeOf(a[0]); if (t instanceof JObj) mc.placements.set(t, a.filter(q => kindOf(q) === 'ext').map(q => q.name)); return undefined; }
+            if (what === 'events') { for (const f of a) { const t = kindOf(f) === 'fn' && f.handle && vm.descriptorOf(f.handle.desc).pop(); if (t && t[0] === 'L') vm.callFn(f, [mc.newEvent(t.slice(1, -1))], x.path); } return PASS; }
+            const at = a.findIndex(q => isStr(q) || kindOf(q) === 'id');
+            if (what !== 'object' || at < 0 || a.length < at + 2) return PASS;
+            const into = a.slice(0, at).find(q => kindOf(q) === 'registry');
+            if (at > 0 && !into) return PASS;
+            const name = isStr(a[at]) ? a[at] : mc.idText(a[at]), args = a.slice(at + 1);
+            const hints = [x.method, x.cls, vm.names.cls(vm.descriptorOf(x.ref.desc, true).slice(1, -1))];
+            let type = into && into.type ? into.type : args.some(q => kindOf(q) === 'etbuilder') || /EntityType\$(EntityFactory|IFactory)|class_1299\$class_4049/.test(x.ref.desc) ? 'entity_type' : '';
+            for (const h of hints) if (!type) type = /BlockEntit|TileEntit/.test(h) ? 'block_entity_type' : /Sound/.test(h) ? 'sound_event' : /Item|spawnEgg/i.test(h) ? 'item' : /Block/.test(h) ? 'block' : /Entit|Mob/.test(h) ? 'entity_type' : '';
+            const make = native(() => newObject(type, args, /spawnEgg/i.test(x.method) ? 'spawn_egg' : name));
+            let value;
+            if (!type) { value = vm.attempt(() => vm.callFn(make, [], T), 300000).value; type = value instanceof JObj ? kindRegistry(value) : ''; if (!type) return PASS; }
+            const ns = mc.modid || '';
+            const h = holder({ type, ns }, name, value ? native(() => value) : make, []);
+            if (type === 'block' && !/NoItem|WithoutItem/i.test(x.method) && (/^createBlock|WithItem/.test(x.method) || args.some(q => kindOf(q) === 'itemprops' || (kindOf(q) === 'fn' && /BiFunction$/.test(q.iface || ''))))) {
+                const f = args.find(q => kindOf(q) === 'fn' && /BiFunction$/.test(q.iface || '')), p = args.find(q => kindOf(q) === 'itemprops');
+                holder({ type: 'item', ns }, name, native(() => { const o = (f && vm.callFn(f, [resolveHolder(h), propsOf(p, 'itemprops')], T)) || simple('net/minecraft/world/item/BlockItem', 'item')(propsOf(p, 'itemprops')); if (o.kind === 'item' && !o.block) o.block = resolveHolder(h); return o; }), []);
+            }
+            return /^L(net\/minecraft\/world|net\/minecraft\/class_(1299|1792|2248);)/.test(vm.descriptorOf(x.ref.desc, true)) ? resolveHolder(h) : h;
+        };
         mc.newEvent = cls => vm.make('event', { label: 'event', sym: true }, cls);
 
         // ---- entity types
@@ -659,6 +739,14 @@ const JavaMinecraft = {
             build: (v, s, a) => { const t = vm.make('entitytype', { factory: s.factory, category: s.category, width: s.width, height: s.height, fire: s.fire, label: '', buildName: typeof a[0] === 'string' ? a[0] : '' }, 'net/minecraft/world/entity/EntityType'); if (s.attributes) mc.attributes.set(t, s.attributes); if (s.placement) mc.placements.set(t, s.placement); return t; }, '*': (v, s) => s
         };
         K.entitytype = { getDescriptionId: (v, s) => 'entity.' + String(s.regId || '').replace(':', '.'), getDimensions: (v, s) => dims(s.width, s.height), create: (v, s) => vm.unknown('Lnet/minecraft/world/entity/Entity;', 'spawned'), setRegistryName: (v, s, a) => { s.regName = typeof a[0] === 'string' ? (a.length > 1 && typeof a[1] === 'string' ? a[0] + ':' + a[1] : a[0]) : mc.idText(a[0]); return s; }, getKey: (v, s) => (s.regId ? parseId(s.regId) : null), equals: (v, s, a) => (s === a[0] ? 1 : 0), hashCode: (v, s) => s.id };
+        // mods with a type builder of their own call the constructor: factory, category, flags, sizes
+        INIT.EntityType = (v, self, a, x) => {
+            Object.assign(self, { kind: 'entitytype', factory: a.find(q => kindOf(q) === 'fn') || null, category: '', width: 0.6, height: 1.8, fire: false, label: '', buildName: '' });
+            const cat = a.find(q => kindOf(q) === 'ext'), size = a.find(q => kindOf(q) === 'dims'), flags = vm.descriptorOf(x.ref.desc).map((t, i) => (t === 'Z' ? a[i] : null)).filter(q => q !== null);
+            if (cat) self.category = cat.name;
+            if (size) { self.width = size.f.width; self.height = size.f.height; }
+            self.fire = flags[2] === 1;
+        };
         C.EntityType = { getKey: (v, _, a) => (a[0] instanceof JObj && a[0].regId ? parseId(a[0].regId) : vm.unknown('Lnet/minecraft/resources/ResourceLocation;', 'type.key')) };
         const dims = (w, h) => vm.make('dims', { f: Object.assign(Object.create(null), { width: w, height: h }) });
         C.EntityDimensions = { scalable: (v, _, a) => dims(num(a[0]), num(a[1])), fixed: (v, _, a) => dims(num(a[0]), num(a[1])) };
@@ -742,6 +830,22 @@ const JavaMinecraft = {
     },
 
     /** Goal classes are recognised by name: any external class ending in "Goal" (or EntityAI...) */
+    /** What a call of a library outside the mod, the game and its loaders registers, judged by its parameters; null if nothing. */
+    libraryCall(owner, method, desc) {
+        if (/^(\[|java|net\/minecraft|com\/mojang|net\/neoforged|net\/fabricmc|org\/)/.test(owner) || !owner.includes('/')) return null;
+        const key = owner + '.' + method + desc, cache = this._library || (this._library = new Map());
+        if (cache.has(key)) return cache.get(key);
+        const args = desc.slice(1, desc.lastIndexOf(')')), ret = desc.slice(desc.lastIndexOf(')') + 1);
+        let v = null;
+        if (/ModelLayerLocation;|class_5601;/.test(args) && /Supplier;|Provider;|LayerDefinition|class_5607/.test(args)) v = 'layer';
+        else if (/EntityRendererProvider;|EntityRendererFactory;|class_5617;/.test(args)) v = 'renderer';
+        else if (/AttributeSupplier|class_5132|AttributeModifierMap/.test(args) || (/^register\w*Attributes?$/.test(method) && /Supplier;|EntityType;|class_1299;/.test(args))) v = 'attributes';
+        else if (/SpawnPlacementType;|SpawnPlacements\$|class_9168;|class_1317\$/.test(args) && /Supplier;|EntityType;|class_1299;/.test(args)) v = 'placement';
+        else if (/^Ljava\/util\/function\/Consumer;$/.test(args) && /^(register|on|add)/.test(method)) v = 'events';
+        else if (/L(java\/lang\/String|net\/minecraft\/resources\/ResourceLocation|net\/minecraft\/class_2960);./.test(args) && ret !== 'V' && /Regist|Helper$/.test(owner.split('/').pop())) v = 'object';
+        cache.set(key, v);
+        return v;
+    },
     isGoalClass(cls) { return /Goal$|^EntityAI[A-Z]/.test(cls); }
 };
 

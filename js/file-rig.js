@@ -138,7 +138,9 @@ const FileRig = (() => {
         // variables the file sets itself stay, all others were filled in by Java code
         const own = new Set([...s.matchAll(/variable\.(\w+)\s*=(?!=)/g)].map(m => m[1]));
         s = s.replace(/variable\.(\w+)/g, (m, name) => (own.has(name) || /^(limb_swing|limb_amount|age|ticks|attack_time)$/.test(name) ? m : '0')).replace(/context\.\w+/g, '0');
-        return s;
+        // stray words in broken files ("NaN", or an easing name typed into a value) would make Bedrock drop the animation
+        s = s.replace(/'[^']*'|(?<![\w.])[A-Za-z_]\w*(?!\w|\s*[.(])/g, w => (w[0] === "'" || /^(true|false|this|return|loop|break|continue)$/i.test(w) ? w : '0'));
+        return /^0$/.test(s.trim()) ? 0 : s;
     }
     const value = v => (typeof v === 'string' ? molang(v) : isNum(v) ? num(v) : 0);
     const vector = v => {

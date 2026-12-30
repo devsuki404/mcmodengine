@@ -18,6 +18,7 @@ const CHANNELS = ['x', 'y', 'z', 'xRot', 'yRot', 'zRot', 'xScale', 'yScale', 'zS
 
 /** External calls that register something, by class: running every method that makes one of them boots the mod. */
 const REGISTRATION = {
+    IEventBus: /^addListener$/,
     Registry: /^register/, IForgeRegistry: /^register/, RegisterEvent: /^register$/, EntityRegistry: /^register/,
     EntityRenderers: /^register/, EntityRendererRegistry: /^register/, RenderingRegistry: /^registerEntity/, 'EntityRenderersEvent$RegisterRenderers': /^registerEntity/, EntityRendererRegistryImpl: /^register/,
     'EntityRenderersEvent$RegisterLayerDefinitions': /^register/, EntityModelLayerRegistry: /^register/, ModelLayerRegistry: /^register/,
@@ -25,7 +26,10 @@ const REGISTRATION = {
     SpawnPlacements: /^register/, SpawnPlacementRegisterEvent: /^register/, RegisterSpawnPlacementsEvent: /^register/, EntitySpawnPlacementRegistry: /^register/, SpawnRestriction: /^register/,
     BiomeModifications: /^addSpawn/, 'MobSpawnSettings$SpawnerData': /^<init>$/, 'MobSpawnInfo$Spawners': /^<init>$/, 'Biome$SpawnListEntry': /^<init>$/
 };
-const REGISTRY_FIELD = /^(EntityType|RegistryObject|DeferredRegister|DeferredHolder|DeferredItem|DeferredBlock|SoundEvent|Item|Block|RegistryEntry|RegistrySupplier|RegistryHolder|ModelLayerLocation|Holder|Supplier)$/;
+const REGISTRY_FIELD = /^(EntityType|RegistryObject|DeferredRegister|DeferredHolder|DeferredItem|DeferredBlock|SoundEvent|Item|Block|RegistryEntry|RegistrySupplier|RegistryHolder|ModelLayerLocation|Holder|Supplier|\w*Regist(ry|rar|er|ries)|\w*RegistryHelper)$/;
+
+/** Calls of other libraries' registration helpers, recognised by what they take (objects are found through the holders). */
+const libraryCall = (r, names) => { const w = r.desc && r.desc[0] === '(' ? JM.JavaMinecraft.libraryCall(r.owner, names.method(r.name), r.desc) : null; return !!w && w !== 'object'; };
 
 const PROJECTILE = /^(FireworkRocketEntity|AbstractArrow|Arrow|SpectralArrow|Projectile|ThrowableProjectile|ThrowableItemProjectile|AbstractHurtingProjectile|Fireball|LargeFireball|SmallFireball|DragonFireball|WitherSkull|ThrownTrident|ThrownPotion|Snowball|ThrownEgg|ThrownEnderpearl|ShulkerBullet|LlamaSpit|EvokerFangs|FishingHook|AbstractThrownPotion|ItemSupplier)$/;
 const VEHICLE = /^(Boat|ChestBoat|AbstractBoat|AbstractChestBoat|AbstractMinecart|AbstractMinecartContainer|Minecart|VehicleEntity)$/;
@@ -55,6 +59,8 @@ class JavaMod {
             for (const m of c.methods) {
                 if (m.codeAt && !(m.access & 0x1040) && (name === null || this.names.method(m.name) === name) && (!test || test(m))) return m;
             }
+            // written against other names (Yarn): only the compiler's bridge carries the real one
+            if (name !== null) for (const m of c.methods) if (m.codeAt && m.access & 0x1040 && this.names.method(m.name) === name && (!test || test(m))) return m;
         }
         return null;
     }
@@ -107,6 +113,7 @@ class JavaMod {
             for (const r of c.methodRefs()) {
                 const t = REGISTRATION[N.cls(r.owner)];
                 if (t && t.test(r.name === '<init>' ? r.name : N.method(r.name))) hit = true;
+                else if (!hit && !p.has(r.owner) && libraryCall(r, N)) hit = true;
                 if (p.has(r.owner)) { const k = r.name + r.desc; let l = byRef.get(k); if (!l) byRef.set(k, l = new Set()); l.add(name); }
             }
             if (hit) direct.push(name);
@@ -120,7 +127,7 @@ class JavaMod {
         const queue = [], seen = new Set();
         const calls = (m, test) => { const code = m.cls.code(m); return !!code && code.ins.some(i => i.op >= 0xb6 && i.op <= 0xb9 && test(i.a)); };
         const add = m => { if (!seen.has(m)) { seen.add(m); queue.push(m); } };
-        for (const n of direct) for (const m of p.get(n).methods) if (m.codeAt && m.name !== '<clinit>' && calls(m, r => { const t = REGISTRATION[N.cls(r.owner)]; return t && t.test(r.name === '<init>' ? r.name : N.method(r.name)); })) add(m);
+        for (const n of direct) for (const m of p.get(n).methods) if (m.codeAt && m.name !== '<clinit>' && calls(m, r => { const t = REGISTRATION[N.cls(r.owner)]; return (t && t.test(r.name === '<init>' ? r.name : N.method(r.name))) || (!p.has(r.owner) && libraryCall(r, N)); })) add(m);
         for (let i = 0; i < queue.length && queue.length < 400; i++) {
             const m = queue[i];
             for (const n of byRef.get(m.name + m.desc) || []) for (const k of p.get(n).methods) if (k.codeAt && k.name !== '<clinit>' && k !== m && calls(k, r => r.name === m.name && r.desc === m.desc)) add(k);
@@ -225,7 +232,7 @@ class JavaMod {
             this.quiet(() => { vm.ensureInit(cls); vm.call('special', { owner: cls, name: '<init>', desc: ctor.desc }, [e, ...JM.JavaClass.descriptor(ctor.desc).args.map((t, i) => (/EntityType;|class_1299;/.test(t) ? type : 'ZBCSIJFD'.includes(t[0]) ? 0 : vm.unknown(t, 'arg' + i)))], this.S.T); }, 300000);
             const mutable = this.constantFields(cls);
             e.initial = Object.assign({}, e.f);
-            for (const k of Object.keys(e.f)) if (vm.isNum(e.f[k]) || typeof e.f[k] === 'string' || e.f[k] === null || (e.f[k] instanceof JM.JObj && e.f[k].kind === 'enum')) if (mutable.has(k) || e.f[k] === null) delete e.f[k];
+            for (const k of Object.keys(e.f)) if (vm.isNum(e.f[k]) || typeof e.f[k] === 'string' || e.f[k] === null || (e.f[k] instanceof JM.JObj && (e.f[k].kind === 'enum' || e.f[k].home))) if (mutable.has(k) || e.f[k] === null) delete e.f[k];
         }
         // default values of synched data (scale, variant, ...)
         const define = this.find(cls, 'defineSynchedData');
@@ -356,6 +363,28 @@ class JavaMod {
     }
 
     /** Runs the renderer once with symbolic inputs and collects what it draws. */
+    /** Texture names the code hands to an entity's setTexture(), as MCreator mods do. */
+    textureNames(cls) {
+        if (!this.textureCalls) {
+            this.textureCalls = new Map();
+            for (const name of this.program.names()) {
+                const c = this.program.get(name);
+                if (!c || !c.methodRefs().some(r => r.name === 'setTexture' && r.desc === '(Ljava/lang/String;)V')) continue;
+                for (const m of c.methods) {
+                    const code = m.codeAt && c.code(m);
+                    if (code) code.ins.forEach((i, at) => {
+                        const before = code.ins[at - 1];
+                        if (i.op !== 0xb6 || i.a.name !== 'setTexture' || !before || !before.a || before.a.type !== 'string' || !/^[a-z0-9_]+$/.test(before.a.value)) return;
+                        const list = this.textureCalls.get(i.a.owner) || [];
+                        if (!list.includes(before.a.value)) list.push(before.a.value);
+                        this.textureCalls.set(i.a.owner, list);
+                    });
+                }
+            }
+        }
+        return this.textureCalls.get(cls) || [];
+    }
+
     drawFrame(renderer, e, look) {
         const { vm, mc, S } = this;
         mc.draws = [];
@@ -370,6 +399,8 @@ class JavaMod {
             if (r.error) this.notes.push(renderer.cls + ': ' + r.error.message);
             // a renderer that draws nothing itself (it only delegates to something unknown) still has a model
             if (!mc.draws.length && renderer.f.model) this.quiet(() => mc.livingRender(renderer, state || e, mc.newStack(), S.T), 2500000);
+            // motion too involved to follow: the model standing still is better than none
+            if (!mc.draws.length && renderer.f.model) { mc.motionless = true; try { this.quiet(() => mc.livingRender(renderer, state || e, mc.newStack(), S.T), 2500000); } finally { mc.motionless = false; } if (mc.draws.length) this.notes.push(renderer.cls + ': shown without its own movement'); }
             look.texture = this.textureOf(renderer, state || e);
         });
         look.draws = mc.draws;
@@ -558,6 +589,7 @@ JavaMod.installRendering = function (vm, mod) {
         for (let c = ext; c; c = JM.JavaVM.PARENTS[c]) if (C[c] && C[c][name]) { C[c][name](vm, model, [context.state || context.entity, ...floatsFor.setupAnim().slice(0, 5)], { path, ref: { owner: model.cls, name, desc: '(Lnet/minecraft/world/entity/Entity;FFFFF)V' }, cls: c, method: name }); return; }
     };
     const poseModel = (model, context, path) => {
+        if (mc.motionless) return;
         send(model, 'prepareMobModel', Object.assign({}, context, { floats: floatsFor.prepareMobModel() }), path);
         const m = mod.find(model.cls, 'setupAnim');
         if (m) mod.invoke(m, model, fill(m.desc, Object.assign({}, context, { floats: floatsFor.setupAnim() })), path);
@@ -629,6 +661,18 @@ JavaMod.installRendering = function (vm, mod) {
     C.ItemRenderer = { getFoilBuffer: getBuffer, getFoilBufferDirect: getBuffer, getArmorFoilBuffer: getBuffer, getArmorCutoutBuffer: getBuffer, '*': (v, s, a, x) => (/VertexConsumer;$|class_4588;$|IVertexBuilder;$/.test(x.ref.desc) ? getBuffer(v, s, a) : JM.JavaVM.PASS) };
     C.EntityModel.renderToBuffer = (v, self, a, x) => { during({ model: self }, () => drawParts(self, a.find(q => kindOf(q) === 'stack') || mc.gl, a.find(q => kindOf(q) === 'vc'), x.path)); };
     C.EntityModel.renderType = (v, self, a) => vm.make('rendertype', { type: 'entityCutoutNoCull', texture: a[0] });
+    // vanilla renderers that build their model themselves, from the layer the mod names
+    const fromLayer = type => (v, self, a) => {
+        INIT.EntityRenderer(v, self, a);
+        if (a.some(q => kindOf(q) === 'model')) return;
+        const loc = a.slice(1).find(q => q instanceof JM.JObj), root = loc && mc.bakeLayer(loc, S.T);
+        if (kindOf(root) !== 'part' || !root.children.length) return;
+        const model = vm.alloc('net/minecraft/client/model/' + type, 'model');
+        INIT.HumanoidModel(v, model, [root]);
+        self.f.model = model;
+    };
+    INIT.SkeletonRenderer = fromLayer('SkeletonModel');
+    INIT.ZombieRenderer = fromLayer('ZombieModel');
     INIT.AgeableMobRenderer = (v, self, a) => { INIT.EntityRenderer(v, self, a); const models = a.filter(q => kindOf(q) === 'model'); if (models.length > 1) self.f.model = vm.merge(S.truth(S.v('model.young', { bool: true })), models[1], models[0]); };
 
     // ---- fixed-function drawing (1.14 and older)
@@ -652,6 +696,7 @@ JavaMod.installRendering = function (vm, mod) {
     mc.bus = () => vm.internObject('bus', () => vm.make('bus', { label: 'bus' }, 'net/minecraftforge/eventbus/api/IEventBus'));
     const listen = (v, s, a) => { const fn = a.filter(q => kindOf(q) === 'fn').pop(); if (fn) mc.listeners.push({ fn }); return undefined; };
     K.bus = { addListener: listen, addGenericListener: listen, register: (v, s, a) => { if (a[0] instanceof JM.JObj) mc.listeners.push({ target: a[0] }); return undefined; }, '*': () => undefined };
+    K.entitytype.getBaseClass = (v, s) => { const c = mod.entityClass(s); return c ? vm.classRef(c) : JM.JavaVM.PASS; };
     C.IEventBus = K.bus;
     C.BusGroup = K.bus;
     C.FMLJavaModLoadingContext = { get: () => vm.internObject('modcontext', () => vm.make('opaque', { label: 'context', sym: true }, 'net/minecraftforge/fml/javafmlmod/FMLJavaModLoadingContext')), getModEventBus: () => mc.bus(), getModBusGroup: () => mc.bus() };
@@ -667,6 +712,7 @@ JavaMod.installRendering = function (vm, mod) {
         if (/Layer$/.test(cls)) return INIT.RenderLayer;
         if (/Model(\$\w+)?$/.test(cls)) return INIT.Model;
         if (/Block$/.test(cls)) return mc.initBlock;
+        if (/SpawnEggItem$/.test(cls)) return INIT.SpawnEggItem;
         if (/Item$/.test(cls)) return mc.initItem;
         return null;
     };

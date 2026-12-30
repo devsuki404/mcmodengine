@@ -19,6 +19,8 @@ const VM_DEPS = (typeof module !== 'undefined' && module.exports)
 
 /** Second stack slot of a long or double. */
 const FILL = { fill: true };
+/** A stand-in's own method: "valueOf" and friends must not find JavaScript's. */
+const own = (group, name) => (group[name] !== Object.prototype[name] ? group[name] : undefined);
 
 class JObj {
     constructor(id, cls, kind) {
@@ -328,6 +330,11 @@ class JavaVM {
             // an unknown object typed as a base class or interface: fall back to the declared owner
             if ((!m || !m.codeAt) && start !== ref.owner) { const n = this.program.resolveMethod(ref.owner, ref.name, ref.desc); if (n && n.codeAt) m = n; }
         }
+        // a mod's own subclass of a class the converter plays itself (AnimationState with a fade, ...)
+        if (m && m.codeAt && self instanceof JObj && this.natives.replaced && this.natives.replaced[self.kind]) {
+            const v = this.natives.replaced[self.kind](this, self, m, args.slice(1), path, ref);
+            if (v !== JavaVM.PASS) return v;
+        }
         if (m && m.codeAt) {
             if (this.intercept) {
                 const v = this.intercept(self, m, ref, args, path, kind);
@@ -368,17 +375,19 @@ class JavaVM {
             const group = N.kind[type];
             if (group) {
                 const name = type === 'part' ? this.names.partMethod(ref.name) : method;
-                const f = group[name] || group['*'];
+                const f = own(group, name) || group['*'];
                 if (f) { const v = f(this, self, rest, ctx); if (v !== JavaVM.PASS) return v; }
             }
         }
         const generic = N.groupAny && N.groupAny(cls);
         for (let c = cls; c; c = JavaVM.PARENTS[c] || (c !== generic ? generic : null)) {
             const group = N.cls[c];
-            const f = group && (group[method] || group['*']);
+            const f = group && (own(group, method) || group['*']);
             if (f) { const v = f(this, self, rest, ctx); if (v !== JavaVM.PASS) return v; }
             if (c === generic) break;
         }
+        const late = N.library && N.library(this, self, rest, ctx);
+        if (late !== undefined && late !== JavaVM.PASS) return late;
         return this.unknownResult(ref, args, ctx);
     }
 
@@ -457,6 +466,9 @@ class JavaVM {
         if (JavaVM.debug) console.log('VM', where, e && e.stack);
     }
 
+    /** Argument types of a method descriptor (a copy), or its return type. */
+    descriptorOf(desc, ret) { const d = VM_DEPS.JavaClass.descriptor(desc); return ret ? d.ret : [...d.args]; }
+
     /** Runs f with its own step budget. Returns { value, error }. */
     attempt(f, limit = 400000) {
         const saved = [this.steps, this.limit, this.depth];
@@ -467,7 +479,7 @@ class JavaVM {
         try {
             return { value: f(), error: null };
         } catch (e) {
-            if (!(e instanceof VMStop)) this.fail(e, 'attempt');
+            if (!(e instanceof VMStop)) this.fail(e, 'attempt'); else if (JavaVM.debug) console.log('VMSTOP', e.message, String(f).slice(0, 80));
             if (this.S.nextBdd - mark > 100000) this.S.forget(mark);
             return { value: undefined, error: e };
         } finally {
@@ -870,6 +882,7 @@ JavaVM.PARENTS = {
     ColorableListModel: 'ListModel', ColorableHierarchicalModel: 'HierarchicalModel', ColorableAgeableListModel: 'AgeableListModel', AdvancedEntityModel: 'EntityModel', BasicEntityModel: 'EntityModel', EntityModel: 'Model',
     TabulaModel: 'AdvancedEntityModel', TabulaModelHandler: 'Object', AgeableHierarchicalModel: 'HierarchicalModel', CowModel: 'QuadrupedModel', PigModel: 'QuadrupedModel', SheepModel: 'QuadrupedModel',
     ZombieModel: 'HumanoidModel', AbstractZombieModel: 'HumanoidModel', SkeletonModel: 'HumanoidModel', DrownedModel: 'ZombieModel', HumanoidArmorModel: 'HumanoidModel',
+    BasicModelRenderer: 'ModelPart', BasicModelBase: 'EntityModel', AdvancedModelBase: 'EntityModel', MMModelAnimator: 'ModelAnimator', LLibraryModelAnimator: 'ModelAnimator',
     AdvancedModelBox: 'ModelPart', BasicModelPart: 'ModelPart', AdvancedRendererModel: 'ModelPart', AdvancedModelRenderer: 'ModelPart', AdvancedModelPart: 'ModelPart',
     MobRenderer: 'LivingEntityRenderer', HumanoidMobRenderer: 'MobRenderer', AgeableMobRenderer: 'MobRenderer', LivingEntityRenderer: 'EntityRenderer', ArrowRenderer: 'EntityRenderer', ThrownItemRenderer: 'EntityRenderer',
     ZombieRenderer: 'HumanoidMobRenderer', AbstractZombieRenderer: 'HumanoidMobRenderer', SkeletonRenderer: 'HumanoidMobRenderer', CowRenderer: 'MobRenderer', WolfRenderer: 'MobRenderer', PigRenderer: 'MobRenderer',
@@ -939,7 +952,9 @@ JavaVM.installLibrary = function (N) {
         ordinal: (vm, s) => ordinalOf(s), name: (vm, s) => s.name, toString: (vm, s) => s.name.toLowerCase(), getName: (vm, s, a, x) => (ORDER[s.owner] ? s.name.toLowerCase() : JavaVM.PASS), getSerializedName: (vm, s) => s.name.toLowerCase(),
         equals: (vm, s, a) => vm.S.bool(vm.same(s, a[0])), hashCode: (vm, s) => s.id, getId: (vm, s) => (ORDER[s.owner] ? ordinalOf(s) : JavaVM.PASS),
         // Holder, RegistryObject and Supplier wrappers around a vanilla constant
-        get: (vm, s) => s, value: (vm, s) => s, asItem: (vm, s) => s, asBlock: (vm, s) => s, defaultBlockState: (vm, s) => s
+        get: (vm, s) => s, value: (vm, s) => s, asItem: (vm, s) => s, asBlock: (vm, s) => s, defaultBlockState: (vm, s) => s,
+        // a registry's key names the same registry
+        key: (vm, s) => s
     };
     N.externalEnum = (vm, cls, type) => (ORDER[cls] ? vm.array(ORDER[cls].map(n => vm.constantObject(cls, n, type)), 'L' + type + ';') : null);
     C['*enum'] = {};
@@ -1059,6 +1074,24 @@ JavaVM.installLibrary = function (N) {
         ofEntries: (vm, _, a) => { const m = vm.make('map', { entries: new Map() }); for (const e of iter(a[0])) m.entries.set(key(vm, e.pair[0]), e.pair); return m; }
     };
     C.Maps = { newHashMap: vm => vm.make('map', { entries: new Map() }), newLinkedHashMap: vm => vm.make('map', { entries: new Map() }), newEnumMap: vm => vm.make('map', { entries: new Map() }), newConcurrentMap: vm => vm.make('map', { entries: new Map() }) };
+    // multi-loader mods find their loader-specific half with a service loader: take the classes that implement the interface
+    const services = (vm, type) => {
+        const out = [];
+        if (!type || !type.name) return out;
+        for (const n of vm.program.names()) {
+            const c = vm.program.get(n);
+            if (!c || c.access & 0x600 || !vm.program.interfacesOf(n).includes(type.name)) continue;
+            const m = c.method('<init>', '()V');
+            if (m) out.push(n);
+        }
+        return out.map(n => vm.create(n, '()V', []));
+    };
+    C.ServiceLoader = { load: (vm, _, a) => { const t = a.find(q => q instanceof JObj && q.kind === 'class'); return vm.internObject('services.' + (t && t.name), () => vm.make('services', { items: services(vm, t) }, 'java/util/ServiceLoader')); } };
+    C.ServiceLoader.loadInstalled = C.ServiceLoader.load;
+    K.services = {
+        findFirst: (vm, s) => vm.make('optional', { value: s.items[0] || null }), iterator: (vm, s) => vm.make('iter', { items: s.items, i: 0 }), forEach: (vm, s, a, x) => { for (const o of s.items) vm.callFn(a[0], [o], x.path); },
+        stream: (vm, s) => vm.call('virtual', { owner: 'java/util/List', name: 'stream', desc: '()Ljava/util/stream/Stream;' }, [vm.list(s.items.map(o => vm.make('fn', { native: () => o })))]), reload: () => undefined
+    };
     C.Optional = { of: (vm, _, a) => vm.make('optional', { value: a[0] }), ofNullable: (vm, _, a) => vm.make('optional', { value: a[0] }), empty: vm => vm.make('optional', { value: null }) };
     K.optional = {
         isPresent: (vm, s) => vm.S.bool(vm.S.not(vm.same(s.value, null))), isEmpty: (vm, s) => vm.S.bool(vm.same(s.value, null)), get: (vm, s) => s.value, orElse: (vm, s, a) => vm.merge(vm.same(s.value, null), a[0], s.value), orElseThrow: (vm, s) => s.value, orElseGet: (vm, s, a, x) => (s.value === null ? vm.callFn(a[0], [], x.path) : s.value),

@@ -112,3 +112,30 @@ test('the page loads every script it needs, and shows the same answers as its se
     assert.ok(shown.length > 5);
     assert.deepEqual(shown, told);
 });
+
+test('the unusual habits of real animal mods', async () => {
+    const wild = await parseFile(path.join(__dirname, 'fixtures', 'wild-mod.jar')), rig = id => wild.entities.find(e => e.id === id).rec.rig;
+    const files = id => Object.values(rig(id).textures).map(p => p.split('/').pop().replace('.png', '')).sort();
+    // renderers and layers registered one by one through the mod's own helper
+    assert.deepEqual(wild.entities.map(e => e.id).sort(), ['drowner', 'knight', 'snake', 'whale', 'whale_shark']);
+    for (const e of wild.entities) assert.ok(e.rec.rig && !e.rec.rig.flat, e.id + ' has its own model');
+    // looks from data files, and babies in their own texture
+    assert.deepEqual(files('whale'), ['whale_baby', 'whale_blue', 'whale_grey']);
+    assert.deepEqual(rig('whale').variants.map(v => v.name), ['Blue', 'Grey']);
+    assert.match(rig('whale').passes[0].texture, /^query\.is_baby \?/);
+    assert.deepEqual(files('whale_shark'), ['whale_shark'], 'a whale shark is no whale');
+    // setTexture("copper") in the code
+    assert.deepEqual(files('snake'), ['copper', 'emerald']);
+    // LLibrary: texture size from the model's fields, clips behind "if (getAnimation() == ATTACK)"
+    assert.equal(rig('knight').geometries.default.texture_width, 128);
+    const attack = rig('knight').clips.find(c => c.role === 'attack');
+    assert.ok(attack && attack.def.arm.rotation, 'the arm swings');
+    // a ready-made vanilla body, put back into place by the vanilla pose
+    const bone = n => rig('drowner').geometries.default.bones.find(b => b.name === n);
+    assert.deepEqual([bone('body').pivot[1], bone('right_arm').pivot[1]], [24, 22]);
+    const pkg = await BedrockGenerator.generateAddon(wild, { debug: true }), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcmodengine-wild-'));
+    const res = validateAddon(await unpack(pkg.mcaddonBlob, dir));
+    if (res.total) printReport(res, 10);
+    assert.equal(res.total, 0, 'no broken references');
+    fs.rmSync(dir, { recursive: true, force: true });
+});

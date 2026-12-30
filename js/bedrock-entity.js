@@ -317,6 +317,11 @@ const BedrockEntity = (() => {
                 if (c.always) { this.play(id, c.when, [c.weight ? paren(c.weight) : null, ...(this.ground.length && role && role !== 'look' ? this.ground.map(m => '(1 - ' + m + ')') : [])]); continue; }
                 if (pools[c.role] && !(c.start && c.loop)) { pools[c.role].push({ id, when: c.when, loop: !!c.loop }); continue; }
                 if (c.start) { this.stateController(id, c); continue; }
+                // standing up or hiding now and then: the mob has a real idle, so this must not hold it in that pose for ever
+                if (c.role === 'idle' && c.name !== 'idle' && (this.rig.clips || []).some(o => o !== c && o.role === 'idle' && o.model === c.model && (o.start || o.name === 'idle'))) {
+                    if (/hid(e|ing)|under|burrow|transition/.test(c.name)) this.unused = (this.unused || []).concat(id); else pools.action.push({ id, when: c.when, loop: !!c.loop });
+                    continue;
+                }
                 if (c.role === 'idle' && !this.mainClips('walk') && !this.mainClips('swim') && !this.mainClips('fly')) { this.play(id, c.when, ['query.is_alive', ...this.ground.map(m => '(1 - ' + m + ')')]); continue; }
                 if (WHEN[c.role] || c.role === 'idle') { (moving[c.role] = moving[c.role] || []).push({ id, when: c.when, loop: !!c.loop }); continue; }
                 this.unused = (this.unused || []).concat(id);
