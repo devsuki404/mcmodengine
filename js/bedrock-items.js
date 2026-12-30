@@ -196,8 +196,8 @@ const BedrockItems = (() => {
         });
         const k = cell / 16;
         for (const c of cubes) for (const f of Object.values(c.uv || {})) { const [x, y] = at[f.material_instance] || [0, 0]; f.uv = [round(f.uv[0] * k + x), round(f.uv[1] * k + y)]; if (f.uv_size) f.uv_size = f.uv_size.map(v => round(v * k)); delete f.material_instance; }
-        const image = { width: W, height: H, data }, seen = P.look(image);
-        return { width: W, height: H, image, bytes: await P.encode(image), soft: seen.soft > 0.03 };
+        const whole = { width: W, height: H, data }, soft = P.look(whole).soft > 0.03, image = soft ? whole : P.cut(whole);
+        return { width: W, height: H, image, bytes: await P.encode(image), soft };
     }
 
     // ------------------------------------------------------------------ script

@@ -7,6 +7,8 @@ const os = require('os');
 const path = require('path');
 const { ModParser, BedrockGenerator, parseFile, unpack } = require('./env');
 const { buildTestMod, buildCodeOnlyMod } = require('./fixture');
+const { Png } = require('../js/png.js');
+const { Molang } = require('../js/molang.js');
 const { validateAddon, printReport } = require('./validate');
 
 const tmp = name => fs.mkdtempSync(path.join(os.tmpdir(), `mcmodengine-${name}-`));
@@ -132,4 +134,89 @@ test('writes recipes and animations the game accepts', async () => {
         if (!/^animations\//.test(f)) continue;
         for (const [id, a] of Object.entries(JSON.parse(text).animations)) assert.ok(!a.bones || Object.keys(a.bones).length, `${id} has no empty bones object`);
     }
+});
+
+test('models look like they do in Java', async () => {
+    const mod = await parseFile(path.join(__dirname, 'fixtures/looks-mod.jar'));
+    for (const e of mod.entities) e.extra = false;          // the raft is left out by default
+    const pkg = await BedrockGenerator.generateAddon(mod, {}), rp = p => JSON.parse(pkg.rpFiles[p]), bp = p => JSON.parse(pkg.bpFiles[p])['minecraft:block'].components;
+    const client = id => rp(`entity/${id}.entity.json`)['minecraft:client_entity'].description, models = id => rp(`models/entity/${id}.geo.json`)['minecraft:geometry'], uvs = bone => (bone.cubes || []).map(c => c.uv.join());
+    const picture = id => Png.decode(pkg.rpFiles[client(id).textures.default + '.png']);
+    const res = validateAddon(await unpack(pkg.mcaddonBlob, tmp('looks')));
+    if (res.total) printReport(res, 10);
+    assert.equal(res.total, 0);
+
+    // PlayerModel: 64x64, a left arm and leg of their own, a second layer around every limb
+    const [player] = models('keeper'), skin = Object.fromEntries(player.bones.filter(b => b.cubes).map(b => [b.name, uvs(b).join(' ')]));
+    assert.deepEqual([player.description.texture_width, player.description.texture_height], [64, 64]);
+    assert.deepEqual(skin, { head: '0,0', hat: '32,0', body: '16,16', jacket: '16,32', right_arm: '40,16', right_sleeve: '40,32', left_arm: '32,48', left_sleeve: '48,48', right_leg: '0,16', right_pants: '0,32', left_leg: '16,48', left_pants: '0,48' });
+    assert.equal(player.bones.find(b => b.name === 'left_sleeve').parent, 'left_arm', 'the second layer moves with its limb');
+    // its picture is solid enough for the cut-out material, with Java's limit of a tenth
+    assert.deepEqual(client('keeper').materials, { default: 'entity_alphatest' });
+    const keeper = await picture('keeper'), alpha = (x, y) => keeper.data[(y * keeper.width + x) * 4 + 3];
+    assert.deepEqual([alpha(17, 21), alpha(17, 22), alpha(30, 30)], [255, 0, 255], '20 % stays, 5 % goes');
+
+    // a model that sits already gets no sitting animation, the standing one keeps it
+    const lemur = client('lemur'), sits = Object.keys(lemur.animations).filter(a => a.startsWith('sit_'));
+    assert.equal(sits.length, 1);
+    assert.ok(lemur.scripts.animate.some(a => a[sits[0]] && a[sits[0]].startsWith('!query.is_sitting')));
+    assert.ok(lemur.scripts.animate.some(a => a.idle_sitting_lemur === 'query.is_sitting'), 'its own movement does not fade out');
+
+    // it is not tamed here, so it sits down by itself now and then
+    assert.equal(JSON.parse(pkg.bpFiles['entities/lemur.json'])['minecraft:entity'].components['minecraft:behavior.random_sitting'].cooldown, 20);
+
+    // see-through: the solid core first, the bell blended over it
+    const jelly = client('jelly'), rcs = rp('render_controllers/jelly.render_controllers.json').render_controllers, [solid, glass] = jelly.render_controllers.map(r => rcs[r]);
+    assert.deepEqual(jelly.materials, { default: 'entity_alphatest', translucent: 'entity_alphablend' });
+    assert.deepEqual([solid.materials, solid.part_visibility], [[{ '*': 'Material.default' }], [{ '*': true }, { bell: false }]]);
+    assert.deepEqual([glass.materials, glass.part_visibility], [[{ '*': 'Material.translucent' }], [{ '*': false }, { bell: true }]]);
+    const bell = await picture('jelly');
+    assert.equal(Png.softness(bell, [[10, 10, 20, 10]]), 1, 'the bell keeps its half see-through pixels');
+    assert.equal(Png.softness(bell, [[0, 40, 16, 8]]), 0);
+
+    // the water mask is never seen
+    assert.deepEqual(models('raft').flatMap(g => g.bones.filter(b => b.cubes).map(b => b.name)), ['hull']);
+
+    // blocks: only parts of the default state are always there
+    assert.deepEqual(rp('models/blocks/fruit_bowl.geo.json')['minecraft:geometry'].flatMap(g => g.bones.map(b => b.name)), ['fruit_bowl']);
+    const wall = bp('blocks/brick_wall.json'), post = wall['minecraft:geometry'].bone_visibility.brick_wall_post;
+    const shown = (...sides) => !!Molang.evaluate(post, { query: { block_state: s => sides.includes(s.replace('minecraft:connection_', '')) } });
+    assert.deepEqual([shown(), shown('north'), shown('north', 'east'), shown('north', 'south', 'east')], [true, true, true, true]);
+    assert.deepEqual([shown('north', 'south'), shown('east', 'west'), shown('north', 'south', 'east', 'west')], [false, false, false]);
+    assert.deepEqual(wall['minecraft:destructible_by_mining'], { base_time_to_destroy: 60 });
+    assert.deepEqual(wall['minecraft:tags'], ['minecraft:is_pickaxe_item_destructible']);
+    assert.ok(Object.values(wall['minecraft:material_instances']).every(m => typeof m.ambient_occlusion !== 'boolean'));
+
+    // one shape needs the newer block format: the boxes of the others follow it
+    const lamp = JSON.parse(pkg.bpFiles['blocks/lamp.json']), other = lamp['minecraft:block'].permutations.map(p => p.components['minecraft:collision_box']);
+    assert.equal(lamp.format_version, '1.26.70');
+    assert.deepEqual(bp('blocks/lamp.json')['minecraft:collision_box'], [{ min: [4, 0, 4], max: [12, 6, 12] }]);
+    assert.deepEqual(other, [[{ min: [4, 0, 4], max: [12, 2, 12] }, { min: [7, 2, 7], max: [9, 16, 9] }]]);
+});
+
+test('the validator finds what the game would show wrongly', async () => {
+    const mod = await parseFile(path.join(__dirname, 'fixtures/looks-mod.jar'));
+    const pkg = await BedrockGenerator.generateAddon(mod, {}), dir = await unpack(pkg.mcaddonBlob, tmp('broken'));
+    const change = (file, f) => { const p = path.join(dir, file), j = JSON.parse(fs.readFileSync(p, 'utf8')); f(j); fs.writeFileSync(p, JSON.stringify(j)); };
+    const kinds = () => Object.fromEntries(Object.entries(validateAddon(dir).issues).map(([k, l]) => [k, l.length]));
+    assert.deepEqual(kinds(), {});
+    change('looksmod_BP/blocks/brick_wall.json', j => {
+        const c = j['minecraft:block'].components;
+        c['minecraft:destructible_by_mining'] = { seconds_to_destroy: 3 };
+        c['minecraft:tags'] = ['stone'];
+        c['tag:metal'] = {};
+        c['minecraft:material_instances']['*'].ambient_occlusion = false;
+        delete c['minecraft:geometry'].bone_visibility.brick_wall_post;
+    });
+    change('looksmod_BP/blocks/lamp.json', j => { j['minecraft:block'].components['minecraft:collision_box'] = { origin: [-4, 0, -4], size: [8, 6, 8] }; });
+    change('looksmod_BP/entities/lemur.json', j => {
+        const c = j['minecraft:entity'].components;
+        c['minecraft:behavior.random_sitting'].cooldown_time = 20;
+        c['minecraft:timer'] = { time: { min: 1, max: 2 } };      // right from 1.26.60 only
+        c['minecraft:behavior.random_hover'] = { hover_height: [1, 4] };
+    });
+    change('looksmod_RP/entity/lemur.entity.json', j => { const a = j['minecraft:client_entity'].description.animations; a.sit_sit_sitting_lemur = a.sit_sit; });
+    change('looksmod_RP/models/entity/keeper.geo.json', j => { j['minecraft:geometry'][0].description.texture_height = 32; });
+    change('looksmod_RP/entity/jelly.entity.json', j => { j['minecraft:client_entity'].description.materials.translucent = 'entity_alphatest'; });
+    assert.deepEqual(kinds(), { 'entity-format': 2, 'block-format': 5, 'block-wall-post': 1, 'sits-twice': 1, 'skin-layout': 1, 'cutout-soft-pixels': 1 });
 });

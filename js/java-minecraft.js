@@ -160,7 +160,7 @@ const JavaMinecraft = {
             return S.ite(S.truth(bounce), S.neg(S.fn('abs', w)), S.sub(w, S.mul(f1, degree)));
         };
         const addChild = (s, child) => { if (child instanceof Sel) { options(child).forEach(c => addChild(s, c)); return; } if (kindOf(child) !== 'part' || child === s || s.children.includes(child)) return; if (child.parent) child.parent.children = child.parent.children.filter(c => c !== child); child.parent = s; s.children.push(child); };
-        const childOf = (s, name) => s.children.find(c => c.name === name) || null;
+        const childOf = (s, name) => s.children.find(c => c.name === name) || (s.worn && s.worn[name]) || null;
         const descend = (s, out = []) => { out.push(s); s.children.forEach(c => descend(c, out)); return out; };
         mc.descend = descend;
         K.part = {
@@ -168,7 +168,7 @@ const JavaMinecraft = {
             setRotation: (v, s, a, x) => { set(s, 'xRot', a[0], x.path); set(s, 'yRot', a[1], x.path); set(s, 'zRot', a[2], x.path); },
             addBox: (v, s, a, x) => { const b = readBox(x.ref.desc, a, { u: s.f.texU, v: s.f.texV, mirror: s.f.mirror }); if (b) s.cubes.push(b); return /V$/.test(x.ref.desc) ? undefined : s; },
             texOffs: (v, s, a) => { s.f.texU = a[0]; s.f.texV = a[1]; return s; }, setTexSize: (v, s, a) => { if (typeof a[0] === 'number') { s.texW = a[0]; s.texH = a[1]; } return s; }, mirror: (v, s, a) => { s.f.mirror = a.length ? a[0] : 1; return s; },
-            addChild: (v, s, a) => { addChild(s, a[a.length - 1]); }, copyFrom: (v, s, a, x) => { each(a[0], x.path, (o, p) => { if (kindOf(o) === 'part') POSE.concat('xScale', 'yScale', 'zScale').forEach(k => vm.setKey(s, k, o.f[k], p, 'F')); return undefined; }); },
+            addChild: (v, s, a) => { addChild(s, a[a.length - 1]); }, copyFrom: (v, s, a, x) => { each(a[0], x.path, (o, p) => { if (kindOf(o) === 'part' && !(s.wear && s.parent === o)) POSE.concat('xScale', 'yScale', 'zScale').forEach(k => vm.setKey(s, k, o.f[k], p, 'F')); return undefined; }); },
             getChild: (v, s, a) => { let c = childOf(s, a[0]); if (!c) { c = mc.newPart(typeof a[0] === 'string' ? a[0] : '', 0, 0, s.texW, s.texH); c.missing = true; c.parent = s; s.children.push(c); saveDefault(c); } return c; }, hasChild: (v, s, a) => (childOf(s, a[0]) ? 1 : 0), isEmpty: (v, s) => (s.cubes.length ? 0 : 1),
             createPartLookup: (v, s) => vm.make('fn', { native: a => { const p = descend(s).find(q => q.name === a[0]); return vm.make('optional', { value: p || null }); } }),
             resetPose: (v, s, a, x) => resetPart(s, x.path), storePose: (v, s) => vm.make('pose', { v: snapshot(s) }), getInitialPose: (v, s) => vm.make('pose', { v: s.def || snapshot(s) }), setInitialPose: (v, s, a) => { if (a[0] && a[0].v) s.def = [...a[0].v]; },
@@ -259,7 +259,10 @@ const JavaMinecraft = {
             const def = make && (kindOf(make) === 'layerdef' ? make : vm.callFn(make, [], path || T));
             if (kindOf(def) === 'layerdef') return K.layerdef.bakeRoot(vm, def);
             const root = Object.assign(mc.newPart('root', 0, 0, 64, 64), { isRoot: true, unresolved: loc });
-            if (loc instanceof JObj && loc.kind === 'ext' && loc.owner === 'ModelLayers') root.vanilla = loc.name;
+            if (loc instanceof JObj && loc.kind === 'ext' && loc.owner === 'ModelLayers') {
+                root.vanilla = loc.name;
+                if (/^PLAYER(_SLIM)?$/.test(loc.name)) return Object.assign(bake(vanillaMeshes.player(deform(0, 0, 0), loc.name !== 'PLAYER'), 'root', 64, 64), { isRoot: true, vanilla: loc.name });
+            }
             return root;
         };
         const bakeCall = (v, _, a, x) => (a.length ? mc.bakeLayer(a[0], x.path) : PASS);
@@ -273,10 +276,17 @@ const JavaMinecraft = {
                 add('head', 0, 0, [-4, -8, -4, 8, 8, 8], [0, y, 0]);
                 add('hat', 32, 0, [-4, -8, -4, 8, 8, 8], [0, y, 0], { grow: 0.5 });
                 add('body', 16, 16, [-4, 0, -2, 8, 12, 4], [0, y, 0]);
-                add('right_arm', 40, 16, slim ? [-2, -2, -2, 3, 12, 4] : [-3, -2, -2, 4, 12, 4], [-5, 2 + y, 0]);
-                add('left_arm', slim === undefined ? 40 : 32, slim === undefined ? 16 : 48, slim ? [-1, -2, -2, 3, 12, 4] : [-1, -2, -2, 4, 12, 4], [5, 2 + y, 0], { mirror: slim === undefined });
+                const arm = slim ? 2.5 : 2;
+                add('right_arm', 40, 16, slim ? [-2, -2, -2, 3, 12, 4] : [-3, -2, -2, 4, 12, 4], [-5, arm + y, 0]);
+                add('left_arm', slim === undefined ? 40 : 32, slim === undefined ? 16 : 48, slim ? [-1, -2, -2, 3, 12, 4] : [-1, -2, -2, 4, 12, 4], [5, arm + y, 0], { mirror: slim === undefined });
                 add('right_leg', 0, 16, [-2, 0, -2, 4, 12, 4], [-1.9, 12 + y, 0]);
                 add('left_leg', slim === undefined ? 0 : 16, slim === undefined ? 16 : 48, [-2, 0, -2, 4, 12, 4], [1.9, 12 + y, 0], { mirror: slim === undefined });
+                return root;
+            },
+            /** The 64x64 skin: a left arm and leg of their own, and a second layer around every limb. */
+            player: (g, slim) => {
+                const root = vanillaMeshes.humanoid(g, 0, !!slim), around = [['jacket', 'body', 16, 32], ['right_sleeve', 'right_arm', 40, 32], ['left_sleeve', 'left_arm', 48, 48], ['right_pants', 'right_leg', 0, 32], ['left_pants', 'left_leg', 0, 48]];
+                for (const [name, limb, u, v] of around) { const p = root.children.get(limb); root.children.set(name, partdef(p.cubes.map(c => Object.assign({}, c, { u, v, inflate: c.inflate.map(n => n + 0.25) })), p.pose.slice())); }
                 return root;
             },
             quadruped: (h, g) => {
@@ -302,7 +312,7 @@ const JavaMinecraft = {
         };
         C.SkeletonModel = { createBodyLayer: () => ready(bony(), 64, 32) };
         C.DrownedModel = { createBodyLayer: (v, _, a) => ready(vanillaMeshes.humanoid(deformArg(a), 0, false), 64, 64) };
-        C.PlayerModel = { createMesh: (v, _, a) => mesh(vanillaMeshes.humanoid(deformArg(a), 0, !!a[1])) };
+        C.PlayerModel = { createMesh: (v, _, a) => mesh(vanillaMeshes.player(deformArg(a), !!a.find(q => vm.isNum(q)))) };
         C.QuadrupedModel = { createBodyMesh: (v, _, a) => mesh(vanillaMeshes.quadruped(num(a.find(q => vm.isNum(q))) || 6, deformArg(a))) };
 
         // ================================================================== model classes
@@ -311,8 +321,10 @@ const JavaMinecraft = {
             self.kind = 'model';
             if (self.f.texWidth === undefined) { self.f.texWidth = 64; self.f.texHeight = 32; }
             self.readField = (key, desc) => { const m = MODEL_INPUTS[key]; return m ? S.v(m[0], m[1] ? { bool: true } : null) : /ArmPose$/.test(desc) ? vm.unknown(desc, 'e.' + key) : undefined; };
-            const root = a.find(q => kindOf(q) === 'part' && (q.isRoot || !q.parent));
+            const root = a.find(q => kindOf(q) === 'part' && (q.isRoot || !q.parent)), skin = a.find(q => kindOf(q) === 'fn');
             if (root) self.root = root;
+            // Function<ResourceLocation, RenderType>: how the model wants its skin drawn
+            if (skin) self.skinType = skin;
         };
         INIT.Model = (v, self, a) => initModel(self, a);
         /** How vanilla shrinks babies that share the adult model: [scaleHead, headY, headZ, headScale, bodyScale, bodyY]. */
@@ -334,10 +346,37 @@ const JavaMinecraft = {
         INIT.HumanoidModel = (v, self, a) => {
             initModel(self, a);
             self.baby = [1, 16, 0, 2, 2, 24];
-            if (self.root) { fromRoot(self, self.root, HUMAN); return; }
+            if (self.root) {
+                fromRoot(self, self.root, HUMAN);
+                // the second layer of a player's mesh is only drawn by models that list it themselves
+                const root = self.root, worn = root.children.filter(c => /^(jacket|(left|right)_(sleeve|pants))$/.test(c.name));
+                if (worn.length) { root.worn = Object.assign({}, root.worn, Object.fromEntries(worn.map(c => [c.name, c]))); root.children = root.children.filter(c => !worn.includes(c)); worn.forEach(c => { c.parent = null; }); }
+                return;
+            }
             const n = a.filter(q => typeof q === 'number');
             if (n.length >= 4) { self.f.texWidth = n[2]; self.f.texHeight = n[3]; }
             fromMesh(self, vanillaMeshes.humanoid(deform(n[0] || 0, n[0] || 0, n[0] || 0), n[1] || 0), HUMAN);
+        };
+        /** field, part, the limb it lies around */
+        const WEAR = [['leftSleeve', 'left_sleeve', 'leftArm'], ['rightSleeve', 'right_sleeve', 'rightArm'], ['leftPants', 'left_pants', 'leftLeg'], ['rightPants', 'right_pants', 'rightLeg'], ['jacket', 'jacket', 'body']];
+        INIT.PlayerModel = (v, self, a) => {
+            initModel(self, a);
+            self.baby = [1, 16, 0, 2, 2, 24];
+            self.translucentSkin = true;
+            if (self.root) fromRoot(self, self.root, [...HUMAN, ...WEAR]); else {
+                const n = a.filter(q => typeof q === 'number');
+                self.f.texWidth = 64; self.f.texHeight = 64;
+                fromMesh(self, vanillaMeshes.player(deform(n[0] || 0, n[0] || 0, n[0] || 0), !!n[1]), [...HUMAN, ...WEAR]);
+            }
+            // setupAnim copies the limb's pose to its second layer: the same as a child without a pose of its own
+            for (const [field, name, limb] of WEAR) {
+                const p = self.f[field], on = self.f[limb];
+                if (kindOf(p) !== 'part' || kindOf(on) !== 'part' || p.missing || on.missing) continue;
+                if (p.parent !== on) { if (p.parent) p.parent.worn = Object.assign({}, p.parent.worn, { [name]: p }); addChild(on, p); }
+                POSE.concat('xScale', 'yScale', 'zScale').forEach((k, i) => { p.f[k] = i < 6 ? 0 : 1; });
+                saveDefault(p);
+                p.wear = true;
+            }
         };
         INIT.QuadrupedModel = (v, self, a, x) => {
             initModel(self, a);
@@ -480,6 +519,8 @@ const JavaMinecraft = {
         K.rtbuilder = { '*': (v, s, a, x) => { const t = a.find(q => kindOf(q) === 'texshard'); if (t) s.texture = t.texture; return /Builder;$/.test(x.ref.desc) ? s : vm.make('rtstate', { texture: s.texture }); } };
         const plainType = C.RenderType['*'];
         C.RenderType['*'] = (v, s, a, x) => { const st = a.find(q => kindOf(q) === 'rtstate'), name = a.find(q => typeof q === 'string'); return st && /RenderType;$/.test(x.ref.desc) ? vm.make('rendertype', { type: name || x.method, texture: st.texture, custom: true }) : plainType(v, s, a, x); };
+        // boats: keeps the water out of the hull and is never seen itself (js/java-mod.js leaves such draws out)
+        C.RenderType.waterMask = () => vm.internObject('waterMask', () => vm.make('rendertype', { type: 'waterMask', texture: null }));
         C.RenderTypes = C.RenderType;
         const initRenderer = (self, a) => {
             self.kind = 'renderer';
@@ -803,11 +844,18 @@ const JavaMinecraft = {
             strength: (v, s, a) => { s.p.hardness = num(a[0]); s.p.resistance = num(a.length > 1 ? a[1] : a[0]); return s; }, destroyTime: put('hardness', a => num(a[0])), explosionResistance: put('resistance', a => num(a[0])), instabreak: (v, s) => { s.p.hardness = 0; s.p.resistance = 0; return s; }, sound: put('sound', a => (a[0] instanceof JObj ? a[0].name || a[0].label : '')), sounds: put('sound', a => (a[0] instanceof JObj ? a[0].name : '')),
             lightLevel: put('light', (a, x) => { const r = kindOf(a[0]) === 'fn' ? vm.callFn(a[0], [vm.make('opaque', { label: 'state', sym: true })], x.path) : num(a[0]); return vm.isNum(r) ? (typeof r === 'number' ? r : Math.max(0, S.evaluate(r, () => 0), S.evaluate(r, () => 1))) : 0; }), luminance: put('light', a => num(a[0])), noCollission: put('noCollision', () => true), noCollision: put('noCollision', () => true), noOcclusion: put('noOcclusion', () => true), nonOpaque: put('noOcclusion', () => true), friction: put('friction', a => num(a[0])), slipperiness: put('friction', a => num(a[0])), requiresCorrectToolForDrops: put('needsTool', () => true), randomTicks: put('ticks', () => true), mapColor: put('mapColor', a => (a[0] instanceof JObj ? a[0].name || '' : '')), speedFactor: put('speedFactor', a => num(a[0])), jumpFactor: put('jumpFactor', a => num(a[0])), ignitedByLava: put('flammable', () => true), offsetType: put('offset', a => (a[0] instanceof JObj ? a[0].name : '')), noLootTable: put('noDrops', () => true), replaceable: put('replaceable', () => true), '*': (v, s) => s
         };
-        const initBlock = (v, self, a, x) => { self.kind = 'block'; self.props = a.find(q => kindOf(q) === 'blockprops') || newBlockProps(); self.base = x.cls; self.args = a; };
+        const initBlock = (v, self, a, x) => { self.kind = 'block'; self.props = a.find(q => kindOf(q) === 'blockprops') || newBlockProps(); self.base = x.cls; self.args = a; self.f.stateDefinition = vm.make('statedefinition', { block: self }); };
         INIT.Block = INIT.BlockBehaviour = initBlock;
         mc.initBlock = initBlock;
         mc.initItem = initItem;
-        K.block = { asItem: (v, s) => vm.make('blockitem', { block: s }), defaultBlockState: (v, s) => vm.internObject('state' + s.id, () => vm.make('opaque', { label: 'state', sym: true, block: s }, 'net/minecraft/world/level/block/state/BlockState')), setRegistryName: K.entitytype.setRegistryName, setHardness: (v, s, a) => { s.props.p.hardness = num(a[0]); return s; }, setResistance: (v, s, a) => { s.props.p.resistance = num(a[0]); return s; }, setLightLevel: (v, s, a) => { s.props.p.light = Math.round((num(a[0]) || 0) * 15); return s; }, setSoundType: (v, s, a) => { s.props.p.sound = a[0] && a[0].name; return s; }, setTranslationKey: (v, s, a) => { s.oldName = a[0]; return s; }, builtInRegistryHolder: (v, s) => s };
+        // states: the values a mod sets itself are kept, so the one a block starts with is known (js/java-items.js reads it)
+        const stateOf = (block, values) => vm.make('opaque', { label: 'state', sym: true, block, values }, 'net/minecraft/world/level/block/state/BlockState');
+        const property = type => (v, _, a, x) => (typeof a[0] === 'string' ? vm.make('property', { name: a[0], type, from: a.slice(1) }, x.ref.owner) : PASS);
+        for (const [n, type] of [['BooleanProperty', 'boolean'], ['IntegerProperty', 'integer'], ['EnumProperty', 'enum'], ['DirectionProperty', 'enum']]) C[n] = Object.assign({}, C[n], { create: property(type) });
+        K.statedefinition = { any: (v, s) => stateOf(s.block, new Map()) };
+        K.statebuilder = { add: (v, s, a) => { s.list.push(...a.flatMap(q => (q instanceof JObj && q.items ? q.items : [q]))); return s; } };
+        C.BlockState = Object.assign({}, C.BlockState, { setValue: (v, s, a) => (s instanceof JObj && s.values && a[0] instanceof JObj ? stateOf(s.block, new Map(s.values).set(a[0], a[1])) : PASS) });
+        K.block = { registerDefaultState: (v, s, a) => { s.initial = a[0] instanceof JObj && a[0].values ? a[0] : null; }, getStateDefinition: (v, s) => s.f.stateDefinition, asItem: (v, s) => vm.make('blockitem', { block: s }), defaultBlockState: (v, s) => s.initial || vm.internObject('state' + s.id, () => vm.make('opaque', { label: 'state', sym: true, block: s }, 'net/minecraft/world/level/block/state/BlockState')), setRegistryName: K.entitytype.setRegistryName, setHardness: (v, s, a) => { s.props.p.hardness = num(a[0]); return s; }, setResistance: (v, s, a) => { s.props.p.resistance = num(a[0]); return s; }, setLightLevel: (v, s, a) => { s.props.p.light = Math.round((num(a[0]) || 0) * 15); return s; }, setSoundType: (v, s, a) => { s.props.p.sound = a[0] && a[0].name; return s; }, setTranslationKey: (v, s, a) => { s.oldName = a[0]; return s; }, builtInRegistryHolder: (v, s) => s };
 
         // ---- sounds
         const sound = i => vm.make('sound', { sound: i instanceof JObj && i.kind === 'id' ? i : parseId(i) });

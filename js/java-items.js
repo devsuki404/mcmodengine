@@ -152,6 +152,53 @@ const JavaItems = (() => {
         return out;
     };
 
+    /** Vanilla constants whose name is not the name of the property. */
+    const PROPERTY_NAMES = [[/FACING/, 'facing'], [/^HORIZONTAL_AXIS$/, 'axis'], [/^DOUBLE_BLOCK_HALF$/, 'half'], [/^ATTACH_FACE$/, 'face'], [/^DOOR_HINGE$/, 'hinge'], [/^BED_PART$/, 'part'], [/^BAMBOO_LEAVES$/, 'leaves'], [/_SHAPE(_STRAIGHT)?$/, 'shape'], [/^(SLAB|CHEST|PISTON)_TYPE$/, 'type'],
+        [/^NOTEBLOCK_INSTRUMENT$/, 'instrument'], [/^BELL_ATTACHMENT$/, 'attachment'], [/MODE/, 'mode'], [/^STABILITY_DISTANCE$/, 'distance'], [/^(AGE|LEVEL|ROTATION)_/, (m, all) => all.split('_')[0].toLowerCase()], [/^(NORTH|EAST|SOUTH|WEST)_(WALL|REDSTONE)$/, (m, all) => all.split('_')[0].toLowerCase()]];
+    const OBFUSCATED = /^(?:[fm]_\d+_|(?:field|func|method)_\d+\w*)$/;
+
+    /** The properties of a block and their values in its default state, as far as the mod's own code tells: { fruit: 'false', level: 0 }. */
+    const startOf = (mod, o) => {
+        const { vm, mc } = mod, { JObj: Obj } = VM(), out = {};
+        if (o.initial === null) return null;
+        const own = mod.program.chain(o.cls), nameOf = p => {
+            if (p.kind === 'property') return p.name;
+            let name = mod.names.field(p.name || '');
+            if (OBFUSCATED.test(name)) for (const c of own) for (const [k, v] of Object.entries(vm.staticsOf(c.name))) if (v === p && !OBFUSCATED.test(k)) name = k;
+            if (!name || OBFUSCATED.test(name)) return null;
+            const known = PROPERTY_NAMES.find(([re]) => re.test(name));
+            return known ? (typeof known[1] === 'string' ? known[1] : known[1](null, name)) : name.toLowerCase();
+        };
+        const textOf = v => {
+            const list = v instanceof Obj ? [v] : mc.options(v);
+            if (typeof v === 'number') return v;
+            if (list.length !== 1) return undefined;
+            if (list[0].kind === 'ext') return OBFUSCATED.test(list[0].name) ? undefined : list[0].name.toLowerCase();
+            if (list[0].kind !== 'enum') return undefined;
+            const m = mod.find(list[0].cls, 'getSerializedName') || mod.find(list[0].cls, 'asString'), s = m && mod.quiet(() => vm.sandbox(() => mod.invoke(m, list[0], [])), 20000);
+            return typeof s === 'string' ? s : String(list[0].f.$name).toLowerCase();
+        };
+        // the first value of a property is the one it has when the mod sets none
+        const firstOf = p => {
+            if (/BooleanProperty$|class_2746$/.test(p.cls || '')) return 1;
+            if (p.kind !== 'property') return undefined;
+            if (p.type === 'integer') return typeof p.from[0] === 'number' ? p.from[0] : undefined;
+            const list = p.from.slice(1).flatMap(q => (q instanceof Obj && q.items ? q.items : q instanceof Obj && ['ext', 'enum'].includes(q.kind) ? [q] : []));
+            if (p.from.length > 1 && !list.length) return undefined;
+            const type = p.from[0] instanceof Obj && p.from[0].kind === 'class' ? p.from[0].name : null;
+            if (!list.length && type && mod.program.has(type)) { const all = mod.quiet(() => vm.call('static', { owner: type, name: 'values', desc: '()[L' + type + ';' }, [], vm.S.T), 60000); if (all instanceof Obj && all.items) list.push(...all.items); }
+            return list.length ? textOf(list[0]) : undefined;
+        };
+        const define = mod.find(o.cls, 'createBlockStateDefinition');
+        if (define) {
+            const builder = vm.make('statebuilder', { list: [] });
+            mod.quiet(() => vm.sandbox(() => mod.invoke(define, o, [builder])), 60000);
+            for (const p of builder.list) if (p instanceof Obj) { const name = nameOf(p), v = firstOf(p); if (name && v !== undefined) out[name] = v; }
+        }
+        if (o.initial) for (const [p, value] of o.initial.values) { const name = nameOf(p), v = textOf(value); if (name) { if (v === undefined) delete out[name]; else out[name] = v; } }
+        return out;
+    };
+
     const block = (mod, entry) => {
         const o = entry.object, out = { ns: entry.ns, id: entry.path, base: '' };
         if (!o || o.kind !== 'block') return out;
@@ -176,6 +223,8 @@ const JavaItems = (() => {
         const s = shapeOf('getShape'), c = shapeOf('getCollisionShape');
         if (s) out.shape = s;
         if (c) out.collision = c;
+        // the state it starts with
+        if (mod.program.has(o.cls)) { const start = startOf(mod, o); if (start && Object.keys(start).length) out.start = start; }
         // which way it faces when a player places it
         const put = mod.program.has(o.cls) && mod.find(o.cls, 'getStateForPlacement'), code = put && put.cls.code(put);
         if (code) {

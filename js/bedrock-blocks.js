@@ -64,6 +64,8 @@ const BedrockBlocks = (() => {
         const r = Models.block({ ns, id, state: state || { variants: {} }, lib, code: rec || {}, wide, scripting, fallback: o.fallback });
         const sound = settings.sound || soundOf(rec, id), notes = r.notes.slice();
         const fullId = ns + ':' + id, comps = {};
+        // the rules of a block file depend on the format version it declares
+        const format = o.potted && !wide ? Models.later(r.format, '1.21.120') : r.format, since = version => Models.later(format, version) === format;
 
         // ------------------------------------------------ pictures
         const looks = new Map();
@@ -75,7 +77,7 @@ const BedrockBlocks = (() => {
             const m = { texture: l.key, render_method: method };
             // only grey standard pictures need the biome's colour; a mod's own pictures are painted already
             if (l.tint && (l.standard || l.grey)) m.tint_method = l.tint;
-            if (r.main.model.flat || plantLike) { m.ambient_occlusion = false; if (plantLike) m.face_dimming = false; }
+            if (r.main.model.flat || plantLike) { m.ambient_occlusion = since('1.26.20') ? 0 : false; if (plantLike) m.face_dimming = false; }
             return m;
         };
         const instances = {};
@@ -99,7 +101,8 @@ const BedrockBlocks = (() => {
 
         // ------------------------------------------------ what it feels like
         const hardness = typeof settings.hardness === 'number' ? settings.hardness : rec && typeof rec.hardness === 'number' ? rec.hardness : plantLike ? 0 : 1.5;
-        comps['minecraft:destructible_by_mining'] = hardness < 0 ? false : { seconds_to_destroy: round(hardness * 1.5) };
+        const seconds = hardness * 1.5;
+        comps['minecraft:destructible_by_mining'] = hardness < 0 ? false : since('1.26.70') ? { base_time_to_destroy: Math.round(seconds * 20) } : { seconds_to_destroy: round(seconds) };
         const resistance = rec && typeof rec.resistance === 'number' ? rec.resistance : hardness;
         comps['minecraft:destructible_by_explosion'] = hardness < 0 || resistance > 3e6 ? false : { explosion_resistance: round(Math.max(0, resistance)) };
         const light = Math.max(0, Math.min(15, Math.round(typeof settings.light === 'number' ? settings.light : (rec && rec.light) || 0)));
@@ -125,8 +128,11 @@ const BedrockBlocks = (() => {
         for (const t of ['stone', 'iron', 'diamond']) if (has('minecraft:needs_' + t + '_tool')) marks.push('minecraft:' + t + '_tier_destructible');
         if (WOODEN.test(sound)) marks.push('wood'); else if (STONY.test(sound)) marks.push(sound === 'metal' ? 'metal' : 'stone'); else if (plantLike) marks.push('plant');
         if (r.kind === 'fence') marks.push('minecraft:has_fence_connections');
-        const newest = r.format === '1.26.70';
-        if (newest) { if (marks.length) comps['minecraft:tags'] = [...new Set(marks)]; } else for (const m of new Set(marks)) comps['tag:' + m] = {};
+        if (since('1.26.20')) {
+            // one list, and only names with a namespace: 'wood', 'stone', 'metal' and 'plant' are refused there
+            const named = [...new Set(marks)].filter(m => m.includes(':'));
+            if (named.length) comps['minecraft:tags'] = named;
+        } else for (const m of new Set(marks)) comps['tag:' + m] = {};
 
         // ------------------------------------------------ behaviour that needs a script
         const scripts = [];
@@ -151,8 +157,7 @@ const BedrockBlocks = (() => {
         for (const p of permutations) { if (/ \|\| /.test(p.condition) && p.many && !/^\(/.test(p.condition)) { const at = p.condition.indexOf(' || '); p.condition = '(' + p.condition.slice(0, at) + ')' + p.condition.slice(at); } delete p.many; }
         if (r.scripts.slab) { const two = drops({ type: 'double' }, id + '_double'); if (two) permutations.push({ condition: `q.block_state('${ns}:double')`, components: { 'minecraft:loot': two } }); }
         if (r.scripts.crop) { const ripe = drops({ age: String(r.scripts.crop) }, id + '_ripe'); if (ripe) permutations.push({ condition: `q.block_state('${ns}:age') == ${r.scripts.crop}`, components: { 'minecraft:loot': ripe } }); }
-        let format = r.format;
-        if (o.potted && !wide) { comps['minecraft:flower_pottable'] = {}; format = Models.later(format, '1.21.120'); }
+        if (o.potted && !wide) comps['minecraft:flower_pottable'] = {};
         const block = { format_version: format, 'minecraft:block': Object.assign({ description, components: comps }, permutations.length ? { permutations } : {}) };
 
         // ------------------------------------------------ flat icon instead of the small 3D block

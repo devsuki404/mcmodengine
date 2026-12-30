@@ -546,6 +546,8 @@ JavaMod.installRendering = function (vm, mod) {
     K.part.render = (v, s, a, x) => {
         if (!mc.draws || x.path === S.F) return;
         const stack = a.find(q => kindOf(q) === 'stack') || mc.gl, vc = a.find(q => kindOf(q) === 'vc'), cur = mc.current || {};
+        // an invisible mask is not a part of the mob; the second layer of a skin is drawn with its limb
+        if ((vc && vc.rt && vc.rt.type === 'waterMask') || (s.wear && s.parent)) return;
         mc.draws.push({ part: s, path: x.path, ops: stack ? stack.ops.slice() : [], values: snapshot(s), rt: vc && vc.rt ? vc.rt : cur.rt || null, model: cur.model || null, layer: cur.layer || null, renderer: cur.renderer || null });
     };
     const during = (values, f) => { const old = mc.current; mc.current = Object.assign({}, old, values); try { return f(); } finally { mc.current = old; } };
@@ -565,7 +567,8 @@ JavaMod.installRendering = function (vm, mod) {
         if (is('AgeableListModel') && model.baby) {
             const HEADS = is('HumanoidModel') || is('QuadrupedModel') ? [model.f.head] : [];
             const heads = list('headParts') || HEADS.filter(q => q && !q.missing);
-            const body = list('bodyParts') || mc.roots(model).filter(q => !heads.includes(q));
+            // a baked root holds the head as well: the game draws the parts one by one, never the root
+            const body = list('bodyParts') || mc.roots(model).flatMap(q => (heads.some(h => h.parent === q) ? q.children : [q])).filter(q => !heads.includes(q));
             const [scaleHead, y, z, headScale, bodyScale, bodyY] = model.baby;
             draw([...heads, ...body], adult);
             if (young === S.F) return;
@@ -595,6 +598,16 @@ JavaMod.installRendering = function (vm, mod) {
         if (m) mod.invoke(m, model, fill(m.desc, Object.assign({}, context, { floats: floatsFor.setupAnim() })), path);
         else native(model, 'setupAnim', context, path);
     };
+    /** Render type of the body: from the renderer's getRenderType(), else from its model. Only the name matters. */
+    const bodyType = (self, model, context, path) => {
+        let type = '';
+        vm.attempt(() => vm.sandbox(() => {
+            const own = mod.find(self.cls, 'getRenderType', q => desc(q.desc).includes('Z')), flags = [1, 0, 0];
+            const rt = own ? mod.invoke(own, self, desc(own.desc).map(t => (t === 'Z' ? flags.shift() || 0 : context.state || context.entity)), path) : C.LivingEntityRenderer.getRenderType(vm, self, [], { path, model });
+            type = mc.options(rt).filter(q => q.kind === 'rendertype').map(q => q.type || '').join('|');
+        }), 60000);
+        return type;
+    };
     const LAYER_RENDER = /^\(L[^;]*(PoseStack|MatrixStack|class_4587);L[^;]*(MultiBufferSource|IRenderTypeBuffer|class_4597|SubmitNodeCollector);I/;
     mc.livingRender = (self, entity, stack, path) => {
         vm.each(self.f.model, path, (model, p) => {
@@ -606,7 +619,11 @@ JavaMod.installRendering = function (vm, mod) {
             send(self, 'scale', Object.assign({}, context, { floats: floatsFor.scale() }), p, q => /PoseStack;|MatrixStack;|class_4587;|;F\)/.test(q.desc));
             stack.ops.push({ t: 'model', path: p });
             poseModel(model, context, p);
-            during({ renderer: self, layer: null, rt: { kind: 'base' } }, () => drawModel(model, context, p));
+            {
+            const rt = { kind: 'base', type: '' };
+            during({ renderer: self, layer: null, rt }, () => drawModel(model, context, p));
+            rt.type = bodyType(self, model, context, p);
+        }
             for (const layer of self.layers || []) if (layer instanceof JM.JObj) {
                 const m = mod.find(layer.cls, 'render') || mod.find(layer.cls, 'submit') || mod.find(layer.cls, null, q => LAYER_RENDER.test(q.desc));
                 during({ renderer: self, model, layer, rt: null }, () => {
@@ -622,7 +639,9 @@ JavaMod.installRendering = function (vm, mod) {
         });
     };
     const livingCall = (v, self, a, x) => { const e = a[0]; const stack = a.find(q => kindOf(q) === 'stack') || mc.gl || mc.newStack(); if (e instanceof JM.JObj) mc.livingRender(self, e, stack, x.path); };
-    C.LivingEntityRenderer = { render: livingCall, submit: livingCall, getAttackAnim: () => S.v('attackTime'), getWhiteOverlayProgress: () => 0, isBodyVisible: () => 1, getOverlayCoords: () => 0 };
+    const skin = () => vm.internObject('skin', () => vm.make('id', { ns: 'minecraft', path: 'textures/entity/skin.png' }, 'net/minecraft/resources/ResourceLocation'));
+    const skinType = (v, s, a, x) => { const model = x.model || mc.options(s.f.model)[0]; return model ? C.EntityModel.renderType(vm, model, [skin()], x) : null; };
+    C.LivingEntityRenderer = { render: livingCall, submit: livingCall, getRenderType: skinType, getAttackAnim: () => S.v('attackTime'), getWhiteOverlayProgress: () => 0, isBodyVisible: () => 1, getOverlayCoords: () => 0 };
     C.EntityRenderer.submit = () => {};
     const eyes = (layer, a, x) => {
         const rt = mod.find(layer.cls, 'renderType');
@@ -660,7 +679,10 @@ JavaMod.installRendering = function (vm, mod) {
     };
     C.ItemRenderer = { getFoilBuffer: getBuffer, getFoilBufferDirect: getBuffer, getArmorFoilBuffer: getBuffer, getArmorCutoutBuffer: getBuffer, '*': (v, s, a, x) => (/VertexConsumer;$|class_4588;$|IVertexBuilder;$/.test(x.ref.desc) ? getBuffer(v, s, a) : JM.JavaVM.PASS) };
     C.EntityModel.renderToBuffer = (v, self, a, x) => { during({ model: self }, () => drawParts(self, a.find(q => kindOf(q) === 'stack') || mc.gl, a.find(q => kindOf(q) === 'vc'), x.path)); };
-    C.EntityModel.renderType = (v, self, a) => vm.make('rendertype', { type: 'entityCutoutNoCull', texture: a[0] });
+    C.EntityModel.renderType = (v, self, a, x) => {
+        const own = self.skinType && a[0] ? vm.callFn(self.skinType, [a[0]], x.path) : null;
+        return kindOf(own) === 'rendertype' ? own : vm.make('rendertype', { type: self.translucentSkin ? 'entityTranslucent' : 'entityCutoutNoCull', texture: a[0] });
+    };
     // vanilla renderers that build their model themselves, from the layer the mod names
     const fromLayer = type => (v, self, a) => {
         INIT.EntityRenderer(v, self, a);

@@ -519,6 +519,8 @@ class EntityRig {
         if (!base.length) base = all.filter(d => !d.layer);
         if (!base.length) return null;
         this.living = base.some(living);
+        // drawn with half-transparent pixels: whether there are any is for the pictures to tell (js/bedrock-generator.js)
+        this.blend = base.some(d => d.rt && /translucent|ghost/i.test(d.rt.type || ''));
         bridge.babySteps = this.living && this.info.chain && !!this.mod.find(this.info.cls, 'getBreedOffspring');
         const layers = all.filter(d => !base.includes(d));
         // names that decide how the mob looks
@@ -1535,7 +1537,7 @@ class EntityRig {
         const clips = (this.clips || []).map(c => { let id = c.name + (c.model === 'default' ? '' : '_' + c.model); for (let i = 2, b = id; taken.has(id); i++) id = b + '_' + i; taken.add(id); return Object.assign({}, c, { id }); });
         const vanillaLayers = look.vanillaLayers || [];
         return {
-            source: 'code', kind: info.kind, living: this.living, texture_size: null,
+            source: 'code', kind: info.kind, living: this.living, blend: this.blend, texture_size: null,
             models: everyModel.map(m => ({ key: m.key, name: m.model ? m.model.cls.split('/').pop() : '', layer: !!m.layer, when: m.when === S.T ? null : this.text(m.when) })),
             geometries: this.geometries, textures: this.textures, passes: this.passes.map(p => Object.assign({}, p, { arrays: { textures: Object.assign({}, p.arrays.textures), geometries: Object.assign({}, p.arrays.geometries) } })),
             variants: this.variants.map(v => ({ name: v.name, texture: v.textures[0] })), guessedTextures: !!this.guessed,

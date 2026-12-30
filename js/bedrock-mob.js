@@ -282,7 +282,7 @@ const BedrockMob = (() => {
             if (p.sleeps) {
                 this.goal('nap', { priority: 8, cooldown_min: 4, cooldown_max: 14, mob_detect_dist: 6, mob_detect_height: 6, can_nap_filters: { all_of: [self('in_water', false, '=='), self('on_ground', true, '=='), self('is_daytime', !!p.nocturnal, '==')] }, wake_mob_exceptions: { any_of: [family(this.id), { test: 'is_sneaking', subject: 'other', value: true }] } });
             }
-            if (p.wildSits && !fights && p.move !== 'swim') { this.set('sittable', {}); this.goal('random_sitting', { priority: 7, start_chance: 0.02, stop_chance: 0.2, cooldown_time: 20, min_sit_time: 10 }); }
+            if (p.wildSits && !fights && p.move !== 'swim') { this.set('sittable', {}); this.goal('random_sitting', { priority: 7, start_chance: 0.02, stop_chance: 0.2, cooldown: 20, min_sit_time: 10 }); }
             if (b.avoid.length) {
                 const list = b.avoid.map(q => ({ filters: anyFamily(q.families.filter(f => f !== this.id)), max_dist: q.distance, walk_speed_multiplier: q.walk, sprint_speed_multiplier: q.sprint })).filter(q => q.filters.value || (q.filters.any_of && q.filters.any_of.length));
                 if (list.length) this.goal('avoid_mob_type', { priority: Math.min(...b.avoid.map(q => q.priority)), entity_types: list }, p.tame.on ? 'wild' : null);

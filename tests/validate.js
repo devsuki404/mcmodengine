@@ -1,7 +1,7 @@
 // Structural validator for a generated Bedrock add-on (unpacked folder with *_RP and *_BP).
 // Usage: node tests/validate.js <unpacked-addon-dir> [examples per kind]
 // BEDROCK_VANILLA_RP=<folder with textures/...> also checks references to the game's own pictures.
-const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
+const fs = require('fs'), os = require('os'), path = require('path'), zlib = require('zlib'), { execFileSync } = require('child_process');
 const { Molang } = require('../js/molang.js');
 
 const words = t => new Set(t.trim().split(/\s+/));
@@ -13,6 +13,35 @@ const RENDER_METHODS = words('opaque double_sided blend alpha_test alpha_test_si
 /** Variables the game itself sets on entities. */
 const ENGINE_VARIABLES = words('attack_time gliding_speed_value is_holding_left is_holding_right charge_amount is_enchanted');
 const VANILLA_RC = /^controller\.render\.(default|armor|item_default)$/, VANILLA_GEO = /^geometry\.humanoid\.armor\.(helmet|chestplate|leggings|boots)$/;
+
+/** Size and opacity (one byte per pixel) of a PNG; null for kinds the converter never writes. */
+function readAlpha(file) {
+    const b = fs.readFileSync(file);
+    if (b.length < 33 || b.readUInt32BE(0) !== 0x89504e47) return null;
+    const width = b.readUInt32BE(16), height = b.readUInt32BE(20), depth = b[24], type = b[25], channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type], parts = [];
+    let clear = null;
+    for (let i = 8; i + 8 <= b.length;) { const n = b.readUInt32BE(i), k = b.toString('latin1', i + 4, i + 8), d = b.subarray(i + 8, i + 8 + n); if (k === 'IDAT') parts.push(d); else if (k === 'tRNS') clear = d; else if (k === 'IEND') break; i += n + 12; }
+    const alpha = new Uint8Array(width * height).fill(255), out = { width, height, alpha };
+    if ((type === 0 || type === 2) && !clear) return out;
+    if (b[28] || !channels || (depth !== 8 && type !== 3)) return null;
+    const raw = zlib.inflateSync(Buffer.concat(parts)), bpp = Math.max(1, (channels * depth) >> 3), line = Math.ceil((width * channels * depth) / 8);
+    let last = Buffer.alloc(line);
+    for (let y = 0; y < height; y++) {
+        const kind = raw[y * (line + 1)], row = Buffer.from(raw.subarray(y * (line + 1) + 1, (y + 1) * (line + 1)));
+        for (let x = 0; x < line; x++) {
+            const a = x >= bpp ? row[x - bpp] : 0, u = last[x], c = x >= bpp ? last[x - bpp] : 0, p = a + u - c, pa = Math.abs(p - a), pb = Math.abs(p - u), pc = Math.abs(p - c);
+            row[x] = (row[x] + (kind === 1 ? a : kind === 2 ? u : kind === 3 ? (a + u) >> 1 : kind === 4 ? (pa <= pb && pa <= pc ? a : pb <= pc ? u : c) : 0)) & 255;
+        }
+        for (let x = 0; x < width; x++) {
+            if (type === 3) { const at = (row[(x * depth) >> 3] >> (8 - depth - ((x * depth) & 7))) & ((1 << depth) - 1); if (clear && at < clear.length) alpha[y * width + x] = clear[at]; } else if (type === 4 || type === 6) alpha[y * width + x] = row[x * bpp + bpp - 1];
+            else if (Array.from({ length: channels }, (_, i) => row[x * bpp + i] === clear[i * 2 + 1]).every(Boolean)) alpha[y * width + x] = 0;
+        }
+        last = row;
+    }
+    return out;
+}
+/** Is version a at least b? */
+const since = (a, b) => { const x = String(a).split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return true; };
 
 function validateAddon(root, { vanilla = process.env.BEDROCK_VANILLA_RP || null } = {}) {
     const dirs = fs.readdirSync(root), RP = path.join(root, dirs.find(d => /_RP$/.test(d)) || 'RP'), BP = path.join(root, dirs.find(d => /_BP$/.test(d)) || 'BP');
@@ -109,7 +138,35 @@ function validateAddon(root, { vanilla = process.env.BEDROCK_VANILLA_RP || null 
     const itemAtlas = (rdOpt(path.join(RP, 'textures/item_texture.json')) || {}).texture_data || {}, terrainAtlas = (rdOpt(path.join(RP, 'textures/terrain_texture.json')) || {}).texture_data || {};
     const clients = new Set(), manifestIds = walk(path.join(BP, 'entities')).concat(walk(path.join(BP, 'items')), walk(path.join(BP, 'blocks')));
     for (const f of manifestIds) { const m = /"identifier"\s*:\s*"([a-z0-9_]+):/.exec(fs.readFileSync(f, 'utf8')); if (m) own.add(m[1]); }
+    const pictures = new Map(), picture = t => { const f = path.join(RP, t + '.png'); if (!pictures.has(f)) pictures.set(f, fs.existsSync(f) ? readAlpha(f) : null); return pictures.get(f); };
+    /** What only shows when a model is drawn. */
+    const looks = (d, kind) => {
+        // entity_alphatest drops pixels below about half opacity (Java: below a tenth), so its pictures must be clear or solid
+        const cut = new Set(), blended = new Set();
+        for (const r of d.render_controllers || []) {
+            const rc = rcs[typeof r === 'string' ? r : Object.keys(r)[0]];
+            const used = (what, list) => [...JSON.stringify(what || '').matchAll(new RegExp(list + '\\.(\\w+)', 'g'))].map(m => m[1]);
+            const hard = !rc || used([rc.materials, (rc.arrays || {}).materials], 'Material').every(m => /alphatest/.test((d.materials || {})[m] || ''));
+            if (!rc && !/alphatest/.test((d.materials || {}).default || '')) continue;
+            for (const t of rc ? used([rc.textures, (rc.arrays || {}).textures], 'Texture') : ['default']) (hard ? cut : blended).add(t);
+        }
+        for (const t of cut) {
+            const file = (d.textures || {})[t], p = file && !blended.has(t) ? picture(file) : null, soft = p ? p.alpha.reduce((n, a) => n + (a > 0 && a < 255), 0) : 0;
+            if (soft) add('cutout-soft-pixels', `${d.identifier}: ${file} has ${soft} half see-through pixels, but only a cut-out material`);
+        }
+        if (kind !== 'client') return;
+        for (const [key, ref] of Object.entries(d.geometry || {})) {
+            // a model that sits by itself must not be bent by a sitting animation as well
+            if (/(^|_)(sit|sits|sitting|seated)(_|$)/.test(key)) for (const a of Object.keys(d.animations || {})) if (/^sit_[a-z]+_/.test(a) && a.replace(/^sit_[a-z]+_/, '') === key) add('sits-twice', `${d.identifier}: ${a} on the sitting model ${key}`);
+            // skins are 64x64 since Java 1.8: a player's body made for 64x32 takes its left arm and leg from the wrong place
+            const g = geos[ref], bones = new Map(((g && g.bones) || []).map(b => [b.name.toLowerCase().replace(/_/g, ''), b])), at = n => { const c = bones.get(n) && (bones.get(n).cubes || [])[0]; return c ? String(c.uv) : ''; };
+            const player = at('head') === '0,0' && at('body') === '16,16' && at('rightarm') === '40,16' && bones.has('leftarm');
+            const own = Object.values(d.textures || {}).map(picture).filter(Boolean);
+            if (player && g.description.texture_width === 2 * g.description.texture_height && own.length && own.every(p => p.width === p.height)) add('skin-layout', `${d.identifier}: ${ref} is made for ${g.description.texture_width}x${g.description.texture_height}, its pictures are square`);
+        }
+    };
     const clientLike = (d, kind) => {
+        looks(d, kind);
         const id = d.identifier, scripts = d.scripts || {}, aliases = d.animations || {}, given = new Set(ENGINE_VARIABLES), asked = [];
         for (const g of Object.values(d.geometry || {})) if (!geos[g] && !VANILLA_GEO.test(g)) add(kind + '-geometry', id + ' -> ' + g);
         for (const t of Object.values(d.textures || {})) if (!hasTexture(t)) add(kind + '-texture', id + ' -> ' + t);
@@ -169,11 +226,21 @@ function validateAddon(root, { vanilla = process.env.BEDROCK_VANILLA_RP || null 
     for (const f of walk(path.join(BP, 'entities'))) {
         const j = rd(f), e = j && j['minecraft:entity'];
         if (!e) continue;
-        const id = e.description.identifier, events = e.events || {}, groups = e.component_groups || {};
+        const id = e.description.identifier, events = e.events || {}, groups = e.component_groups || {}, v = j.format_version;
+        /** Fields that changed with the entity format: a range is a number or a list of two, later an object with min and max. */
+        const formats = c => {
+            const shot = c['minecraft:projectile'], hit = shot && shot.on_hit && shot.on_hit.impact_damage, sit = c['minecraft:behavior.random_sitting'];
+            for (const [o, k, from] of [[c['minecraft:timer'], 'time', '1.26.60'], [c['minecraft:behavior.random_hover'], 'hover_height', '1.26.20'], [hit, 'damage', '1.26.50']]) {
+                const q = o && o[k];
+                if (q !== undefined && q !== null && (typeof q === 'object' && !Array.isArray(q)) !== since(v, from)) add('entity-format', `${id} (${v}): ${k} is ${JSON.stringify(q)}`);
+            }
+            // the documentation says cooldown_time, the schemas and every mob of the game say cooldown
+            if (sit && sit.cooldown_time !== undefined) add('entity-format', `${id} (${v}): random_sitting has cooldown_time instead of cooldown`);
+        };
         if (entities.has(id)) add('entity-twice', id);
         entities.add(id);
         if (!clients.has(id)) add('entity-without-look', id);
-        const check = (comps, where) => { for (const k of Object.keys(comps || {})) { const n = k.replace(/^minecraft:/, ''); if (n === k) add('entity-component', `${id} ${k} has no minecraft:`); else if (n.startsWith('behavior.') ? !BEHAVIORS.has(n.slice(9)) : !ENTITY_COMPONENTS.has(n)) add('entity-component', `${id} ${k} (${where})`); } };
+        const check = (comps, where) => { formats(comps || {}); for (const k of Object.keys(comps || {})) { const n = k.replace(/^minecraft:/, ''); if (n === k) add('entity-component', `${id} ${k} has no minecraft:`); else if (n.startsWith('behavior.') ? !BEHAVIORS.has(n.slice(9)) : !ENTITY_COMPONENTS.has(n)) add('entity-component', `${id} ${k} (${where})`); } };
         check(e.components, 'components');
         for (const [g, c] of Object.entries(groups)) check(c, g);
         const loot = e.components && e.components['minecraft:loot'];
@@ -206,8 +273,38 @@ function validateAddon(root, { vanilla = process.env.BEDROCK_VANILLA_RP || null 
         if (blocks.has(id)) add('block-twice', id);
         blocks.set(id, base);
         if (late(j.format_version)) add('format-too-new', rel(f) + ' ' + j.format_version);
-        const instances = Object.assign({}, base['minecraft:material_instances']);
+        const instances = Object.assign({}, base['minecraft:material_instances']), v = j.format_version;
+        /** Fields that changed with the block format. */
+        const formats = c => {
+            const mining = c['minecraft:destructible_by_mining'], tags = c['minecraft:tags'];
+            if (mining && typeof mining === 'object') {
+                if (since(v, '1.26.70') ? !Number.isInteger(mining.base_time_to_destroy) || mining.seconds_to_destroy !== undefined : mining.base_time_to_destroy !== undefined) add('block-format', `${id} (${v}): mining time is ${JSON.stringify(mining)}`);
+            }
+            if (since(v, '1.26.20')) {
+                for (const k of Object.keys(c)) if (k.startsWith('tag:')) add('block-format', `${id} (${v}): ${k} belongs in minecraft:tags`);
+                for (const t of [].concat((tags && tags.tags) || tags || [])) if (!/^[a-z0-9_.-]+:[^:]+$/.test(t)) add('block-format', `${id} (${v}): tag ${JSON.stringify(t)} has no namespace`);
+            } else if (tags) add('block-format', `${id} (${v}): minecraft:tags needs 1.26.20`);
+            for (const m of Object.values(c['minecraft:material_instances'] || {})) if (m.ambient_occlusion !== undefined && typeof m.ambient_occlusion !== (since(v, '1.26.20') ? 'number' : 'boolean')) add('block-format', `${id} (${v}): ambient_occlusion is ${JSON.stringify(m.ambient_occlusion)}`);
+        };
+        /** Boxes that things bump into: { origin, size }, a list of those from 1.26.60, a list of { min, max } from 1.26.70. */
+        const solid = c => {
+            const box = c['minecraft:collision_box'];
+            if (!box || typeof box !== 'object') return;
+            const keys = since(v, '1.26.70') ? ['min', 'max'] : ['origin', 'size'];
+            if ((since(v, '1.26.60') && !Array.isArray(box)) || [].concat(box).some(q => keys.some(k => !Array.isArray(q[k])))) add('block-format', `${id} (${v}): collision_box is ${JSON.stringify(box).slice(0, 80)}`);
+        };
+        /** Parts of the default state that stay on screen whatever the state is. */
+        const fixedParts = (bones, shown) => {
+            // flat pictures (leaves, water) count as the same place when they share the plane and most of the area
+            const near = (a, z) => a.size.every((q, i) => (q < 0.02) === (z.size[i] < 0.02) && Math.abs(a.origin[i] - z.origin[i]) < 1 && Math.abs(a.origin[i] + q - z.origin[i] - z.size[i]) < 1);
+            const always = bones.filter(q => shown[q.name] === undefined || shown[q.name] === true), moving = bones.filter(q => typeof shown[q.name] === 'string');
+            for (const a of always) for (const z of moving) if ((a.cubes || []).some(p => (z.cubes || []).some(q => near(p, q)))) add('block-part-always-shown', `${id}: ${a.name} lies in the same place as ${z.name}`);
+            // Java hides a wall's post in straight runs and full crossings
+            const sides = new Set(moving.flatMap(q => [...String(shown[q.name]).matchAll(/north|south|east|west/g)].map(m => m[0]))), post = q => q.size[1] === 16 && [0, 2].every(i => Math.abs(q.origin[i] + 4) < 0.01 && Math.abs(q.size[i] - 8) < 0.01);
+            if (sides.size === 4) for (const a of always) if ((a.cubes || []).some(post)) add('block-wall-post', `${id}: ${a.name} is always shown`);
+        };
         const check = (c, where) => {
+            formats(c); solid(c);
             for (const k of Object.keys(c)) if (k.startsWith('minecraft:') ? !BLOCK_COMPONENTS.has(k.slice(10)) : !k.startsWith('tag:') && !registered(k.split(':')[1])) add('block-component', `${id} ${k} (${where})`);
             const g = c['minecraft:geometry'], gid = typeof g === 'string' ? g : g && g.identifier;
             if (gid && !/^minecraft:geometry\.(full_block|cross)$/.test(gid)) {
@@ -215,6 +312,7 @@ function validateAddon(root, { vanilla = process.env.BEDROCK_VANILLA_RP || null 
                 else {
                     const names = new Set(geos[gid].bones.map(q => q.name));
                     for (const [n, when] of Object.entries((g && g.bone_visibility) || {})) { if (!names.has(n)) add('block-bone', id + ' -> ' + n); if (typeof when === 'string') molang(when, id); }
+                    if (g && g.bone_visibility) fixedParts(geos[gid].bones, g.bone_visibility);
                     for (const q of geos[gid].bones) for (const cube of q.cubes || []) for (const face of Object.values(typeof cube.uv === 'object' && !Array.isArray(cube.uv) ? cube.uv : {})) if (face.material_instance && !instances[face.material_instance]) add('block-material', `${id} -> ${face.material_instance}`);
                 }
             }

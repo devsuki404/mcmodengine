@@ -6,9 +6,11 @@
  * A rig comes from js/java-convert.js (read from the mod's code) or js/file-rig.js (GeckoLib, Tabula and other files).
  */
 
-/* global AnimationPresets */
+/* global AnimationPresets, Molang */
 const BedrockEntity = (() => {
     const Presets = typeof AnimationPresets !== 'undefined' ? AnimationPresets : require('./animation-presets.js').AnimationPresets;
+
+    const value = (text, context) => (typeof Molang !== 'undefined' ? Molang : require('./molang.js').Molang).evaluate(text, context);
 
     const num = (n, d = 4) => { const k = 10 ** d, r = Math.round(n * k) / k; return Object.is(r, -0) ? 0 : r; };
     const clone = x => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
@@ -54,6 +56,7 @@ const BedrockEntity = (() => {
             this.animate = [];
             this.defs = new Map();     // variables added here: name -> { init, pre }
             this.smoothed = new Map();
+            this.seated = new Set();   // models that sit by themselves
             this.report = {};          // role -> what is used: { style, name, source }
             this.warnings = [];
             this.stays = Presets.falls((this.settings.animations.death || {}).style) === false;
@@ -64,6 +67,7 @@ const BedrockEntity = (() => {
             this.models = this.rig.models && this.rig.models.length ? this.rig.models : [{ key: 'default', when: null }];
             this.main = this.models.filter(m => !m.layer && this.rig.geometries[m.key]);
             this.profiles = new Map(this.main.map(m => [m.key, Presets.profile(this.rig.geometries[m.key], this.hint)]));
+            this.seated = new Set(this.main.filter(m => this.sitsAlready(m)));
             this.choose();
             this.formulas();
             this.looking();
@@ -72,6 +76,25 @@ const BedrockEntity = (() => {
             this.moments();
             this.renderControllers();
             return this.result();
+        }
+
+        /** Is this model only on screen while the mob sits? Then it is modelled sitting, and a sitting animation would bend its legs a second time. */
+        sitsAlready(m) {
+            if (!m.when) return false;
+            const own = new Map((this.rig.variables || []).map(v => [v.name, v]));
+            const names = new Set(), need = text => { for (const [, n] of String(text).matchAll(/variable\.(\w+)/g)) if (!names.has(n)) { const v = own.get(n) || HELPERS[n]; names.add(n); if (v && v.pre) need(v.pre); } };
+            need(m.when);
+            const kinds = [...new Set([0, ...[...String(m.when).matchAll(/query\.variant\s*[=!]=\s*(\d+)/g)].map(q => +q[1])])];
+            const seen = (sitting, baby, variant) => {
+                const c = { query: { is_sitting: sitting, is_baby: baby, variant, is_on_ground: 1, is_alive: 1, is_tamed: 1, health: 20, max_health: 20, delta_time: 0.05, life_time: 0, anim_time: 0 }, variable: {}, temp: {} };
+                for (const n of names) c.variable[n] = value(((own.get(n) || HELPERS[n] || {}).init) || 0, c);
+                // two seconds are enough for a value that glides from standing to sitting
+                for (let i = 0; i < 40; i++) { c.query.life_time += 0.05; for (const n of [...names].reverse()) { const v = own.get(n) || HELPERS[n]; if (v && v.pre) c.variable[n] = value(String(v.pre).replace('{run}', '0.6'), c); } }
+                return !!value(m.when, c);
+            };
+            const some = sitting => kinds.some(k => seen(sitting, 0, k) || seen(sitting, 1, k));
+            if (some(0)) return false;
+            return some(1) || /sit(s|ting)?$|seated$/i.test(m.key);
         }
 
         // ------------------------------------------------------------------ geometry
@@ -206,9 +229,16 @@ const BedrockEntity = (() => {
                 const bones = role ? this.stronger(a.bones, this.style[role].strength) : a.bones;
                 this.add(id, { loop: true, bones });
                 const parts = [this.weight(a.state)];
-                if (this.ground.length && !/^(look|setup|death|attack)$/.test(a.role)) parts.push(...this.ground.map(m => '(1 - ' + m + ')'));
+                const on = (a.models || []).map(k => this.main.find(m => m.key === k));
+                if (this.ground.length && !/^(look|setup|death|attack)$/.test(a.role)) parts.push(...this.aside(on));
                 this.play(id, a.when, parts);
             }
+        }
+
+        /** Weights that make an animation step back while a preset plays. Nothing sits down on a model that sits already. */
+        aside(models = []) {
+            const seated = models.length > 0 && models.every(m => this.seated.has(m));
+            return this.ground.filter(m => !(seated && m === 'variable.m_sit')).map(m => '(1 - ' + m + ')');
         }
 
         /** The weight of a situation that a preset animates, kept apart from more important ones. */
@@ -275,14 +305,15 @@ const BedrockEntity = (() => {
         preset(role, style, f) {
             const s = this.style[role], results = [];
             for (const m of this.main) {
+                if (role === 'sit' && this.seated.has(m)) continue;
                 const a = Presets.build(role, style, this.profiles.get(m.key), { speed: s.speed, strength: s.strength });
                 if (!a) continue;
-                const text = JSON.stringify(a.bones), same = results.find(r => r.text === text);
+                const text = JSON.stringify(a.bones), same = results.find(r => r.text === text && (role !== 'idle' || this.seated.has(r.models[0]) === this.seated.has(m)));
                 if (same) same.models.push(m); else results.push({ text, a, models: [m] });
             }
             for (const r of results) {
                 const id = this.fresh(role + '_' + style + (r.models.includes(this.main[0]) ? '' : '_' + r.models[0].key));
-                f(id, r.models.length === this.main.length ? null : this.shown(r.models), r.a);
+                f(id, r.models.length === this.main.length ? null : this.shown(r.models), r.a, r.models);
             }
             return results.length;
         }
@@ -290,9 +321,9 @@ const BedrockEntity = (() => {
         movementPresets() {
             for (const role of ['idle', 'walk', ...MODES]) {
                 if (!this.isPreset(role)) continue;
-                this.preset(role, this.style[role].style, (id, when, a) => {
+                this.preset(role, this.style[role].style, (id, when, a, models) => {
                     this.add(id, { loop: true, bones: a.bones });
-                    const parts = MODES.includes(role) ? [this.mode(role)] : this.ground.map(m => '(1 - ' + m + ')');
+                    const parts = MODES.includes(role) ? [this.mode(role)] : this.aside(role === 'idle' ? models : []);
                     if (role === 'idle') parts.unshift('(1 - ' + this.use('limb_amount') + ')');
                     if (role === 'idle' || role === 'walk') parts.push('query.is_alive');
                     this.play(id, when, parts);
@@ -479,11 +510,18 @@ const BedrockEntity = (() => {
             const { rig, full } = this, out = {}, list = [];
             this.materials = {};
             const passes = rig.passes && rig.passes.length ? rig.passes : [{ id: 'base', kind: 'base', geometry: 'Geometry.default', texture: 'Texture.default', arrays: { textures: {}, geometries: {} }, when: null, visibility: [] }];
-            const hidden = new Set(this.settings.hiddenLayers || []);
+            const hidden = new Set(this.settings.hiddenLayers || []), glass = this.settings.glass || {}, layers = [];
+            this.blended = new Map();      // texture -> bones drawn with its half see-through pixels, null for all of them
             for (const p of passes) {
                 if (hidden.has(p.id)) continue;
+                // a body that is only see-through in places: the solid bones first, the see-through ones over them
+                const bones = Array.isArray(glass[p.id]) ? new Set(glass[p.id]) : null;
+                layers.push(Object.assign({}, p, { glass: glass[p.id] === true, without: bones }));
+                if (bones) layers.push(Object.assign({}, p, { id: p.id === 'base' ? 'glass' : p.id + '_glass', glass: true, only: bones }));
+            }
+            for (const p of layers) {
                 const id = 'controller.render.' + full + (p.id === 'base' ? '' : '.' + p.id);
-                const mat = p.kind === 'glow' ? ['glow', this.settings.glow || 'entity_alphatest'] : p.kind === 'translucent' || (p.kind === 'base' && (rig.translucent || this.settings.translucent)) ? ['translucent', 'entity_alphablend'] : p.kind === 'overlay' ? ['overlay', 'entity_alphatest'] : ['default', 'entity_alphatest'];
+                const mat = p.kind === 'glow' ? (p.glass && !this.settings.glow ? ['glow_soft', 'entity_alphablend'] : ['glow', this.settings.glow || 'entity_alphatest']) : p.kind === 'translucent' || (p.kind === 'base' && (p.glass || rig.translucent || this.settings.translucent)) ? ['translucent', 'entity_alphablend'] : p.kind === 'overlay' ? ['overlay', 'entity_alphatest'] : ['default', 'entity_alphatest'];
                 this.materials[mat[0]] = mat[1];
                 const rc = {};
                 const arrays = {};
@@ -493,12 +531,13 @@ const BedrockEntity = (() => {
                 rc.geometry = p.geometry;
                 rc.materials = [{ '*': 'Material.' + mat[0] }];
                 rc.textures = [p.texture];
-                if (p.visibility && p.visibility.length) {
-                    // later entries win, so a bone listed twice gets one combined condition
-                    const parts = new Map();
-                    for (const v of p.visibility) parts.set(v.bone, parts.has(v.bone) ? parts.get(v.bone) + ' || ' + paren(v.when) : paren(v.when));
-                    rc.part_visibility = [{ '*': true }, ...[...parts].map(([bone, w]) => ({ [bone]: w }))];
-                }
+                if (!/alphatest/.test(mat[1])) for (const [, key] of JSON.stringify([p.texture, arrays.textures || {}]).matchAll(/Texture\.(\w+)/g)) this.blended.set(key, p.only && this.blended.get(key) !== null ? [...(this.blended.get(key) || []), ...p.only] : null);
+                // later entries win, so a bone listed twice gets one combined condition
+                const parts = new Map();
+                for (const v of p.visibility || []) if (!p.only || p.only.has(v.bone)) parts.set(v.bone, parts.has(v.bone) ? parts.get(v.bone) + ' || ' + paren(v.when) : paren(v.when));
+                if (p.only) for (const b of p.only) if (!parts.has(b)) parts.set(b, true);
+                if (p.without) for (const b of p.without) parts.set(b, false);
+                if (parts.size) rc.part_visibility = [{ '*': !p.only }, ...[...parts].map(([bone, w]) => ({ [bone]: w }))];
                 if (p.kind === 'glow') rc.ignore_lighting = true;
                 out[id] = rc;
                 list.push(p.when ? { [id]: p.when } : id);
@@ -581,7 +620,7 @@ const BedrockEntity = (() => {
                 renderControllers: this.renderFile,
                 client: { format_version: '1.10.0', 'minecraft:client_entity': { description } }
             };
-            return { ns, id, files, textures, report: this.report, unused: this.unused || [], missing: [...(this.missing || [])], variants: (rig.variants || []).length, warnings: this.warnings };
+            return { ns, id, files, textures, blended: this.blended, report: this.report, unused: this.unused || [], missing: [...(this.missing || [])], variants: (rig.variants || []).length, warnings: this.warnings };
         }
     }
 

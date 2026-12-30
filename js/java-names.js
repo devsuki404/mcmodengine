@@ -104,6 +104,7 @@ const JavaNames = (() => {
         '60838=isCollisionShapeFullBlock 60910=noCollission 60911=friction 60913=strength 60916=dropsLike 60918=sound 60922=isValidSpawn',
         '60924=isRedstoneConductor 60926=copy 60939=of 60941=of 60944=of 60953=lightLevel 60955=noOcclusion 60956=speedFactor 60960=isSuffocating',
         '60966=instabreak 60967=jumpFactor 60971=isViewBlocking 60977=randomTicks 60978=strength 60982=hasPostProcess 60988=dynamicShape',
+        '110478=waterMask 49959=registerDefaultState 49965=getStateDefinition 61090=any 61104=add 61465=create 61631=create 61587=create',
         '60991=emissiveRendering 60993=noLootTable 60996=air 60999=requiresCorrectToolForDrops 61124=setValue 61143=getValue 82490=scale 82492=subtract',
         '82509=closerThan 82512=atCenterOf 82514=upFromBottomCenterOf 82520=add 82524=yRot 82526=dot 82528=atLowerCornerOf 82531=distanceToSqr',
         '82539=atBottomCenterOf 82541=normalize 82546=subtract 82549=add 82553=length 82554=distanceTo 82556=lengthSqr 82557=distanceToSqr 85836=pushPose',
@@ -143,7 +144,7 @@ const JavaNames = (() => {
         '284310=of 284535=setLevel 288214=applyStatic'
     ]);
     const SRG_FIELDS = unpack([
-        '19796=random 20890=dead',
+        '19796=random 20890=dead 103374=leftSleeve 103375=rightSleeve 103376=leftPants 103377=rightPants 103378=jacket 171162=PLAYER 171166=PLAYER_SLIM 49792=stateDefinition 61372=FACING 61374=HORIZONTAL_FACING',
         '257033=ITEM 256975=BLOCK 256780=ENTITY_TYPE 256894=SOUND_EVENT',
         '11678=ARMOR_EQUIP_LEATHER 11680=ARMOR_EQUIP_TURTLE 11688=AXE_STRIP 11689=AMBIENT_CAVE 11695=BEEHIVE_ENTER 11696=BEEHIVE_EXIT 11752=CHICKEN_EGG',
         '11754=CHICKEN_STEP 11759=COD_DEATH 11760=COD_FLOP 11761=COD_HURT 11770=BOTTLE_FILL 11779=BUCKET_EMPTY_FISH 11782=BUCKET_FILL_FISH 11788=CAT_EAT',
@@ -255,6 +256,11 @@ const JavaNames = (() => {
         'func_174813_aQ=getBoundingBox func_70031_b=setSprinting func_184201_a=setItemSlot func_70661_as=getNavigation func_70605_aq=getMoveControl func_184185_a=playSound func_241840_a=getBreedOffspring func_175447_b=createNavigation func_213386_a=finalizeSpawn func_217376_c=addFreshEntity func_180501_a=setBlock func_204610_c=getFluidState func_175625_s=getBlockEntity',
         'func_213885_i=getDefaultItem func_197868_b=block func_196000_l=getClickedFace func_196010_d=getNearestLookingDirection func_196009_e=getNearestLookingDirections func_197880_a=empty func_197873_a=box func_197881_a=create func_197872_a=or func_216384_a=or func_197878_a=join func_197882_b=joinUnoptimized func_197751_a=move func_197753_c=optimize func_197766_b=isEmpty func_197755_b=forAllBoxes func_197756_d=toAabbs func_197752_a=bounds func_240903_a_=create func_240901_a_=location func_225533_a_=use func_196258_a=getStateForPlacement func_196271_a=updateShape func_220053_a=getShape func_206840_a=createBlockStateDefinition func_185499_a=rotate func_185471_a=mirror func_176223_P=defaultBlockState func_177230_c=getBlock func_203425_a=is func_235714_a_=is func_177229_b=getValue func_206870_a=setValue func_208617_a=box func_190903_i=getDefaultInstance',
         'func_200696_a=make func_199748_a=make func_211177_b=getMillis',
+        // the player's model, the invisible water mask of boats
+        'field_178734_a=leftSleeve field_178732_b=rightSleeve field_178733_c=leftPants field_178731_d=rightPants field_178730_v=jacket func_228651_i_=waterMask func_230496_a_=getRenderType func_230042_a_=getRenderType',
+        // block states
+        'func_180632_j=registerDefaultState func_176194_O=getStateDefinition field_176227_L=stateDefinition func_177621_b=any func_206894_a=add func_177716_a=create func_177719_a=create func_177709_a=create func_177706_a=create',
+        'field_208130_ae=LEVEL_CAULDRON field_208155_H=FACING field_208157_J=HORIZONTAL_FACING field_208158_K=ATTACH_FACE field_208174_a=ATTACHED field_208196_w=SNOWY field_208198_y=WATERLOGGED field_185512_D=FACING field_176387_N=FACING',
         'func_196056_a=byId func_204271_a=byName func_196059_a=getId func_176762_d=getName func_176610_l=getSerializedName',
         'func_199804_a=of func_199805_a=of func_230235_a_=contains func_233606_a_=clientTrackingRange func_200721_a=create func_209343_a=register func_75640_a=hasWanted func_75499_g=stop func_176734_d=getOpposite func_176610_l=getSerializedName func_190916_E=getCount func_195991_k=getLevel func_195995_a=getClickedPos func_195992_f=getHorizontalDirection',
         'field_187191_a=BYTE field_187192_b=INT field_187193_c=FLOAT field_187194_d=STRING field_187196_f=ITEM_STACK field_187198_h=BOOLEAN field_187199_i=ROTATIONS field_187200_j=BLOCK_POS field_187202_l=DIRECTION',
@@ -265,6 +271,11 @@ const JavaNames = (() => {
 
     // ------------------------------------------------------------------ Fabric (from the Yarn 1.20.1 mapping files)
     const FABRIC = unpack([
+        // the player's model, the invisible water mask of boats
+        'field_3484=leftSleeve field_3486=rightSleeve field_3482=leftPants field_3479=rightPants field_3483=jacket field_27577=PLAYER field_27581=PLAYER_SLIM method_23589=waterMask method_24302=getRenderType',
+        // block states
+        'method_9590=registerDefaultState method_9564=defaultBlockState method_9595=getStateDefinition method_9515=createBlockStateDefinition field_10647=stateDefinition method_11664=any method_11667=add method_11657=setValue method_11654=getValue',
+        'method_11825=create method_11867=create method_11850=create method_11848=create method_11849=create method_11847=create method_35305=create method_11844=create method_11845=create method_11843=create',
         // model parts
         'field_3654=xRot field_3675=yRot field_3674=zRot field_3657=x field_3656=y field_3655=z field_3665=visible field_38456=skipDraw field_37938=xScale field_37939=yScale field_37940=zScale field_3661=children field_3663=cubes field_3666=mirror',
         'method_2851=setPos method_33425=setRotation method_32086=getChild method_41919=hasChild method_17138=copyFrom method_22698=render method_22699=render method_22703=translateAndRotate method_41923=resetPose method_41920=offsetPos method_41922=offsetRotation method_41924=offsetScale',
@@ -360,6 +371,8 @@ const JavaNames = (() => {
 
     // ------------------------------------------------------------------ classes
     const CLASSES = unpack([
+        'class_2689=StateDefinition class_2689$class_2690=StateDefinition$Builder class_2680=BlockState class_2688=StateHolder class_2741=BlockStateProperties class_2746=BooleanProperty class_2758=IntegerProperty class_2754=EnumProperty class_2753=DirectionProperty',
+        'class_5602=ModelLayers EntityModelLayers=ModelLayers StateContainer=StateDefinition StateContainer$Builder=StateDefinition$Builder',
         // Fabric
         'class_630=ModelPart class_5606=CubeListBuilder class_5610=PartDefinition class_5609=MeshDefinition class_5607=LayerDefinition class_5603=PartPose class_5605=CubeDeformation class_3879=Model class_583=EntityModel class_5597=HierarchicalModel class_4595=ListModel class_4592=AgeableListModel',
         'class_572=HumanoidModel class_597=QuadrupedModel class_591=PlayerModel class_5601=ModelLayerLocation class_5599=EntityModelSet class_7184=AnimationDefinition class_7184$class_7185=AnimationDefinition$Builder class_7187=KeyframeAnimations class_7186=Keyframe class_7179=AnimationChannel class_7179$class_7181=AnimationChannel$Interpolations class_7179$class_7183=AnimationChannel$Targets',

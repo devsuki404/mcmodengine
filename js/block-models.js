@@ -335,9 +335,18 @@ door_top_rh<door_top_right||`.trim().split('\n').map(line => [line.slice(0, line
     }
     const holds = (when, props) => !when || (when.OR ? when.OR.some(w => holds(w, props)) : when.AND ? when.AND.every(w => holds(w, props)) : Object.entries(when).every(([k, v]) => { const t = String(v), not = t[0] === '!', list = t.replace(/^!/, '').split('|'); return props[k] === undefined || list.includes(String(props[k])) !== not; }));
 
-    /** The value a property has in a freshly placed block. */
-    function usual(name, values, chain) {
+    /** Numbers that never start at 0 in the game. */
+    const FROM_ONE = /^(candles|eggs|pickles|layers|delay|distance|flower_amount|segment_amount)$/;
+    /**
+     * The value a property has in a freshly placed block, when the mod's code does not tell (js/java-items.js "start").
+     * partly: the values come from the conditions of a multipart blockstate, which only name those that show something.
+     */
+    function usual(name, values, chain, partly) {
         const has = v => values.includes(v);
+        if (partly) {
+            if (values.length && values.every(v => /^\d+$/.test(v)) && !has('0') && !FROM_ONE.test(name)) return '0';
+            if (name === 'leaves' && (has('small') || has('large')) || DIRS.includes(name) && has('side')) return 'none';
+        }
         if (has('true') || has('false')) {
             if (name === 'up' && /Wall/.test(chain)) return 'true';
             if (SIX.includes(name) && /Mushroom/.test(chain)) return 'true';
@@ -389,7 +398,13 @@ door_top_rh<door_top_right||`.trim().split('\n').map(line => [line.slice(0, line
         /** Chooses the Bedrock state behind every Java property. */
         plan() {
             const { chain, wide } = this, props = this.props = this.properties(), axes = this.axes = [], fixed = this.fixed = {};
-            const has = n => props.has(n), values = n => props.get(n) || [], place = this.code.place || {};
+            const has = n => props.has(n), values = n => props.get(n) || [], place = this.code.place || {}, start = this.code.start || {};
+            // the state a new block has: what the mod's code sets, else a guess from the name
+            const initial = (name, list) => {
+                const v = start[name];
+                if (v === undefined) return usual(name, list, chain, !!this.state.multipart);
+                return typeof v === 'number' && list.includes('true') ? String(v !== 0) : String(v);
+            };
             const trait = (name, state, extra) => { const t = this.traits['minecraft:' + name] = this.traits['minecraft:' + name] || { enabled_states: [] }; if (!t.enabled_states.includes('minecraft:' + state)) t.enabled_states.push('minecraft:' + state); if (extra) Object.assign(t, extra); };
             const parent = this.applied({}).map(a => this.lib.model(a.model).parents.join(' ')).join(' ');
             const isStairs = has('shape') && values('shape').includes('straight') && has('half'), isDoor = has('hinge') || /DoorBlock/.test(chain) && !/Trap/.test(chain), isGate = /FenceGate/.test(chain) || (has('in_wall') && has('open'));
@@ -400,7 +415,7 @@ door_top_rh<door_top_right||`.trim().split('\n').map(line => [line.slice(0, line
 
             // ropes, vines and other blocks that show one part for every side they touch
             const sided = () => SIX.filter(d => has(d) && values(d).includes('true'));
-            if (this.state.multipart && !this.kind && sided().length >= 4 && !this.applied(Object.fromEntries([...props].map(([k, l]) => [k, usual(k, l, chain)]))).length) this.sides = this.panel(sided()[0]) ? 'panel' : 'strand';
+            if (this.state.multipart && !this.kind && sided().length >= 4 && !this.applied(Object.fromEntries([...props].map(([k, l]) => [k, initial(k, l)]))).length) this.sides = this.panel(sided()[0]) ? 'panel' : 'strand';
 
             for (const [name, list] of props) {
                 if (this.sides && SIX.includes(name) && list.includes('true')) {
@@ -418,7 +433,7 @@ door_top_rh<door_top_right||`.trim().split('\n').map(line => [line.slice(0, line
                         axes.push({ name, options: DIRS.filter(d => list.includes(d)).map(d => ({ value: d, when: Q('minecraft:cardinal_direction', d) })) });
                     } else if (six) {
                         if (place.look && !place.face) { trait('placement_direction', 'facing_direction', { y_rotation_offset: 180 }); const flip = { up: 'down', down: 'up' }; axes.push({ name, options: list.map(d => ({ value: d, when: Q('minecraft:facing_direction', flip[d] || d) })) }); } else { trait('placement_position', 'block_face'); axes.push({ name, options: list.map(d => ({ value: d, when: Q('minecraft:block_face', d) })) }); }
-                    } else fixed[name] = usual(name, list, chain);
+                    } else fixed[name] = initial(name, list);
                     continue;
                 }
                 if (name === 'axis') {
@@ -457,12 +472,19 @@ door_top_rh<door_top_right||`.trim().split('\n').map(line => [line.slice(0, line
                     axes.push({ name, link: true, options: [{ value: off, when: '!' + isTrue('minecraft:connection_' + name) }, { value: on, when: isTrue('minecraft:connection_' + name) }] });
                     continue;
                 }
+                if (name === 'up' && this.kind === 'wall' && list.includes('true')) {
+                    // the thick post: at the end of a wall, in a corner and where three walls meet, but not in a straight run or a full crossing
+                    if (wide) { fixed.up = 'false'; continue; }
+                    const on = d => isTrue('minecraft:connection_' + d), post = `(${on('north')} != ${on('south')}) || (${on('east')} != ${on('west')}) || (!${on('north')} && !${on('east')})`;
+                    axes.push({ name, link: true, options: [{ value: 'true', when: post }, { value: 'false', when: '!(' + post + ')' }] });
+                    continue;
+                }
                 if (name === 'open' && ['door', 'gate', 'trapdoor'].includes(this.kind) && this.scripting) { this.custom('open', name, 'true'); this.scripts.open = true; continue; }
                 if (name === 'age' && this.kind === 'crop' && this.scripting) {
                     const ages = list.map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b);
                     if (ages.length > 1 && ages.length <= 16) { this.states[this.ns + ':age'] = ages; axes.push({ name, options: ages.map(a => ({ value: String(a), when: Q(this.ns + ':age', a) })) }); this.scripts.crop = ages[ages.length - 1]; continue; }
                 }
-                fixed[name] = usual(name, list, chain);
+                fixed[name] = initial(name, list);
             }
             // a multi-block may not use any other trait than the direction
             if (this.traits['minecraft:multi_block'] && this.traits['minecraft:placement_position']) { delete this.traits['minecraft:placement_position']; for (let i = axes.length - 1; i >= 0; i--) if (axes[i].options.some(o => /block_face|vertical_half/.test(o.when))) { fixed[axes[i].name] = axes[i].options[0].value; axes.splice(i, 1); } }
@@ -528,7 +550,7 @@ door_top_rh<door_top_right||`.trim().split('\n').map(line => [line.slice(0, line
             const taken = new Set(); for (const s of shapes) { while (taken.has(s.name)) s.name += '_'; taken.add(s.name); this.geometries.set(s.name, s); }
             this.main = shapes[0];
             const spin = a => [((-(a.x || 0)) % 360 + 360) % 360, ((-(a.y || 0)) % 360 + 360) % 360, 0];
-            const boxes = new Map(shapes.map(s => [s, this.boxes(s)]));
+            const sized = this.allBoxes(shapes), boxes = new Map(shapes.map((s, i) => [s, sized[i]]));
             this.locked = list.some(c => c.a.uvlock && (c.a.x || c.a.y));
             for (const c of list) {
                 const s = names.get(c.key);
@@ -578,22 +600,30 @@ door_top_rh<door_top_right||`.trim().split('\n').map(line => [line.slice(0, line
             this.main = { name: '', bones, model: { elements: [] }, plain: false, visible };
             this.geometries.set('', this.main);
             const always = bones.filter(b => !visible[b.name]);
-            this.box = this.boxes(Object.assign({}, this.main, { bones: always.length ? always : bones }));
-            if (this.traits['minecraft:connection']) this.linkBoxes(combos);
-            else if (this.sides) {
+            const linked = !!this.traits['minecraft:connection'], sides = [];
+            if (!linked && this.sides) {
                 for (const f of SIX) {
                     const seen = bones.filter(b => !visible[b.name] || String(visible[b.name]).split(' || ').some(q => q.includes(`'${f}'`) && !q.startsWith('!')));
-                    if (seen.length) this.perms.push({ when: [Q('minecraft:block_face', f)], comps: this.boxes({ bones: seen }) });
+                    if (seen.length) sides.push({ face: f, bones: seen });
                 }
             }
-            else if (combos.length > 1) this.unlinked = true;
+            const [box, ...sized] = this.allBoxes([Object.assign({}, this.main, { bones: always.length ? always : bones }), ...sides]);
+            this.box = box;
+            sides.forEach((s, i) => this.perms.push({ when: [Q('minecraft:block_face', s.face)], comps: sized[i] }));
+            if (linked) this.linkBoxes(combos);
+            else if (!this.sides && combos.length > 1) this.unlinked = true;
         }
 
         /** Fences, walls and panes: the box grows towards every neighbour it is joined to. */
         linkBoxes() {
-            const tall = this.kind === 'pane' ? 16 : 24, w = this.kind === 'wall' ? 4 : this.kind === 'pane' ? 7 : 6, h = this.kind === 'wall' ? 5 : w, high = this.kind === 'pane' ? 16 : 16;
-            const core = [w, 0, w, 16 - w, tall, 16 - w], arm = { north: [h, 0, 0, 16 - h, tall, w], south: [h, 0, 16 - w, 16 - h, tall, 16], east: [16 - w, 0, h, 16, tall, 16 - h], west: [0, 0, h, w, tall, 16 - h] };
-            const make = dirs => { const list = [core, ...dirs.map(d => arm[d])], b = hull(list); return { 'minecraft:collision_box': this.collision(list), 'minecraft:selection_box': this.selection([b[0], 0, b[2], b[3], high, b[5]]) }; };
+            const tall = this.kind === 'pane' ? 16 : 24, h = this.kind === 'wall' ? 5 : this.kind === 'pane' ? 7 : 6, high = this.kind === 'pane' ? 16 : 16;
+            const make = dirs => {
+                // a wall is wider in the middle only where its post stands
+                const on = d => dirs.includes(d), post = on('north') !== on('south') || on('east') !== on('west') || (!on('north') && !on('east')), w = this.kind === 'wall' && post ? 4 : h;
+                const core = [w, 0, w, 16 - w, tall, 16 - w], arm = { north: [h, 0, 0, 16 - h, tall, w], south: [h, 0, 16 - w, 16 - h, tall, 16], east: [16 - w, 0, h, 16, tall, 16 - h], west: [0, 0, h, w, tall, 16 - h] };
+                const list = [core, ...dirs.map(d => arm[d])], b = hull(list);
+                return { 'minecraft:collision_box': this.collision(list), 'minecraft:selection_box': this.selection([b[0], 0, b[2], b[3], high, b[5]]) };
+            };
             Object.assign(this.box, make([]));
             for (let mask = 1; mask < 16; mask++) this.perms.push({ when: DIRS.map((d, i) => ((mask >> i) & 1 ? '' : '!') + isTrue('minecraft:connection_' + d)), comps: make(DIRS.filter((d, i) => (mask >> i) & 1)) });
         }
@@ -612,6 +642,9 @@ door_top_rh<door_top_right||`.trim().split('\n').map(line => [line.slice(0, line
             const h = hull(ok); h[4] = Math.min(16, h[4]);
             return this.selection(h);
         }
+
+        /** Boxes of every shape of a block. Any of them can raise the block's format, which decides how all of them are written. */
+        allBoxes(shapes) { for (const s of shapes) this.boxes(s); return shapes.map(s => this.boxes(s)); }
 
         /** Boxes of one model: from the mod's code for the usual shape, else from the model's own boxes. */
         boxes(s) {

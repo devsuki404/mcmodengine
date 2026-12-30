@@ -34,6 +34,15 @@ const BedrockGenerator = (() => {
     const hexColor = v => (typeof v === 'number' ? '#' + (v & 0xffffff).toString(16).padStart(6, '0') : /^#[0-9a-f]{6}$/i.test(v || '') ? String(v).toLowerCase() : null);
     const times = (v, k, digits = 2) => { const q = 10 ** digits; return Math.round(v * k * q) / q; };
 
+    /** Where the cubes of some bones lie in a picture: [x, y, w, h] in its pixels. */
+    function faces(geometry, names, image) {
+        const kx = image.width / (geometry.texture_width || 64), ky = image.height / (geometry.texture_height || 64), out = [], add = (x, y, w, h) => { if (w && h) out.push([Math.min(x, x + w) * kx, Math.min(y, y + h) * ky, Math.abs(w) * kx, Math.abs(h) * ky]); };
+        for (const b of geometry.bones || []) if (names.includes(b.name)) for (const c of b.cubes || []) {
+            if (Array.isArray(c.uv)) { const [u, v] = c.uv, [w, h, d] = c.size.map(Math.floor); add(u + d, v, 2 * w, d); add(u, v + d, 2 * (d + w), h); } else for (const f of Object.values(c.uv || {})) if (f && f.uv) add(f.uv[0], f.uv[1], ...(f.uv_size || [0, 0]));
+        }
+        return out;
+    }
+
     /** The same words always give the same id, so converting a mod again updates the add-on in a world instead of adding a second one. */
     function stableUuid(...words) {
         let h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a];
@@ -238,11 +247,42 @@ const BedrockGenerator = (() => {
                 kind: rec.kind, archetype: p.move === 'swim' || p.move === 'amphibious' ? 'aquatic' : p.move === 'fly' || p.move === 'hover' ? 'flying' : '', hasBaby: p.hasBaby, canSit: p.sits || p.wildSits, canSleep: p.sleeps,
                 attacks: rec.kind === 'mob' && p.attack !== 'none', holdsItems: !!rig.held
             };
-            const settings = { smooth: own.smooth === undefined ? g.smooth !== false : own.smooth, fill: own.fill || g.fill || 'all', animationSpeed: own.animationSpeed || g.animationSpeed || 1, scale: Number(own.scale) || 1, animations: own.animations || {}, hiddenLayers: own.hiddenLayers || [], glow: own.glow, translucent: own.translucent };
+            const settings = { smooth: own.smooth === undefined ? g.smooth !== false : own.smooth, fill: own.fill || g.fill || 'all', animationSpeed: own.animationSpeed || g.animationSpeed || 1, scale: Number(own.scale) || 1, animations: own.animations || {}, hiddenLayers: own.hiddenLayers || [], glow: own.glow, translucent: own.translucent, glass: own.translucent === undefined ? await this.glass(rig) : {} };
             const look = M.Entity.build({ ns, id, rig, hint, settings });
             const spawn = rec.kind === 'mob' ? M.Mob.spawnRule({ ns, id, rec, plan: p, settings: own }) : null;
             if (spawn && g.spawnScale && g.spawnScale !== 1) for (const c of spawn.rule['minecraft:spawn_rules'].conditions) if (c['minecraft:weight']) c['minecraft:weight'].default = Math.max(1, Math.round(c['minecraft:weight'].default * g.spawnScale));
             return { id, full: ns + ':' + id, java, rec, rig, plan: p, hint, mob, look, spawn, drops, stand, settings: own, lookSettings: settings, notes: [...notes, ...mob.notes, ...look.warnings, ...(rig.notes || [])] };
+        }
+
+        /** A texture of a mob: the first picture of a film strip, or null. */
+        async skin(source) {
+            const m = /^assets\/([^/]+)\/textures\/(.+)\.png$/.exec(source || ''), pic = m ? await this.art.picture(m[1] + ':' + m[2]) : null;
+            if (!pic) return null;
+            return { bytes: pic.bytes, whole: pic.image, image: pic.frames > 1 || pic.fh !== pic.image.height ? M.Png.crop(pic.image, 0, 0, pic.fw, pic.fh) : pic.image };
+        }
+
+        /**
+         * What really has to be blended. Many mods draw mobs with a see-through render type although their pictures are solid; those keep
+         * the cut-out material, which sorts better. Returns { pass id: true (all of it) or [names of the bones] }.
+         */
+        async glass(rig) {
+            const out = {}, names = (one, list, kind) => new Set([...JSON.stringify([one, list || {}]).matchAll(new RegExp(kind + '\\.(\\w+)', 'g'))].map(m => m[1]));
+            for (const p of rig.passes || []) {
+                if (p.kind !== 'glow' && !(p.kind === 'base' && rig.blend)) continue;
+                const arrays = p.arrays || {}, soft = new Set(), drawn = new Set();
+                for (const key of names(p.texture, arrays.textures, 'Texture')) {
+                    const pic = await this.skin((rig.textures || {})[key]);
+                    if (!pic) continue;
+                    for (const g of names(p.geometry, arrays.geometries, 'Geometry')) for (const b of (rig.geometries[g] || {}).bones || []) {
+                        if (!(b.cubes || []).length) continue;
+                        const areas = faces(rig.geometries[g], [b.name], pic.image);
+                        drawn.add(b.name);
+                        if (M.Png.softness(pic.image, areas) > 0.03) soft.add(b.name);
+                    }
+                }
+                if (soft.size) out[p.id] = p.kind === 'glow' || soft.size === drawn.size ? true : [...soft];
+            }
+            return out;
         }
 
         async writeEntity(e) {
@@ -251,7 +291,7 @@ const BedrockGenerator = (() => {
             let first = null;
             for (const t of look.textures) {
                 if (r.stand) { client.textures[t.key] = r.stand; continue; }
-                const m = /^assets\/([^/]+)\/textures\/(.+)\.png$/.exec(t.source || ''), pic = m ? await this.art.picture(m[1] + ':' + m[2]) : null;
+                const pic = await this.skin(t.source);
                 if (!pic) {
                     const bytes = t.source ? await this.read(t.source) : null;
                     if (bytes && M.Png.isPng(bytes)) { rp[t.file + '.png'] = bytes; continue; }
@@ -259,8 +299,10 @@ const BedrockGenerator = (() => {
                     if (t.key === 'default') { r.notes.push('its texture was not found in the mod: a plain grey one is used'); this.warn(id, 'no texture found, used a placeholder'); }
                     continue;
                 }
-                const image = pic.frames > 1 || pic.fh !== pic.image.height ? M.Png.crop(pic.image, 0, 0, pic.fw, pic.fh) : pic.image;
-                rp[t.file + '.png'] = image === pic.image ? pic.bytes : await M.Png.encode(image);
+                // half see-through pixels only stay where they are drawn that way
+                const bones = look.blended.get(t.key), all = [[0, 0, pic.image.width, pic.image.height]];
+                const image = M.Png.cut(pic.image, bones === null ? all : bones ? look.files.geometry['minecraft:geometry'].flatMap(g => faces({ texture_width: g.description.texture_width, texture_height: g.description.texture_height, bones: g.bones }, bones, pic.image)) : []);
+                rp[t.file + '.png'] = image === pic.whole ? pic.bytes : await M.Png.encode(image);
                 if (!first || t.key === 'default') first = image;
             }
             // ---- spawn egg

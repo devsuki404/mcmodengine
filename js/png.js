@@ -4,6 +4,7 @@
  *   await Png.decode(bytes)                 -> { width, height, data: RGBA } (null when it is not a PNG)
  *   await Png.encode({ width, height, data })  -> Uint8Array
  *   Png.look(image)                         -> { clear, soft, color: '#rrggbb' }   see-through pixels, half see-through pixels, average colour
+ *   Png.softness(image, areas) / Png.cut(image, spare)   share of half see-through pixels / none of them left, for cut-out materials
  *   Png.frame(image, n) / Png.crop(image, x, y, w, h) / Png.size(bytes)
  */
 const Png = (() => {
@@ -120,6 +121,33 @@ const Png = (() => {
         return { clear: clear / all, soft: soft / all, color: '#' + hex(r) + hex(g) + hex(b) };
     }
 
+    /** Java's cut-out drops pixels below 10 % opacity, Bedrock's entity_alphatest already those below about 50 %. */
+    const CUT = 26, SOLID = 242;
+    /** Share of half see-through pixels among the visible ones, in the whole picture or in some areas [x, y, w, h]. */
+    function softness(img, areas = [[0, 0, img.width, img.height]]) {
+        let soft = 0, seen = 0;
+        for (const [x, y, w, h] of areas) for (let Y = Math.max(0, Math.floor(y)); Y < Math.min(img.height, Math.ceil(y + h)); Y++) for (let X = Math.max(0, Math.floor(x)); X < Math.min(img.width, Math.ceil(x + w)); X++) {
+            const a = img.data[(Y * img.width + X) * 4 + 3];
+            if (a < CUT) continue;
+            seen++;
+            if (a < SOLID) soft++;
+        }
+        return seen ? soft / seen : 0;
+    }
+    /** The same picture for a cut-out material: every pixel clear or solid, with Java's limit. Areas in "spare" keep their half see-through pixels. */
+    function cut(img, spare = []) {
+        let data = null;
+        for (let i = 3; i < img.data.length; i += 4) {
+            const a = img.data[i];
+            if (a === 0 || a === 255) continue;
+            const x = ((i - 3) / 4) % img.width, y = Math.floor((i - 3) / 4 / img.width);
+            if (a >= CUT && spare.some(q => x >= Math.floor(q[0]) && y >= Math.floor(q[1]) && x < Math.ceil(q[0] + q[2]) && y < Math.ceil(q[1] + q[3]))) continue;
+            if (!data) data = new Uint8ClampedArray(img.data);
+            data[i] = a < CUT ? 0 : 255;
+        }
+        return data ? { width: img.width, height: img.height, data } : img;
+    }
+
     /** The two most telling colours of a skin: used for spawn eggs that have none of their own. */
     function pair(img) {
         const bins = new Map();
@@ -137,7 +165,7 @@ const Png = (() => {
         return [hex(first.c), second ? hex(second.c) : hex(first.c.map(v => (v > 110 ? v * 0.55 : v * 1.7 + 25)))];
     }
 
-    return { decode, encode, size, isPng, crop, frame, look, pair };
+    return { decode, encode, size, isPng, crop, frame, look, softness, cut, pair };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = { Png };
