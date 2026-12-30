@@ -117,8 +117,8 @@ test('the unusual habits of real animal mods', async () => {
     const wild = await parseFile(path.join(__dirname, 'fixtures', 'wild-mod.jar')), rig = id => wild.entities.find(e => e.id === id).rec.rig;
     const files = id => Object.values(rig(id).textures).map(p => p.split('/').pop().replace('.png', '')).sort();
     // renderers and layers registered one by one through the mod's own helper
-    assert.deepEqual(wild.entities.map(e => e.id).sort(), ['drowner', 'knight', 'snake', 'whale', 'whale_shark']);
-    for (const e of wild.entities) assert.ok(e.rec.rig && !e.rec.rig.flat, e.id + ' has its own model');
+    assert.deepEqual(wild.entities.map(e => e.id).sort(), ['cactus_beast', 'drowner', 'egg', 'knight', 'limpet', 'mole', 'snake', 'whale', 'whale_shark']);
+    for (const e of wild.entities.filter(q => !/^(cactus_beast|egg|limpet|mole)$/.test(q.id))) assert.ok(e.rec.rig && !e.rec.rig.flat, e.id + ' has its own model');
     // looks from data files, and babies in their own texture
     assert.deepEqual(files('whale'), ['whale_baby', 'whale_blue', 'whale_grey']);
     assert.deepEqual(rig('whale').variants.map(v => v.name), ['Blue', 'Grey']);
@@ -138,4 +138,16 @@ test('the unusual habits of real animal mods', async () => {
     if (res.total) printReport(res, 10);
     assert.equal(res.total, 0, 'no broken references');
     fs.rmSync(dir, { recursive: true, force: true });
+    // ---- behaviour
+    const all = id => { const e = behavior(pkg, id); return Object.assign({}, ...Object.values(e.component_groups || {}), e.components); }, does = (id, what) => Object.keys(all(id)).some(k => k.startsWith('minecraft:' + what));
+    // settings kept as a JSON text; a FLYING_SPEED alone does not make a flyer
+    assert.deepEqual([all('mole')['minecraft:health'].value, all('mole')['minecraft:movement'].value], [13, 0.21]);
+    assert.ok(does('mole', 'behavior.random_stroll') && !does('mole', 'behavior.melee') && !does('mole', 'navigation.fly') && !does('mole', 'can_fly'), 'a peaceful walker');
+    // shells and eggs stay where they are
+    assert.equal(all('limpet')['minecraft:health'].value, 4);
+    assert.ok(all('limpet')['minecraft:breathable'].breathes_water);
+    for (const id of ['limpet', 'egg']) { assert.equal(all(id)['minecraft:movement'].value, 0, id); assert.ok(!does(id, 'behavior.random') && !does(id, 'behavior.panic'), id + ' does not walk'); }
+    // Java's default speed 0.7 with a pace of 0.4: the same product in Bedrock's terms
+    assert.equal(all('cactus_beast')['minecraft:movement'].value, 0.25);
+    assert.equal(all('cactus_beast')['minecraft:behavior.random_stroll'].speed_multiplier, 1.12);
 });

@@ -1074,6 +1074,43 @@ JavaVM.installLibrary = function (N) {
         ofEntries: (vm, _, a) => { const m = vm.make('map', { entries: new Map() }); for (const e of iter(a[0])) m.entries.set(key(vm, e.pair[0]), e.pair); return m; }
     };
     C.Maps = { newHashMap: vm => vm.make('map', { entries: new Map() }), newLinkedHashMap: vm => vm.make('map', { entries: new Map() }), newEnumMap: vm => vm.make('map', { entries: new Map() }), newConcurrentMap: vm => vm.make('map', { entries: new Map() }) };
+    // ---- Gson: settings many mods keep as JSON text in their code
+    const json = (vm, v) => (v === undefined ? null : vm.make('json', { json: v }, 'com/google/gson/' + (v === null ? 'JsonNull' : Array.isArray(v) ? 'JsonArray' : typeof v === 'object' ? 'JsonObject' : 'JsonPrimitive')));
+    const parsed = text => { try { return typeof text === 'string' ? JSON.parse(text) : undefined; } catch (e) { return undefined; } };
+    const plain = v => (v instanceof JObj ? (v.kind === 'json' ? v.json : null) : typeof v === 'string' || typeof v === 'number' ? v : null);
+    /** No file exists here. A mod that finds none writes its own default first: the one big JSON text in its code. */
+    const written = vm => {
+        if (vm.defaultJson === undefined) {
+            const found = [];
+            for (const n of vm.program.names()) { const c = vm.program.get(n); for (const f of (c && c.fields) || []) { const v = f.desc === 'Ljava/lang/String;' && f.constant !== undefined && f.constant !== null ? (f.constant.value !== undefined ? f.constant.value : f.constant) : ''; if (typeof v === 'string' && /^\s*\{[^]{40,}\}\s*$/.test(v)) { const o = parsed(v); if (o) found.push(o); } } }
+            vm.defaultJson = found.length === 1 ? found[0] : null;
+        }
+        return vm.defaultJson;
+    };
+    const readJson = (vm, a) => {
+        const type = a[1] instanceof JObj && a[1].kind === 'class' ? a[1].name : '', text = typeof a[0] === 'string';
+        if (type && vm.program.has(type)) { const c = vm.program.get(type), o = c.method && c.method('<init>', '()V') ? vm.create(type, '()V', []) : null, v = text ? parsed(a[0]) : null; if (o && v && o.f) for (const [k, x] of Object.entries(v)) if (typeof x === 'number' || typeof x === 'string') o.f[k] = x; else if (typeof x === 'boolean') o.f[k] = x ? 1 : 0; return o; }
+        const v = text ? parsed(a[0]) : written(vm);
+        return v === undefined || v === null ? null : json(vm, v);
+    };
+    C.JsonParser = { parseString: (vm, _, a) => readJson(vm, a), parseReader: (vm, _, a) => readJson(vm, [null]) };
+    K.gson = { fromJson: (vm, s, a) => readJson(vm, a), toJson: () => '' };
+    INIT.Gson = (vm, self) => { self.kind = 'gson'; };
+    INIT.JsonObject = (vm, self) => { self.kind = 'json'; self.json = {}; };
+    INIT.JsonArray = (vm, self) => { self.kind = 'json'; self.json = []; };
+    INIT.JsonPrimitive = (vm, self, a, x) => { self.kind = 'json'; self.json = plain(a[0]); };
+    const member = (s, k) => (s.json && typeof s.json === 'object' && Object.prototype.hasOwnProperty.call(s.json, k) ? s.json[k] : undefined), asNumber = s => { const n = Number(Array.isArray(s.json) ? s.json[0] : s.json); return isFinite(n) ? n : 0; }, asText = s => { const v = Array.isArray(s.json) ? s.json[0] : s.json; return v === null || typeof v === 'object' ? JSON.stringify(v) : String(v); };
+    const inside = (vm, s, a) => (a.length ? json(vm, member(s, a[0])) : s), add = (vm, s, a) => { if (Array.isArray(s.json)) s.json.push(plain(a[0])); else s.json[a[0]] = plain(a[1]); };
+    K.json = {
+        get: (vm, s, a) => json(vm, member(s, a[0])), has: (vm, s, a) => (member(s, a[0]) === undefined ? 0 : 1), getAsJsonObject: inside, getAsJsonArray: inside, getAsJsonPrimitive: inside, add, addProperty: add, deepCopy: (vm, s) => json(vm, JSON.parse(JSON.stringify(s.json))),
+        getAsBoolean: (vm, s) => (String(s.json) === 'true' ? 1 : 0), getAsString: (vm, s) => asText(s), toString: (vm, s) => asText(s),
+        isJsonObject: (vm, s) => (s.json && typeof s.json === 'object' && !Array.isArray(s.json) ? 1 : 0), isJsonArray: (vm, s) => (Array.isArray(s.json) ? 1 : 0), isJsonPrimitive: (vm, s) => (s.json !== null && typeof s.json !== 'object' ? 1 : 0), isJsonNull: (vm, s) => (s.json === null ? 1 : 0),
+        size: (vm, s) => Object.keys(s.json || {}).length, isEmpty: (vm, s) => (Object.keys(s.json || {}).length ? 0 : 1), keySet: (vm, s) => list(vm, Object.keys(s.json || {})),
+        entrySet: (vm, s) => list(vm, Object.entries(s.json || {}).map(([k, v]) => vm.make('entry', { pair: [k, json(vm, v)] }))), iterator: (vm, s) => vm.make('iter', { items: Object.values(s.json || {}).map(v => json(vm, v)), i: 0 }), forEach: (vm, s, a, x) => { for (const v of Object.values(s.json || {})) vm.callFn(a[0], [json(vm, v)], x.path); }
+    };
+    for (const n of ['Double', 'Float', 'Number']) K.json['getAs' + n] = (vm, s) => asNumber(s);
+    for (const n of ['Int', 'Long', 'Short', 'Byte']) K.json['getAs' + n] = (vm, s) => Math.trunc(asNumber(s));
+
     // multi-loader mods find their loader-specific half with a service loader: take the classes that implement the interface
     const services = (vm, type) => {
         const out = [];

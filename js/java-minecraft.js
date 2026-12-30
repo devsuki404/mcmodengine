@@ -756,9 +756,9 @@ const JavaMinecraft = {
         const ATTR = { GENERIC_MAX_HEALTH: 'MAX_HEALTH', GENERIC_MOVEMENT_SPEED: 'MOVEMENT_SPEED', GENERIC_ATTACK_DAMAGE: 'ATTACK_DAMAGE', GENERIC_FOLLOW_RANGE: 'FOLLOW_RANGE', GENERIC_KNOCKBACK_RESISTANCE: 'KNOCKBACK_RESISTANCE', GENERIC_ARMOR: 'ARMOR', GENERIC_FLYING_SPEED: 'FLYING_SPEED' };
         const attrName = o => { const n = o instanceof JObj ? String(o.name || '') : ''; return ATTR[n] || n; };
         const attrs = base => vm.make('attrs', { map: new Map(Object.entries(base)) }, 'net/minecraft/world/entity/ai/attributes/AttributeSupplier$Builder');
-        const LIVING = { MAX_HEALTH: 20, MOVEMENT_SPEED: 0.7 };
+        const LIVING = { MAX_HEALTH: 20, MOVEMENT_SPEED: 0.7 }, HORSE = { MAX_HEALTH: 22, MOVEMENT_SPEED: 0.225, FOLLOW_RANGE: 16 }; // every horse differs: the middle
         const supply = { createMobAttributes: () => attrs({ ...LIVING, FOLLOW_RANGE: 16 }), createLivingAttributes: () => attrs(LIVING), createMonsterAttributes: () => attrs({ ...LIVING, FOLLOW_RANGE: 16, ATTACK_DAMAGE: 2 }), createAnimalAttributes: () => attrs({ ...LIVING, FOLLOW_RANGE: 16 }), createAttributes: () => attrs({ ...LIVING, FOLLOW_RANGE: 16 }), builder: () => attrs({}) };
-        C.Entity = Object.assign({ '*': (v, self, a, x) => (/AttributeSupplier\$Builder;$|class_5132\$class_5133;$|MutableAttribute;$/.test(x.ref.desc) && x.kind === 'static' ? attrs({ ...LIVING, FOLLOW_RANGE: 16 }) : PASS) }, supply);
+        C.Entity = Object.assign({ '*': (v, self, a, x) => (/AttributeSupplier\$Builder;$|class_5132\$class_5133;$|MutableAttribute;$/.test(x.ref.desc) && x.kind === 'static' ? attrs(/Horse/.test(x.ref.name) || /Horse$/.test(vm.names.cls(vm.program.externalSuper(x.ref.owner))) ? HORSE : { ...LIVING, FOLLOW_RANGE: 16 }) : PASS) }, supply);
         C.AttributeSupplier = { builder: () => attrs({}) };
         K.attrs = { add: (v, s, a) => { s.map.set(attrName(a[0]), a.length > 1 ? num(a[1]) : s.map.get(attrName(a[0]))); return s; }, build: (v, s) => s, '*': (v, s) => s };
         const putAttributes = (v, _, a, x) => { const type = resolveHolder(a[0]); let at = a[1]; if (kindOf(at) === 'fn') at = vm.callFn(at, [], x.path); if (type instanceof JObj && kindOf(at) === 'attrs') mc.attributes.set(type, at); };

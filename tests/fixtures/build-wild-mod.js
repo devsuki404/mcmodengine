@@ -4,6 +4,7 @@
  *   snake      a skin the code sets by name: setTexture("copper")
  *   knight     a model made with LLibrary's own part classes, attack clip behind "if (getAnimation() == ATTACK)"
  *   drowner    a vanilla body (DrownedModel.createBodyLayer) that the vanilla pose puts back into place
+ *   mole, limpet, cactus_beast   settings in a JSON text, a FLYING_SPEED nobody uses, a family that never moves, the default speed with small paces
  * Renderers and layers are registered through the mod's own helper, which adds one listener per call.
  *
  * The classes it compiles against are empty stand-ins written below; they are not in the jar. Needs a JDK.
@@ -28,8 +29,19 @@ net.minecraft.world.entity.MobCategory: public enum MobCategory | MONSTER, CREAT
 net.minecraft.world.entity.EntityType: public class EntityType<T extends Entity> | public interface EntityFactory<T extends Entity> { T create(EntityType<T> t, net.minecraft.world.level.Level l); } public static class Builder<T extends Entity> { public static <T extends Entity> Builder<T> of(EntityFactory<T> f, MobCategory c) { return null; } public Builder<T> sized(float w, float h) { return this; } public EntityType<T> build(String s) { return null; } }
 net.minecraft.world.entity.Entity: public abstract class Entity | public int tickCount; protected final net.minecraft.network.syncher.SynchedEntityData entityData = null; public Entity(EntityType<?> t, net.minecraft.world.level.Level l) {} protected void defineSynchedData() {}
 net.minecraft.world.entity.LivingEntity: public abstract class LivingEntity extends Entity | public LivingEntity(EntityType<? extends LivingEntity> t, net.minecraft.world.level.Level l) { super(t, l); }
-net.minecraft.world.entity.Mob: public abstract class Mob extends LivingEntity | public Mob(EntityType<? extends Mob> t, net.minecraft.world.level.Level l) { super(t, l); }
+net.minecraft.world.entity.Mob: public abstract class Mob extends LivingEntity | protected final net.minecraft.world.entity.ai.goal.GoalSelector goalSelector = null; public Mob(EntityType<? extends Mob> t, net.minecraft.world.level.Level l) { super(t, l); } protected void registerGoals() {} public static net.minecraft.world.entity.ai.attributes.AttributeSupplier.Builder createMobAttributes() { return null; }
 net.minecraft.world.entity.PathfinderMob: public abstract class PathfinderMob extends Mob | public PathfinderMob(EntityType<? extends PathfinderMob> t, net.minecraft.world.level.Level l) { super(t, l); }
+net.minecraft.world.entity.ai.goal.Goal: public abstract class Goal |
+net.minecraft.world.entity.ai.goal.GoalSelector: public class GoalSelector | public void addGoal(int i, Goal g) {}
+net.minecraft.world.entity.ai.goal.RandomStrollGoal: public class RandomStrollGoal extends Goal | public RandomStrollGoal(net.minecraft.world.entity.PathfinderMob m, double s) {}
+net.minecraft.world.entity.ai.goal.MeleeAttackGoal: public class MeleeAttackGoal extends Goal | public MeleeAttackGoal(net.minecraft.world.entity.PathfinderMob m, double s, boolean b) {}
+net.minecraft.world.entity.ai.attributes.Attribute: public class Attribute |
+net.minecraft.world.entity.ai.attributes.Attributes: public class Attributes | public static final Attribute MAX_HEALTH = null, MOVEMENT_SPEED = null, FLYING_SPEED = null;
+net.minecraft.world.entity.ai.attributes.AttributeSupplier: public class AttributeSupplier | public static class Builder { public Builder add(Attribute a, double v) { return this; } public AttributeSupplier build() { return null; } }
+net.minecraftforge.event.entity.EntityAttributeCreationEvent: public class EntityAttributeCreationEvent | public void put(net.minecraft.world.entity.EntityType<?> t, net.minecraft.world.entity.ai.attributes.AttributeSupplier s) {}
+com.google.gson.JsonElement: public abstract class JsonElement | public double getAsDouble() { return 0; } public boolean getAsBoolean() { return false; }
+com.google.gson.JsonObject: public class JsonObject extends JsonElement | public JsonElement get(String s) { return null; } public JsonObject getAsJsonObject(String s) { return null; }
+com.google.gson.Gson: public class Gson | public <T> T fromJson(java.io.Reader r, Class<T> c) { return null; }
 net.minecraft.world.entity.monster.Zombie: public class Zombie extends net.minecraft.world.entity.PathfinderMob | public Zombie(net.minecraft.world.entity.EntityType<? extends Zombie> t, net.minecraft.world.level.Level l) { super(t, l); }
 net.minecraft.network.syncher.EntityDataAccessor: public class EntityDataAccessor<T> |
 net.minecraft.network.syncher.EntityDataSerializer: public interface EntityDataSerializer<T> |
@@ -65,6 +77,7 @@ com.ilexiconn.llibrary.client.model.tools.ModelAnimator: public class ModelAnima
 
 const IMPORTS = `import net.minecraft.client.model.*; import net.minecraft.client.model.geom.*; import net.minecraft.client.model.geom.builders.*; import net.minecraft.client.renderer.entity.*; import net.minecraft.core.registries.Registries;
 import net.minecraft.network.syncher.*; import net.minecraft.resources.ResourceLocation; import net.minecraft.world.entity.*; import net.minecraft.world.entity.monster.Zombie; import net.minecraft.world.level.Level; import java.util.function.Supplier;
+import net.minecraft.world.entity.ai.goal.*; import net.minecraft.world.entity.ai.attributes.*;
 import com.ilexiconn.llibrary.client.model.tools.*; import com.ilexiconn.llibrary.server.animation.Animation; import net.minecraftforge.registries.*; import net.minecraftforge.client.event.EntityRenderersEvent;
 `;
 const SOURCES = {
@@ -75,11 +88,32 @@ const SOURCES = {
     public static final RegistryObject<EntityType<Snake>> SNAKE = TYPES.register("snake", () -> EntityType.Builder.<Snake>of(Snake::new, MobCategory.CREATURE).sized(1f, 0.5f).build("snake"));
     public static final RegistryObject<EntityType<Knight>> KNIGHT = TYPES.register("knight", () -> EntityType.Builder.<Knight>of(Knight::new, MobCategory.MONSTER).sized(1f, 2f).build("knight"));
     public static final RegistryObject<EntityType<Drowner>> DROWNER = TYPES.register("drowner", () -> EntityType.Builder.<Drowner>of(Drowner::new, MobCategory.MONSTER).sized(0.6f, 1.9f).build("drowner"));
-    public WildMod() { TYPES.register(net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext.get().getModEventBus()); }
+    public static final RegistryObject<EntityType<Mole>> MOLE = TYPES.register("mole", () -> EntityType.Builder.<Mole>of(Mole::new, MobCategory.CREATURE).sized(1f, 1f).build("mole"));
+    public static final RegistryObject<EntityType<Limpet>> LIMPET = TYPES.register("limpet", () -> EntityType.Builder.<Limpet>of(Limpet::new, MobCategory.CREATURE).sized(0.4f, 0.2f).build("limpet"));
+    public static final RegistryObject<EntityType<CactusBeast>> CACTUS_BEAST = TYPES.register("cactus_beast", () -> EntityType.Builder.<CactusBeast>of(CactusBeast::new, MobCategory.MONSTER).sized(1f, 2f).build("cactus_beast"));
+    public static final RegistryObject<EntityType<Knight>> EGG = TYPES.register("egg", () -> EntityType.Builder.<Knight>of(Knight::new, MobCategory.CREATURE).sized(0.4f, 0.4f).build("egg"));
+    public WildMod() { Settings.load(); TYPES.register(net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext.get().getModEventBus()); }
 }`,
+    Settings: `public class Settings {
+    static final String DEFAULTS = "{ \\"version\\": 2, \\"mobs\\": { \\"mole\\": { \\"health\\": 13, \\"speed\\": 0.21, \\"angry\\": false }, \\"limpet\\": { \\"health\\": 4 } } }"; static com.google.gson.JsonObject mobs;
+    static void load() { try { mobs = new com.google.gson.Gson().fromJson(new java.io.FileReader("config/wild.json"), com.google.gson.JsonObject.class).getAsJsonObject("mobs"); } catch (java.io.IOException e) { mobs = null; } }
+    static double number(String mob, String key, double other) { com.google.gson.JsonElement v = mobs.getAsJsonObject(mob).get(key); return v == null ? other : v.getAsDouble(); }
+    static boolean flag(String mob, String key) { com.google.gson.JsonElement v = mobs.getAsJsonObject(mob).get(key); return v != null && v.getAsBoolean(); }
+}`,
+    Mole: `public class Mole extends PathfinderMob { public Mole(EntityType<? extends Mole> t, Level l) { super(t, l); }
+    protected void registerGoals() { goalSelector.addGoal(5, new RandomStrollGoal(this, 1.0)); if (Settings.flag("mole", "angry")) goalSelector.addGoal(2, new MeleeAttackGoal(this, 1.2, true)); }
+    static AttributeSupplier.Builder stats() { return Mob.createMobAttributes().add(Attributes.MAX_HEALTH, Settings.number("mole", "health", 5)).add(Attributes.MOVEMENT_SPEED, Settings.number("mole", "speed", 0.5)).add(Attributes.FLYING_SPEED, 0.6); }
+}`,
+    AquaticStationaryMob: `public class AquaticStationaryMob extends PathfinderMob { public AquaticStationaryMob(EntityType<? extends AquaticStationaryMob> t, Level l) { super(t, l); } }`,
+    Limpet: `public class Limpet extends AquaticStationaryMob { public Limpet(EntityType<? extends Limpet> t, Level l) { super(t, l); }
+    static AttributeSupplier.Builder stats() { return Mob.createMobAttributes().add(Attributes.MAX_HEALTH, Settings.number("limpet", "health", 9)).add(Attributes.FLYING_SPEED, 0.6); } }`,
+    CactusBeast: `public class CactusBeast extends PathfinderMob { public CactusBeast(EntityType<? extends CactusBeast> t, Level l) { super(t, l); }
+    protected void registerGoals() { goalSelector.addGoal(2, new MeleeAttackGoal(this, 0.5, true)); goalSelector.addGoal(5, new RandomStrollGoal(this, 0.4)); }
+    static AttributeSupplier.Builder stats() { return Mob.createMobAttributes().add(Attributes.MAX_HEALTH, 30); } }`,
     // nobody calls this from the mod's main class: found by what it registers
     WildClient: `public class WildClient { public static void setUp() {
     Looks.layer(BoxModel.LAYER, BoxModel::create); Looks.layer(DrownerRenderer.LAYER, () -> DrownedModel.createBodyLayer(CubeDeformation.NONE));
+    Looks.bus().addListener((net.minecraftforge.event.entity.EntityAttributeCreationEvent e) -> { e.put(WildMod.MOLE.get(), Mole.stats().build()); e.put(WildMod.LIMPET.get(), Limpet.stats().build()); e.put(WildMod.CACTUS_BEAST.get(), CactusBeast.stats().build()); });
     Looks.renderer(WildMod.WHALE, WhaleRenderer::new); Looks.renderer(WildMod.WHALE_SHARK, WhaleRenderer::new); Looks.renderer(WildMod.SNAKE, SnakeRenderer::new); Looks.renderer(WildMod.KNIGHT, KnightRenderer::new); Looks.renderer(WildMod.DROWNER, DrownerRenderer::new);
 } }`,
     Looks: `public class Looks {

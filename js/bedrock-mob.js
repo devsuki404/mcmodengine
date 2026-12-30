@@ -67,11 +67,16 @@ const BedrockMob = (() => {
         const breedWanted = s.breed === undefined || s.breed === 'auto' ? !!b.breeds : !!s.breed;
         const tame = { on: tameWanted && tameItems.length > 0, wanted: tameWanted, items: tameItems, probability: b.tame ? b.tame.probability : 0.33 };
         const breed = { on: breedWanted && foods.length > 0 && !(enemy && s.breed !== true), wanted: breedWanted, items: foods };
+        // Java multiplies a mob's speed with the pace of each goal; mods that leave the game's default of 0.7 use small paces.
+        // Bedrock's own mobs have a speed near 0.25, so the same product is written the other way round.
+        const written = pick(number(a.MOVEMENT_SPEED), 0.25), fast = move !== 'swim' && number(s.speed) === undefined && written > 0.5;
+        const rooted = !!b.rooted && kind === 'mob' && !(s.move && s.move !== 'auto') && !(number(s.speed) > 0);
         return {
+            rooted, pace: fast ? written / 0.25 : 1, airSpeed: written,
             kind, temper, enemy, move, attack, width: round(width), height: round(height), scale: grow,
             health: clamp(Math.round(pick(number(s.health), number(a.MAX_HEALTH), enemy ? 20 : 10)), 1, 100000),
             damage: attack === 'none' ? 0 : clamp(round(damage > 0 ? damage : 3, 1), 0.5, 10000),
-            speed: clamp(round(pick(number(s.speed), number(a.MOVEMENT_SPEED), 0.25)), 0, 5),
+            speed: clamp(round(rooted ? 0 : pick(number(s.speed), fast ? 0.25 : written)), 0, 5),
             followRange: clamp(Math.round(pick(number(s.followRange), number(a.FOLLOW_RANGE), 16)), 4, 128),
             knockback: clamp(round(pick(number(s.knockback), number(a.KNOCKBACK_RESISTANCE), 0), 2), 0, 1), armor: Math.max(0, round(pick(number(s.armor), number(a.ARMOR), 0), 1)),
             flyingSpeed: number(b.flightSpeed), tame, breed, hasBaby: breed.on || !!rec.hasBaby,
@@ -139,7 +144,7 @@ const BedrockMob = (() => {
             this.set('type_family', { family: [...new Set([this.id, this.ns, 'mob', p.enemy ? 'monster' : 'animal', ...kin, ...(p.schools ? ['fish'] : [])])] });
             this.set('collision_box', { width: Math.min(p.width, 8), height: Math.min(p.height, 8) });
             this.set('health', { value: p.health, max: p.health });
-            this.set('movement', { value: p.speed });
+            this.set('movement', { value: p.move === 'swim' ? Math.min(p.speed, 0.3) : p.speed });
             if (p.damage) this.set('attack', Object.assign({ damage: p.damage }, p.effect ? { effect_name: p.effect, effect_duration: p.effectSeconds } : {}));
             this.set('follow_range', { value: p.followRange, max: p.followRange });
             if (p.knockback) this.set('knockback_resistance', { value: p.knockback });
@@ -159,7 +164,8 @@ const BedrockMob = (() => {
 
             this.sensors = [];
             this.locomotion();
-            this.goals();
+            this.pace();
+            if (p.rooted) this.still(); else this.goals();
             this.fighting();
             if (p.armor) this.sensors.push({ cause: 'entity_attack', deals_damage: 'yes', damage_multiplier: round(1 - Math.min(0.8, p.armor * 0.04), 2) });
             if (this.sensors.length) this.set('damage_sensor', { triggers: this.sensors });
@@ -171,7 +177,7 @@ const BedrockMob = (() => {
 
         // -------------------------------------------------------------- moving
         locomotion() {
-            const { plan: p } = this, v = p.speed;
+            const { plan: p } = this, v = p.pace !== 1 && /fly|hover/.test(p.move) ? p.airSpeed : p.speed;
             const air = { total_supply: 15, suffocate_time: 0 };
             const both = { total_supply: 15, suffocate_time: 0, breathes_air: true, breathes_water: true, generates_bubbles: false };
             if (p.move === 'swim') {
@@ -219,6 +225,24 @@ const BedrockMob = (() => {
 
         // -------------------------------------------------------------- what it does all day
         items(value) { const of = this.ctx.item || Ids.item; return [...new Set((value || []).flatMap(x => (String(x)[0] === '#' ? Ids.tag(x, this.ctx.itemTags).items : [x])).map(of).filter(Boolean))].slice(0, 40); }
+
+        /** Paces from the code, for the speed that was written (see plan). */
+        pace() {
+            const { plan: p } = this, b = p.brain;
+            if (p.pace === 1) return;
+            const fit = (v, calm) => round(clamp(v * p.pace, 0.3, calm ? 1.2 : 1.8), 2);
+            p.brain = Object.assign({}, b, {
+                goals: b.goals.map(g => (g.paced && g.value ? Object.assign({}, g, { value: Object.fromEntries(Object.entries(g.value).map(([k, v]) => [k, /speed_multiplier$/.test(k) && isNum(v) ? fit(v, !/attack|target|panic|leap|flee/.test(g.name)) : v])) }) : g)),
+                avoid: b.avoid.map(q => Object.assign({}, q, { walk: fit(q.walk), sprint: fit(q.sprint) }))
+            });
+        }
+
+        /** Plants, eggs and shells stay where they are: they only look around if the mod says so. */
+        still() {
+            for (const g of this.plan.brain.goals) if (/^(look_at_player|look_at_entity|random_look_around)$/.test(g.name)) this.goal(g.name, JSON.parse(JSON.stringify(g.value)));
+            if (this.plan.attack !== 'none') this.goal('look_at_player', { priority: 9, look_distance: 8, probability: 0.02 });
+            this.notes.push('stays where it is, as in the mod');
+        }
 
         goals() {
             const { plan: p } = this, b = p.brain, swim = p.move === 'swim', air = p.move === 'fly' || p.move === 'hover';

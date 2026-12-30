@@ -239,7 +239,7 @@
                 p: Math.max(0, g.priority | 0),
                 num: (i, d) => { const n = at(i); return n !== undefined && isFinite(n) && n > 0 ? r2(n) : d; },
                 count: (i, d) => { const n = at(i); return n !== undefined && Number.isInteger(n) && n > 1 ? n : d; },
-                speed: (i, d) => { const n = at(i); if (n !== undefined && n > 0.05 && n <= 6) return r2(n); const f = field(/speed/i, 0.05, 6); return f !== undefined ? r2(f) : d; },
+                speed: (i, d) => { const n = at(i); if (n !== undefined && n > 0.05 && n <= 6) { self.paced = true; return r2(n); } const f = field(/speed/i, 0.05, 6); if (f !== undefined) self.paced = true; return f !== undefined ? r2(f) : d; },
                 flag: (i, d) => { const n = at(i); return n === undefined ? d : !!n; },
                 who: i => this.familiesOf(args[i], args.slice(i + 1).find(a => a instanceof D.JObj && a.kind === 'fn')),
                 items: i => { const a = args[i]; const l = a instanceof D.JObj ? (a.items || [a]) : Object.values(fields).filter(v => v instanceof D.JObj && v.kind === 'ingredient').flatMap(v => v.items); return this.itemsOf(l); },
@@ -260,11 +260,12 @@
             const { mod, vm, S } = this, names = vm.names;
             const chain = (info.chain || []).map(n => n.split('/').pop());
             const brain = { move: 'ground', temper: 'passive', goals: [], targets: [], avoid: [], foods: this.itemsOf((info.foods || []).map(o => this.idOf(o)).filter(Boolean)), tame: null, sits: false, sleeps: false, climbs: false, swimsUp: false, breathes: 'air', rideable: false, ranged: null, bite: null, unknown: [] };
+            let reading = null;
             const has = n => brain.goals.some(q => q.name === n);
             const put = (name, value, from, only) => {
                 const old = brain.goals.find(q => q.name === name && q.only === only);
-                if (old) { if (value.priority < old.value.priority) Object.assign(old, { value, from }); return; } // a component can be used once
-                brain.goals.push(only ? { name, value, from, only } : { name, value, from });
+                if (old) { if (value.priority < old.value.priority) Object.assign(old, { value, from, paced: !!(reading && reading.paced) }); return; } // a component can be used once
+                brain.goals.push(Object.assign({ name, value, from, paced: !!(reading && reading.paced) }, only ? { only } : {}));
             };
 
             Object.assign(brain, this.locomotion(info, chain));
@@ -279,7 +280,7 @@
                 if (named && (what === undefined || g.base === 'JumpGoal' || (roams && /^(random_swim|random_breach|move_to_land|move_to_water|swim_up_for_breath|fly|circle|follow_mob|eat_block|)$/.test(named[1])))) what = named[1];
                 if (what === undefined || (own && what === undefined)) { if (own) brain.unknown.push(own); continue; }
                 if (!what) { if (own && named && !named[1]) brain.unknown.push(own); continue; }
-                const r = this.reader(g, own), from = own || g.base;
+                const r = reading = this.reader(g, own), from = own || g.base;
                 const water = brain.move === 'swim', air = brain.move === 'fly' || brain.move === 'hover';
                 if (what === 'wander') { const n = water ? 'random_swim' : 'random_stroll'; put(n, MAKE[n](r), from); continue; }
                 if (what === 'fly') { const n = brain.move === 'hover' ? 'random_hover' : 'random_fly'; put(n, MAKE[n](r), from); continue; }
@@ -318,12 +319,14 @@
                 put(what, MAKE[what](r), from, what === 'follow_parent' ? 'baby' : /^(follow_owner|owner_hurt)/.test(what) ? 'tame' : undefined);
             }
 
+            reading = null;
             Object.assign(brain, this.interaction(info, brain, tameable));
             if (has('stay_while_sitting') || brain.sits) brain.sits = true;
             brain.bite = this.bite(info);
             if (brain.ranged) brain.ranged.projectile = this.projectileOf(info);
             Object.assign(brain, this.habits(info));
 
+            brain.rooted = this.rooted(info, brain);
             // ---- temper
             const attacks = has('melee_box_attack') || has('ranged_attack') || has('swoop_attack') || has('leap_at_target') || has('swell');
             const hunts = brain.targets.some(t => t.only !== 'wild' && t.families.includes('player'));
@@ -350,22 +353,63 @@
                 }
             }
             const l = [...made].join(' '), base = info.base, attrs = info.attributes || {};
-            const water = /^(WaterAnimal|WaterMob|WaterMobEntity|AbstractFish|AbstractSchoolingFish|AbstractFishEntity|AbstractGroupFish|AbstractGroupFishEntity|Dolphin|Squid|GlowSquid|Guardian|Cod|Salmon|Pufferfish|TropicalFish|AgeableWaterCreature|WaterAnimalEntity)$/.test(base) || this.implementsAny(info, /^(Bucketable)$/) && /WaterBound|Swimmer/.test(l);
+            // the mod's own families of mobs say it in their names: SmallFlyingMob, AquaticStationaryEntity, TerrestrialEntity
+            const kin = (info.chain || []).slice(1).map(n => n.split(/[/$]/).pop()).join(' '), wet = /Aquatic|Fish(?!ing)|Marine/.test(kin) && !/Semi|Terrestrial/.test(kin), winged = /Flying/.test(kin);
+            const water = wet || /^(WaterAnimal|WaterMob|WaterMobEntity|AbstractFish|AbstractSchoolingFish|AbstractFishEntity|AbstractGroupFish|AbstractGroupFishEntity|Dolphin|Squid|GlowSquid|Guardian|Cod|Salmon|Pufferfish|TropicalFish|AgeableWaterCreature|WaterAnimalEntity)$/.test(base) || this.implementsAny(info, /^(Bucketable)$/) && /WaterBound|Swimmer/.test(l);
             const goal = re => (info.goals || []).some(g => re.test(g.cls) || re.test(g.base));
             const lands = goal(/LeaveWater|GoToLand|FindLand/i), semi = /amphibi|semi_?aquatic/i.test(text + ' ' + l) || (info.chain || []).some(n => mod.program.interfacesOf(n).some(i => /semi_?aquatic|amphibi/i.test(i)));
             const walks = goal(/RandomStroll|RandomWalking|WanderRanged/) || /GroundPath|WallClimb/i.test(l);
             // birds of many mods switch to a home-made flight controller: their own code talks about flying
             const wings = (info.chain || []).some(n => { const c = mod.program.get(n); return c && c.methods.some(m => /^(is|set|get)(Flying|Hovering|Gliding|FlyProgress|FlightMode)$/.test(m.name)); }) || [...(info.states ? info.states.keys() : [])].some(k => /fly|flight|glid|hover/i.test(k));
-            const flies = /^(FlyingMob|FlyingEntity|AmbientCreature|AmbientEntity|Bat|Parrot|Bee|Phantom|Ghast|Vex|Allay|Blaze|EnderDragon|HappyGhast)$/.test(base) || this.implementsAny(info, /^(FlyingAnimal|IFlyingAnimal)$/) || /Flying|FlightMove|Hover/i.test(l) || attrs.FLYING_SPEED !== undefined || goal(/RandomFlying|FlyingGoal/) || (wings && !water);
+            const flies = /^(FlyingMob|FlyingEntity|AmbientCreature|AmbientEntity|Bat|Parrot|Bee|Phantom|Ghast|Vex|Allay|Blaze|EnderDragon|HappyGhast)$/.test(base) || this.implementsAny(info, /^(FlyingAnimal|IFlyingAnimal)$/) || (/Flying|FlightMove|Hover/i.test(l) && !(walks && !wings && /GroundPath|WallClimb/i.test(l) && !goal(/Fly|Hover/))) || winged || goal(/RandomFlying|FlyingGoal/) || (attrs.FLYING_SPEED !== undefined && !walks) || (wings && !water);
             const swims = /WaterBound|Swimmer|SwimMove|SwimmingMove|AquaticMove/i.test(l) || goal(/AnimalAIRandomSwimming|RandomSwimmingGoal|SwimBottom/);
             const out = { climbs: /WallClimb|Climber|Climbing/i.test(l), flightSpeed: attrs.FLYING_SPEED };
-            if (water) out.move = lands || goal(/BottomFeeder/) || (semi && walks && !swims) ? 'amphibious' : 'swim';
+            if (wet && /crab|lobster|crayfish|turtle|frog|newt|salamander/i.test(info.id)) out.move = 'amphibious';
+            else if (water) out.move = lands || goal(/BottomFeeder/) || (semi && walks && !swims) ? 'amphibious' : 'swim';
             else if (semi && (lands || swims || goal(/FindWater/i))) out.move = 'amphibious';
             else if (flies) out.move = /^(FlyingMob|FlyingEntity|Ghast|Vex|Allay|Bee|Blaze|HappyGhast)$/.test(base) || (!walks && !/^(Animal|TamableAnimal|ShoulderRidingEntity|AmbientCreature|AmbientEntity)$/.test(base)) ? 'hover' : 'fly';
             else if (swims) out.move = walks || lands ? 'amphibious' : 'swim';
+            else if (!(info.goals || []).length && /^(Mob|PathfinderMob|MobEntity|PathAwareEntity|CreatureEntity)$/.test(base) && (info.chain || []).some(n => this.steers(n))) out.move = 'hover';
             else out.move = 'ground';
             out.breathes = out.move === 'swim' ? (/BreathAir|BreatheAir/.test((info.goals || []).map(g => g.base).join()) ? 'both' : 'water') : out.move === 'amphibious' ? 'both' : 'air';
             return out;
+        }
+
+        /** Plants, eggs, clams...: nothing in the mob's own code or goals ever moves it. */
+        rooted(info, brain) {
+            const { mod, vm } = this, goals = info.goals || [], speed = (info.attributes || {}).MOVEMENT_SPEED;
+            const kin = (info.chain || []).map(n => n.split(/[/$]/).pop()).join(' ');
+            if (/Stationary|Sessile|Rooted|Immobile/.test(kin)) return true;
+            // classes of the game that bring their own goals or swimming along
+            if (!/^(LivingEntity|Mob|MobEntity|PathfinderMob|PathAwareEntity|CreatureEntity|WaterAnimal|WaterMobEntity|Animal|AnimalEntity|Monster|MonsterEntity|AbstractGolem|AgeableMob)$/.test(info.base)) return false;
+            if (brain.goals.some(g => !/^(melee_box_attack|ranged_attack|look_at_player|look_at_entity|random_look_around|hurt_by_target|float|stay_while_sitting|breed|nap|swell)$/.test(g.name))) return false;
+            if (speed === 0) return true;
+            // goals it only gets later on, and water animals that drift in their own code
+            if ((info.chain || []).some(n => { const c = mod.program.get(n); return c && c.methodRefs().some(r => r.name === '<init>' && /(Stroll|Wander|RandomWalk|RandomSwim|RandomFly|Follow(Owner|Parent|Group|Herd)|Tempt)\w*Goal$/.test(vm.names.cls(r.owner))); })) return false;
+            if (/^Water/.test(info.base) && (info.chain || []).some(n => { const c = mod.program.get(n); return c && c.methods.some(m => vm.names.method(m.name) === 'travel'); })) return false;
+            // an animal without any goal has a brain or a library that could not be read
+            if (!goals.length && !/^(LivingEntity|Mob|MobEntity|PathfinderMob|PathAwareEntity|CreatureEntity|WaterAnimal|WaterMobEntity)$/.test(info.base)) return false;
+            // a plain goal of the game that walks up to its target
+            if (goals.some(g => !mod.program.has(g.cls) && /Attack|Breed|Move|Follow/.test(g.base) && !/Target/.test(g.base))) return false;
+            const classes = new Set(info.chain || []);
+            let own = false, anchored = false;
+            for (const g of goals) if (mod.program.has(g.cls)) for (const c of mod.program.chain(g.cls)) classes.add(c.name);
+            for (const n of classes) {
+                const c = mod.program.get(n);
+                if (!c) continue;
+                if (c.methods.some(m => /^(brainProvider|makeBrain)$/.test(vm.names.method(m.name)))) return false;
+                const refs = c.methodRefs();
+                if (refs.some(r => /^(moveTo|setWantedPosition|createPath|strafe)$/.test(vm.names.method(r.name)) && /Navigat|Move(ment)?Control|MoveHelper/.test(vm.names.cls(mod.program.externalSuper(r.owner)) + r.owner))) return false;
+                if (this.steers(n)) own = true;
+                if (c.methods.some(m => vm.names.method(m.name) === 'push' && m.desc === '(DDD)V')) anchored = true;
+            }
+            return !own || anchored;
+        }
+
+        /** Moves itself in its own code, tick by tick, like a bat. */
+        steers(name) {
+            const c = this.mod.program.get(name), name2 = q => this.vm.names.method(q.name);
+            return !!c && c.methods.some(m => name2(m) === 'customServerAiStep') && c.methodRefs().some(r => /^(setDeltaMovement|addDeltaMovement|moveRelative)$/.test(name2(r)));
         }
 
         /** Things that are not goals: boss bar, burning in the sun, swimming in schools, experience. */
